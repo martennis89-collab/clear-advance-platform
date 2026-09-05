@@ -49,11 +49,19 @@ export default async function AdminPage() {
 
   return (
     <section className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-lg font-medium tracking-tight">Clients</h1>
-        <p className="text-sm text-[var(--color-muted)]">
-          {clients.length} {clients.length === 1 ? 'client' : 'clients'} connected.
-        </p>
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-medium tracking-tight">Clients</h1>
+          <p className="text-sm text-[var(--color-muted)]">
+            {clients.length} {clients.length === 1 ? 'client' : 'clients'} connected.
+          </p>
+        </div>
+        <Link
+          href="/admin/clients/new"
+          className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
+        >
+          New client
+        </Link>
       </div>
 
       <div className="overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]">

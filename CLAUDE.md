@@ -43,11 +43,9 @@ real parts of the product (see `ARCHITECTURE.md`) and all of them come later:
 
 - ROAS, cost and ad-spend figures of any kind
 - Attribution reporting, dashboards with charts, exports, filters
-- Direct Meta CAPI / Google Ads API calls from this codebase. We post to the client's
-  Stape container and it fans out; that is what keeps ad-platform credentials out of
-  our database
+- Direct Google Ads API calls from this codebase. Google conversions go through the
+  client's container, which keeps refresh tokens out of this database entirely
 - Campaign / ad-spend ingestion
-- Tracking-health monitoring
 - AI features of any kind
 - Automations and workflow builders (the new-lead notification in `lib/notify.ts`
   is the one exception, and it is not a framework - do not generalise it)

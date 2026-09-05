@@ -66,3 +66,28 @@ on the client's domain.
 ### Later — LOCKED
 Ad spend ingestion, ROAS, tracking health monitoring, onboarding wizard, Stape
 provisioning via the Stape API, AI.
+
+
+### V0.7 — Onboarding — DONE
+
+A client is created, credentialled and connected from `/admin`, not from a folder of
+shell scripts. One screen: the organisation, where its conversions go, and the API key
+the landing page holds.
+
+`integrations.provider` now decides the destination. `stape` posts to the client's own
+container and stores no ad credentials — still the right answer, and the only one that
+also serves Google and GA4. `meta_capi` posts straight to Meta's Conversions API, so a
+client with a pixel and nothing else can be live the same day: no container, no Tag
+Manager, no DNS, no waiting on someone else's domain administrator.
+
+That second option is a deliberate reversal. V0.6 held that ad credentials never enter
+this database, and for Google that still holds. A Meta CAPI token is a narrower thing:
+scoped to one pixel, able only to send events, unable to spend money, change campaigns
+or read the account. The worst a leak buys is poisoned optimisation — bad, bounded, and
+not the same risk as a Google refresh token. So it is allowed, and it is encrypted with
+AES-256-GCM under a key held outside the database, never returned to a browser, and
+never placed in a URL where a log could keep it.
+
+Proven by `npm run verify:delivery` (25/25), which drives both destinations through the
+real dispatcher and asserts that no raw patient detail and no token in the clear reaches
+either one.

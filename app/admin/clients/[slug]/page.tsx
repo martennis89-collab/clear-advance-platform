@@ -5,6 +5,8 @@ import { EVENT_LABEL_EN, EVENT_SEQUENCE } from '@/lib/events'
 import { formatMoney } from '@/lib/money'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Lead, Organization, TrackingEvent } from '@/lib/types'
+import { DestinationForm } from '@/components/DestinationForm'
+import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,7 +46,9 @@ export default async function AdminClientPage({
       .eq('organization_id', org.id),
     supabase
       .from('integrations')
-      .select('endpoint_url, enabled, test_mode')
+      .select(
+        'provider, endpoint_url, secret, enabled, test_mode, meta_pixel_id, meta_capi_token_hint, meta_test_event_code',
+      )
       .eq('organization_id', org.id)
       .maybeSingle(),
   ])
@@ -93,6 +97,20 @@ export default async function AdminClientPage({
       </div>
 
       <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+        <h2 className="text-sm font-medium">Destination</h2>
+        <DestinationForm orgSlug={org.slug} destination={integration ?? null} />
+      </div>
+
+      <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+        <h2 className="text-sm font-medium">Landing page key</h2>
+        <p className="mt-1 text-sm text-[var(--color-muted)]">
+          Identifies this client when the landing page posts a lead. The platform resolves
+          the organisation from the key, so the page never sends an id it could get wrong.
+        </p>
+        <ApiKeyMinter orgSlug={org.slug} />
+      </div>
+
+      <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
         <h2 className="text-sm font-medium">Tracking health</h2>
         {!integration ? (
           <p className="mt-2 text-sm text-[var(--color-muted)]">
@@ -119,7 +137,9 @@ export default async function AdminClientPage({
               </span>
               <span className="text-[var(--color-muted)]">
                 {' · '}
-                {integration.endpoint_url}
+                {integration.provider === 'meta_capi'
+                  ? `Meta pixel ${integration.meta_pixel_id ?? '—'}`
+                  : integration.endpoint_url}
                 {integration.test_mode ? ' (test mode)' : ''}
               </span>
             </p>

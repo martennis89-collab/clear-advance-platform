@@ -17,7 +17,7 @@
     "test": "node --experimental-strip-types --test tests/*.test.mts",
     "dispatch": "node scripts/dispatch.mjs",
     "integration:set": "node scripts/set-integration.mjs",
-    "verify:delivery": "node scripts/verify-delivery.mjs"
+    "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.8.0",

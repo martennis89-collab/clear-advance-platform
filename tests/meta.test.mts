@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { encryptSecret, decryptSecret, secretHint } from '../lib/crypto.ts'
+import { buildMetaBody, metaEndpoint, metaError, metaEventName } from '../lib/delivery/meta.ts'
+import type { DeliveryPayload } from '../lib/delivery/payload.ts'
+
+process.env.CREDENTIAL_ENCRYPTION_KEY = 'a'.repeat(64)
+
+const TOKEN = 'EAAGm0PX4ZCpsBO7ZBexampletoken1234567890'
+
+test('a stored credential survives the round trip', () => {
+  assert.equal(decryptSecret(encryptSecret(TOKEN)), TOKEN)
+})
+
+test('the same token encrypts differently every time', () => {
+  // A fixed ciphertext would let anyone with read access tell which clients
+  // share a token, and would leak that a token had not changed.
+  assert.notEqual(encryptSecret(TOKEN), encryptSecret(TOKEN))
+})
+
+test('a tampered ciphertext is rejected rather than silently wrong', () => {
+  const [iv, tag, ciphertext] = encryptSecret(TOKEN).split(':')
+  const flipped = Buffer.from(ciphertext, 'base64')
+  flipped[0] ^= 0xff
+  assert.throws(() => decryptSecret(`${iv}:${tag}:${flipped.toString('base64')}`))
+})
+
+test('the token never appears in the hint an operator sees', () => {
+  const hint = secretHint(TOKEN)
+  assert.ok(!hint.includes(TOKEN))
+  assert.ok(hint.endsWith(TOKEN.slice(-4)))
+})
+
+const payload: DeliveryPayload = {
+  client: 'kamborlieva',
+  event_name: 'sale',
+  event_id: 'evt-123',
+  event_time: 1788600000,
+  event_time_iso: '2026-09-05T10:00:00.000Z',
+  action_source: 'system_generated',
+  test_mode: false,
+  value: 4000,
+  currency: 'EUR',
+  user_data: { em: 'hashed-email', ph: 'hashed-phone', fbp: 'fb.1.x', fbc: 'fb.1.y' },
+  attribution: { gclid: 'gclid-test' },
+  lead_reference: 'lead-1',
+}
+
+test('our event names become the ones Meta matches on', () => {
+  assert.equal(metaEventName('lead_created'), 'Lead')
+  assert.equal(metaEventName('appointment_booked'), 'Schedule')
+  assert.equal(metaEventName('sale'), 'Purchase')
+})
+
+test('attendance keeps a custom name rather than being forced into a standard one', () => {
+  // Meta's catalogue was written for e-commerce. Mapping a patient who turned
+  // up onto Schedule or Contact would misreport what happened.
+  assert.equal(metaEventName('appointment_attended'), 'AppointmentAttended')
+})
+
+test('hashed fields are sent as arrays, identifiers as plain strings', () => {
+  const body = buildMetaBody(payload, { accessToken: TOKEN })
+  const userData = body.data[0].user_data as Record<string, unknown>
+  assert.deepEqual(userData.em, ['hashed-email'])
+  assert.deepEqual(userData.ph, ['hashed-phone'])
+  assert.equal(userData.fbp, 'fb.1.x')
+  assert.equal(userData.fbc, 'fb.1.y')
+})
+
+test('conversion value travels as custom_data', () => {
+  const body = buildMetaBody(payload, { accessToken: TOKEN })
+  assert.deepEqual(body.data[0].custom_data, { value: 4000, currency: 'EUR' })
+})
+
+test('the deduplication id and action source survive', () => {
+  const body = buildMetaBody(payload, { accessToken: TOKEN })
+  assert.equal(body.data[0].event_id, 'evt-123')
+  assert.equal(body.data[0].action_source, 'system_generated')
+})
+
+test('the access token travels in the body, never the URL', () => {
+  const body = buildMetaBody(payload, { accessToken: TOKEN })
+  assert.equal(body.access_token, TOKEN)
+  assert.ok(!metaEndpoint('123').includes(TOKEN))
+  assert.ok(!metaEndpoint('123').includes('access_token'))
+})
+
+test('a test event code is sent only when one is given', () => {
+  assert.equal('test_event_code' in buildMetaBody(payload, { accessToken: TOKEN }), false)
+  assert.equal(
+    buildMetaBody(payload, { accessToken: TOKEN, testEventCode: 'TEST123' })
+      .test_event_code,
+    'TEST123',
+  )
+})
+
+test("Meta's own rejection reason is kept, not just the status", () => {
+  const body = JSON.stringify({ error: { message: 'Invalid parameter: user_data' } })
+  assert.match(metaError(400, body), /Invalid parameter: user_data/)
+  assert.match(metaError(500, 'not json'), /500/)
+})

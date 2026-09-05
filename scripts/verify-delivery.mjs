@@ -14,6 +14,7 @@ import { createServer } from 'node:http'
 import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { loadEnv, requireEnv } from './env.mjs'
+import { encryptSecret, secretHint } from '../lib/crypto.ts'
 
 loadEnv()
 
@@ -30,6 +31,11 @@ const containerSecret = `container-secret-${stamp}`
 const created = { orgs: [] }
 const results = []
 const received = []
+// Meta's Conversions API, stood in for locally. The dev server reaches it
+// because META_GRAPH_BASE points here; the override is ignored in production.
+const metaReceived = []
+const META_PORT = 3199
+const META_TOKEN = `EAAtest-token-${stamp}`
 
 function check(name, passed, detail = '') {
   results.push({ name, passed })
@@ -60,8 +66,24 @@ const receiver = createServer((req, res) => {
   })
 })
 
+const metaReceiver = createServer((req, res) => {
+  let body = ''
+  req.on('data', (chunk) => {
+    body += chunk
+  })
+  req.on('end', () => {
+    try {
+      metaReceived.push({ url: req.url, body: JSON.parse(body) })
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"events_received":1}')
+    } catch {
+      res.writeHead(400).end('{"error":"invalid_json"}')
+    }
+  })
+})
+
 async function listen() {
   await new Promise((resolve) => receiver.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => metaReceiver.listen(META_PORT, '127.0.0.1', resolve))
   return receiver.address().port
 }
 
@@ -224,6 +246,78 @@ try {
     new Date(failed?.next_attempt_at ?? 0).getTime() > Date.now(),
   )
 
+  // ------------------------------------ a Meta destination reaches Meta
+  const { data: metaOrg } = await admin
+    .from('organizations')
+    .insert({ slug: `deliver-meta-${stamp}`, name: 'Deliver Meta', currency: 'EUR' })
+    .select('id')
+    .single()
+  created.orgs.push(metaOrg.id)
+
+  await admin.from('integrations').insert({
+    organization_id: metaOrg.id,
+    provider: 'meta_capi',
+    meta_pixel_id: '1234567890123456',
+    meta_capi_token_encrypted: encryptSecret(META_TOKEN),
+    meta_capi_token_hint: secretHint(META_TOKEN),
+    enabled: true,
+  })
+
+  const metaLeadId = await makeLead(metaOrg.id, 'meta', true)
+  await admin.from('sales').insert({
+    organization_id: metaOrg.id,
+    lead_id: metaLeadId,
+    amount_minor: 400000,
+    currency: 'EUR',
+  })
+  await dispatch()
+
+  const purchase = metaReceived.find((r) => r.body?.data?.[0]?.event_name === 'Purchase')
+  check('a Meta destination delivers without any container', Boolean(purchase))
+  check(
+    'the event arrives under the name Meta matches on',
+    purchase?.body?.data?.[0]?.event_name === 'Purchase',
+  )
+  check(
+    'the conversion value arrives as custom_data',
+    purchase?.body?.data?.[0]?.custom_data?.value === 4000,
+    String(purchase?.body?.data?.[0]?.custom_data?.value),
+  )
+  check(
+    'personal data is hashed for Meta too',
+    Array.isArray(purchase?.body?.data?.[0]?.user_data?.ph) &&
+      purchase?.body?.data?.[0]?.user_data?.ph?.[0] === sha256('359888112233'),
+  )
+  const metaText = JSON.stringify(purchase?.body?.data ?? {})
+  check(
+    'no raw patient detail reaches Meta',
+    !metaText.includes('359888112233') &&
+      !metaText.includes('maria.test@example.bg') &&
+      !metaText.includes('Мария'),
+  )
+  check(
+    'the access token travels in the body, never the URL',
+    purchase?.body?.access_token === META_TOKEN && !String(purchase?.url).includes('access_token'),
+    String(purchase?.url),
+  )
+
+  const { data: storedRow } = await admin
+    .from('integrations')
+    .select('*')
+    .eq('organization_id', metaOrg.id)
+    .single()
+  check(
+    'the token is stored encrypted',
+    Boolean(storedRow?.meta_capi_token_encrypted) &&
+      !storedRow.meta_capi_token_encrypted.includes(META_TOKEN),
+  )
+  // Stronger than checking the one column we expect to be safe: whatever a
+  // future writer adds, no column of this row may hold the token in the clear.
+  check(
+    'and no column of the stored row holds it in the clear',
+    !JSON.stringify(storedRow ?? {}).includes(META_TOKEN),
+  )
+
   // ------------------------------------------------- the endpoint is guarded
   const unauthorised = await fetch(`${baseUrl}/api/v1/dispatch`, { method: 'POST' })
   check('the dispatch endpoint rejects an unauthenticated call', unauthorised.status === 401)
@@ -234,7 +328,9 @@ try {
   // Drop keep-alive sockets first; closing the server with any still open
   // crashes the process on Windows before the results are printed.
   receiver.closeAllConnections?.()
+  metaReceiver.closeAllConnections?.()
   await new Promise((resolve) => receiver.close(resolve))
+  await new Promise((resolve) => metaReceiver.close(resolve))
 }
 
 const failedChecks = results.filter((r) => !r.passed)

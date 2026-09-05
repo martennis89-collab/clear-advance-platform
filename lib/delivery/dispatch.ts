@@ -1,5 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildPayload } from '@/lib/delivery/payload'
+import { buildPayload, type DeliveryPayload } from '@/lib/delivery/payload'
+import { buildMetaBody, metaEndpoint, metaError } from '@/lib/delivery/meta'
+import { decryptSecret } from '@/lib/crypto'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 
 /**
@@ -72,7 +74,9 @@ async function deliverOne(
   const [{ data: integration }, { data: event }] = await Promise.all([
     admin
       .from('integrations')
-      .select('endpoint_url, secret, enabled, test_mode')
+      .select(
+        'provider, endpoint_url, secret, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
+      )
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
     admin
@@ -124,17 +128,12 @@ async function deliverOne(
   const attempts = delivery.attempts + 1
 
   try {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-    if (integration.secret) headers.Authorization = `Bearer ${integration.secret}`
+    const outcome =
+      integration.provider === 'meta_capi'
+        ? await sendToMeta(integration, payload)
+        : await sendToContainer(integration, payload)
 
-    const response = await fetch(integration.endpoint_url, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
-
-    if (response.ok) {
+    if (outcome.ok) {
       await mark(admin, delivery.id, {
         status: 'delivered',
         attempts,
@@ -144,13 +143,76 @@ async function deliverOne(
       return 'delivered'
     }
 
-    await failure(admin, delivery.id, attempts, `container responded ${response.status}`)
+    await failure(admin, delivery.id, attempts, outcome.error)
     return 'failed'
   } catch (err) {
     const reason = err instanceof Error ? err.message : 'request failed'
-    await failure(admin, delivery.id, attempts, reason)
+    await failure(admin, delivery.id, attempts, scrub(reason))
     return 'failed'
   }
+}
+
+type SendResult = { ok: true } | { ok: false; error: string }
+
+/** Belt and braces: nothing token-shaped is ever written to last_error. */
+function scrub(message: string): string {
+  return message.replace(/access_token=[^&\s]+/gi, 'access_token=[redacted]')
+}
+
+/** The client's own tagging container, which fans out to Meta, Google and GA4. */
+async function sendToContainer(
+  integration: { endpoint_url: string | null; secret: string | null },
+  payload: DeliveryPayload,
+): Promise<SendResult> {
+  if (!integration.endpoint_url) return { ok: false, error: 'no endpoint configured' }
+
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+  if (integration.secret) headers.Authorization = `Bearer ${integration.secret}`
+
+  const response = await fetch(integration.endpoint_url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+
+  if (response.ok) return { ok: true }
+  return { ok: false, error: `container responded ${response.status}` }
+}
+
+/**
+ * Meta's Conversions API directly, for a client who has a pixel but no
+ * container yet. Same event stream, one destination instead of a fan-out.
+ */
+async function sendToMeta(
+  integration: {
+    meta_pixel_id: string | null
+    meta_capi_token_encrypted: string | null
+    meta_test_event_code: string | null
+    test_mode: boolean | null
+  },
+  payload: DeliveryPayload,
+): Promise<SendResult> {
+  if (!integration.meta_pixel_id || !integration.meta_capi_token_encrypted) {
+    return { ok: false, error: 'no Meta credentials configured' }
+  }
+
+  const body = buildMetaBody(payload, {
+    accessToken: decryptSecret(integration.meta_capi_token_encrypted),
+    // Test Events only matches while the destination is in test mode; sending a
+    // code otherwise would keep real conversions out of the live pixel.
+    testEventCode: integration.test_mode ? integration.meta_test_event_code : null,
+  })
+
+  const response = await fetch(metaEndpoint(integration.meta_pixel_id), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  })
+
+  if (response.ok) return { ok: true }
+  return { ok: false, error: metaError(response.status, await response.text()) }
 }
 
 async function failure(
