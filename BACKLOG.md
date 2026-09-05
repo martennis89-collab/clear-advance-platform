@@ -88,3 +88,39 @@ Before client #2: add organisation locale and default phone country, validate wi
 values after resolving the API key, localise client-facing copy and notification
 templates, and remove country/industry/currency defaults that can silently create a
 misconfigured tenant.
+
+## 8. Ecommerce event-source connections — APPROVED, AFTER KAMBORLIEVA CUTOVER
+
+Clear Advance must support ecommerce clients without taking over or continuously
+maintaining their websites. The client gives us access to the system that proves an
+order happened and to their Meta destination; Clear Advance verifies the source,
+records the fact, and reliably sends the correct conversion to that client's pixel.
+
+This work starts only after Dr Kamborlieva's production cutover and the checks in item
+5 are complete. It also depends on the client-generalisation work in item 7. Build:
+
+- an ecommerce client type and explicit industry selection;
+- tenant-scoped `commerce_connections` for Stripe, Shopify, WooCommerce, Tradefy and
+  signed custom webhooks;
+- an immutable, tenant-scoped order/conversion fact table;
+- database-triggered `Purchase` events derived from those facts -- never an endpoint
+  that writes or invents tracking events directly;
+- provider signature verification;
+- order-level idempotency using the provider event id and order id;
+- Supabase Cron-backed delivery retries, so reliability does not depend on Vercel
+  Hobby cron support;
+- console health for received, delivered, failed and manually replayable events; and
+- ecommerce-specific onboarding instead of "landing-page configuration".
+
+For each client, Clear Advance should become the only server-side `Purchase` sender
+after Test Events verification. Existing browser pixel funnel events may remain on the
+client's site, but duplicate server senders must be disabled or share the same Meta
+event id.
+
+Iliana Stoykova's currently minted landing-page API key must not be placed in her
+frontend. Leave it unused or revoke it; ecommerce sources will use their own verified
+connection and signing secret.
+
+The product boundary remains: **clients give us access to their order source and Meta
+destination; Clear Advance reliably sends the right conversion to the right client's
+pixel without managing their website.**
