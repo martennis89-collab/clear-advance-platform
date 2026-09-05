@@ -41,9 +41,15 @@ the lead to Won inside the same database transaction, like appointments in V0.3.
 `occurred_at` is stored separately from `created_at` because Google's offline
 conversion import wants when the sale happened, not when it was typed in.
 
-### V0.5 — Event engine — LOCKED
+### V0.5 — Event engine — DONE
 `tracking_events`: `lead_created`, `lead_qualified`, `appointment_booked`,
-`appointment_attended`, `sale`.
+`appointment_attended`, `sale`. Derived by trigger from `lead_status_history` and
+`sales`, so the machine stream and the human timeline cannot drift apart, and
+append-only with no insert policy at all — an event we report to Meta as fact must not
+be something an endpoint can invent. `lead_created` reuses the landing page's own
+event id so the browser pixel and our server copy deduplicate into one conversion.
+A won lead with no sale emits nothing: a valueless conversion is the signal we are
+trying to stop sending.
 
 ### V0.6 — Stape — LOCKED
 Server-side tagging per client. Meta CAPI moves out of the landing pages and into the

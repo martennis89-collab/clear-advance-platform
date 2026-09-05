@@ -1,4 +1,4 @@
-/** Row shapes for the V0.1-V0.4 tables. Kept in step with supabase/migrations/. */
+/** Row shapes for the V0.1-V0.5 tables. Kept in step with supabase/migrations/. */
 
 export type OrgRole = 'owner' | 'admin' | 'member' | 'viewer'
 
@@ -100,4 +100,25 @@ export interface Sale {
   created_by: string | null
   created_at: string
   updated_at: string
+}
+
+export type TrackingEventName =
+  | 'lead_created'
+  | 'lead_qualified'
+  | 'appointment_booked'
+  | 'appointment_attended'
+  | 'sale'
+
+export interface TrackingEvent {
+  id: string
+  organization_id: string
+  lead_id: string
+  event_name: TrackingEventName
+  occurred_at: string
+  value_minor: number | null
+  currency: string | null
+  /** Deduplication key sent to the ad platform alongside the event. */
+  event_id: string
+  source_id: string | null
+  created_at: string
 }

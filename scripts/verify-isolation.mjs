@@ -53,6 +53,7 @@ async function makeTenant(label) {
     .insert({ organization_id: org.id, user_id: user.user.id, role: 'owner' })
   if (memberError) throw new Error(`membership ${label}: ${memberError.message}`)
 
+  const leadEventId = `verify-${label}-${stamp}-event`
   const { data: lead, error: leadError } = await admin
     .from('leads')
     .insert({
@@ -60,6 +61,7 @@ async function makeTenant(label) {
       name: `Lead ${label}`,
       phone_e164: '+359888000000',
       consent_privacy: true,
+      event_id: leadEventId,
     })
     .select('id')
     .single()
@@ -76,7 +78,14 @@ async function makeTenant(label) {
     .single()
   if (apptError) throw new Error(`appointment ${label}: ${apptError.message}`)
 
-  return { orgId: org.id, slug, email, leadId: lead.id, appointmentId: appointment.id }
+  return {
+    orgId: org.id,
+    slug,
+    email,
+    leadId: lead.id,
+    leadEventId,
+    appointmentId: appointment.id,
+  }
 }
 
 async function cleanup() {
@@ -242,6 +251,58 @@ try {
     'a negative conversion value is rejected',
     Boolean(negativeSaleError),
     negativeSaleError?.code ?? '',
+  )
+
+  const { data: visibleEvents } = await asA
+    .from('tracking_events')
+    .select('id, lead_id, event_name, value_minor, event_id')
+  const eventLeadIds = new Set((visibleEvents ?? []).map((row) => row.lead_id))
+  check('member of A sees its own conversion events', eventLeadIds.has(a.leadId))
+  check("member of A cannot see B's conversion events", !eventLeadIds.has(b.leadId))
+
+  const ownEvents = (visibleEvents ?? []).filter((row) => row.lead_id === a.leadId)
+  const names = ownEvents.map((row) => row.event_name)
+  check(
+    'the pipeline emitted the events it should have',
+    ['lead_created', 'appointment_booked', 'appointment_attended', 'sale'].every((name) =>
+      names.includes(name),
+    ),
+    names.join(', '),
+  )
+  check(
+    'the sale event carries its conversion value',
+    ownEvents.find((row) => row.event_name === 'sale')?.value_minor === 400000,
+  )
+  check(
+    'lead_created reuses the landing page event id for pixel deduplication',
+    ownEvents.find((row) => row.event_name === 'lead_created')?.event_id ===
+      a.leadEventId,
+  )
+
+  const { error: eventInsertError } = await asA.from('tracking_events').insert({
+    organization_id: a.orgId,
+    lead_id: a.leadId,
+    event_name: 'sale',
+    occurred_at: new Date().toISOString(),
+    value_minor: 9900000,
+    currency: 'EUR',
+    event_id: `forged-${stamp}`,
+  })
+  check(
+    'nobody can inject a conversion event',
+    Boolean(eventInsertError),
+    eventInsertError?.code ?? '',
+  )
+
+  const { data: eventUpdateRows, error: eventUpdateError } = await asA
+    .from('tracking_events')
+    .update({ value_minor: 9900000 })
+    .eq('lead_id', a.leadId)
+    .select('id')
+  check(
+    'the event stream is append-only',
+    Boolean(eventUpdateError) || (eventUpdateRows ?? []).length === 0,
+    eventUpdateError?.code ?? `${eventUpdateRows?.length ?? 0} rows`,
   )
 
   const { error: viewerRoleError } = await admin

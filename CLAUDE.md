@@ -43,7 +43,7 @@ real parts of the product (see `ARCHITECTURE.md`) and all of them come later:
 
 - ROAS, cost and ad-spend figures of any kind
 - Attribution reporting, dashboards with charts, exports, filters
-- The tracking event engine (`tracking_events`), Stape, Meta CAPI, Google Ads, GA4
+- Stape, Meta CAPI, Google Ads, GA4 - anything that *sends* an event outwards
 - Campaign / ad-spend ingestion
 - Tracking-health monitoring
 - AI features of any kind
@@ -56,9 +56,14 @@ If a task appears to require something on this list, **stop and ask** rather tha
 building a small version of it. A stub is not a compromise — it is the first 200 lines of
 the thing we said we would not build yet.
 
-Currently in scope: maintenance and production hardening of **V0.1-V0.4**. V0.4
-(revenue) was unlocked by Martin on 2026-09-05 and is built. V0.5 (event engine)
-and V0.6 (Stape, Meta, Google) remain locked and need the same explicit unlock.
+Currently in scope: maintenance and production hardening of **V0.1-V0.5**. V0.4
+(revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
+V0.6 (Stape, Meta, Google delivery) remains locked and needs the same explicit unlock.
+
+`tracking_events` exists and is append-only, written only by database triggers from
+`lead_status_history` and `sales`. Never insert into it from application code, never
+expose an endpoint that writes it, and never edit a row: we intend to report that
+stream to ad platforms as fact, so it has to be something nobody can author.
 
 **Why the pipeline exists:** every stage after `new` is a conversion event that Meta
 and Google cannot see today. `lead_created` is the signal that makes ad platforms buy
