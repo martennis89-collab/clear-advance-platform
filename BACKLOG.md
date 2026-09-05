@@ -112,6 +112,10 @@ This work starts only after Dr Kamborlieva's production cutover and the checks i
 - console health for received, delivered, failed and manually replayable events; and
 - ecommerce-specific onboarding instead of "landing-page configuration".
 
+Interim production fallback: Vercel Hobby runs the delivery queue once daily at
+02:07 UTC. New landing-page leads still dispatch immediately; Supabase Cron must
+replace the daily retry before ecommerce connections or higher event volume go live.
+
 For each client, Clear Advance should become the only server-side `Purchase` sender
 after Test Events verification. Existing browser pixel funnel events may remain on the
 client's site, but duplicate server senders must be disabled or share the same Meta
