@@ -231,7 +231,10 @@ try {
   check('setup', false, err.message)
 } finally {
   for (const id of created.orgs) await admin.from('organizations').delete().eq('id', id)
-  receiver.close()
+  // Drop keep-alive sockets first; closing the server with any still open
+  // crashes the process on Windows before the results are printed.
+  receiver.closeAllConnections?.()
+  await new Promise((resolve) => receiver.close(resolve))
 }
 
 const failedChecks = results.filter((r) => !r.passed)

@@ -41,21 +41,18 @@ Key finding: use an **sGTM container**, not the Meta CAPI Gateway. The gateway i
 Meta-only and driven by browser pixel events, so it cannot carry `appointment_attended`
 or `sale`.
 
-## 4. Machine verification blocked by a full disk — PARTLY FIXED 2026-09-05
+## 4. Machine verification blocked by a full disk — RESOLVED 2026-09-05
 
-`C:` reached **0 bytes free** (457.7 GB used), which is what has been crashing Docker
-Desktop all day — including the "corrupt" Supabase Studio image, which was really an
-interrupted pull. Clearing the npm cache recovered 2.4 GB and unblocked `npm`, but
-Docker's engine is still returning 500s and the local Supabase stack will not start.
+`C:` reached **0 bytes free** (457.7 GB used), which is what had been crashing Docker
+Desktop all day, including the "corrupt" Supabase Studio image, which was really an
+interrupted pull. Space has since been reclaimed (113 GB free) and the full verification
+suite now runs: isolation 31/31, ingestion 8/8, delivery 17/17.
 
-Consequently **`npm run verify:isolation`, `npm run verify:ingestion` and
-`npm run verify:delivery` have not been run against V0.6.** The unit tests (13) pass,
-typecheck and production build are clean, but the database-backed checks are pending.
-
-Largest consumers measured: Docker 39.1 GB, Chrome 7.6 GB, npm cache 3.1 GB (cleared),
-Temp 1.2 GB, all `node_modules` together only 2.6 GB. Docker is the target — but a
-blanket `docker system prune -a --volumes` would destroy the `fieldmind-*` and `clone-*`
-volumes, which look like other live projects. Prune deliberately, not broadly.
+Worth knowing if it recurs: Docker was the largest consumer at 39.1 GB, then Chrome at
+7.6 GB and the npm cache at 3.1 GB. All `node_modules` in `Documents` together came to
+only 2.6 GB, so they are not the place to look. A blanket
+`docker system prune -a --volumes` would destroy the `fieldmind-*` and `clone-*`
+volumes, which belong to other live projects — prune deliberately, not broadly.
 
 ## 5. Production deployment
 
