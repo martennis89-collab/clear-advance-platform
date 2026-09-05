@@ -21,9 +21,10 @@ export default async function AdminPage() {
 
   // One row per lead, tallied in memory. Honest at one clinic's volume; when it
   // stops being honest this becomes a grouped count in Postgres.
-  const [{ data: leadRows }, { data: saleRows }] = await Promise.all([
+  const [{ data: leadRows }, { data: saleRows }, { data: integrationRows }] = await Promise.all([
     supabase.from('leads').select('organization_id, status'),
     supabase.from('sales').select('organization_id, amount_minor'),
+    supabase.from('integrations').select('organization_id, provider, enabled, test_mode'),
   ])
 
   // Leads is the vanity number. Booked and Won are the ones that will become ad
@@ -46,6 +47,9 @@ export default async function AdminPage() {
   }
 
   const clients = (organizations ?? []) as Organization[]
+  const integrations = new Map(
+    (integrationRows ?? []).map((integration) => [integration.organization_id, integration]),
+  )
 
   return (
     <section className="flex flex-col gap-6">
@@ -60,7 +64,7 @@ export default async function AdminPage() {
           href="/admin/clients/new"
           className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
         >
-          New client
+          Connect client
         </Link>
       </div>
 
@@ -89,7 +93,25 @@ export default async function AdminPage() {
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-[var(--color-muted)]">{org.domain ?? '—'}</td>
-                <td className="px-4 py-3 text-[var(--color-muted)]">{org.status}</td>
+                <td className="px-4 py-3">
+                  {(() => {
+                    const integration = integrations.get(org.id)
+                    if (!integration) {
+                      return <span className="text-[var(--color-muted)]">Not connected</span>
+                    }
+                    if (!integration.enabled) {
+                      return <span className="text-[var(--color-muted)]">Disabled</span>
+                    }
+                    if (integration.provider === 'meta_capi') {
+                      return (
+                        <span className={integration.test_mode ? 'text-amber-700' : 'text-emerald-700'}>
+                          {integration.test_mode ? 'Meta test' : 'Meta live'}
+                        </span>
+                      )
+                    }
+                    return <span className="text-emerald-700">Container live</span>
+                  })()}
+                </td>
                 <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.leads ?? 0}</td>
                 <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.booked ?? 0}</td>
                 <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.won ?? 0}</td>

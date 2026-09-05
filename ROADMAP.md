@@ -66,8 +66,10 @@ is waiting on DNS verification and its GTM server-container configuration.
 ### V0.7 — Onboarding — DONE
 
 A client is created, credentialled and connected from `/admin`, not from a folder of
-shell scripts. One screen: the organisation, where its conversions go, and the API key
-the landing page holds.
+shell scripts. The default Meta path is one submission: client details, Pixel ID, CAPI
+token and Test Event Code create the isolated tenant and enabled test destination, then
+return the only two values the landing page needs. The client detail screen remains the
+place for later edits and the more advanced Stape path.
 
 `integrations.provider` now decides the destination. `stape` posts to the client's own
 container and stores no ad credentials — still the right answer, and the only one that

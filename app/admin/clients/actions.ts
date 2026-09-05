@@ -2,6 +2,7 @@
 
 import { createHash, randomBytes } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
+import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { encryptSecret, secretHint } from '@/lib/crypto'
@@ -20,8 +21,135 @@ import { createSupabaseServerClient } from '@/lib/supabase/server'
 
 const KEY_PREFIX = 'ca_sk_'
 
+export interface CreateMetaClientState {
+  error?: string
+  key?: string
+  slug?: string
+  clientName?: string
+  apiUrl?: string
+}
+
 function text(form: FormData, field: string): string {
   return String(form.get(field) ?? '').trim()
+}
+
+function normaliseDomain(value: string): string | null {
+  if (!value) return null
+  try {
+    return new URL(value.includes('://') ? value : `https://${value}`).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
+/**
+ * The default onboarding path: one form creates the tenant, its direct Meta
+ * destination, and the landing-page credential. If any later write fails, the
+ * newly-created tenant is removed so an operator never lands on a mysterious
+ * half-configured client.
+ */
+export async function createMetaClient(
+  _previous: CreateMetaClientState | null,
+  formData: FormData,
+): Promise<CreateMetaClientState> {
+  await requirePlatformAdmin()
+
+  const name = text(formData, 'name')
+  const slug = text(formData, 'slug').toLowerCase()
+  const rawDomain = text(formData, 'domain')
+  const domain = normaliseDomain(rawDomain)
+  const currency = text(formData, 'currency').toUpperCase() || 'EUR'
+  const timezone = text(formData, 'timezone') || 'Europe/Sofia'
+  const pixelId = text(formData, 'meta_pixel_id')
+  const token = text(formData, 'meta_capi_token')
+  const testEventCode = text(formData, 'meta_test_event_code')
+
+  if (!name) return { error: 'Enter the client name.' }
+  if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(slug)) {
+    return { error: 'The workspace ID must use lowercase letters, numbers, and hyphens.' }
+  }
+  if (rawDomain && !domain) return { error: 'Enter a valid domain, without a path.' }
+  if (!/^[A-Z]{3}$/.test(currency)) return { error: 'Currency must be a three-letter code.' }
+  if (!timezone) return { error: 'Enter the client timezone.' }
+  if (!/^\d{5,30}$/.test(pixelId)) return { error: 'Enter a valid Meta Pixel ID.' }
+  if (token.length < 20) return { error: 'Paste the complete Conversions API token.' }
+  if (!/^[A-Za-z0-9_-]{4,80}$/.test(testEventCode)) {
+    return { error: 'Paste the Test Event Code from Meta Events Manager.' }
+  }
+
+  const key = KEY_PREFIX + randomBytes(32).toString('base64url')
+  const keyHash = createHash('sha256').update(key).digest('hex')
+  const supabase = await createSupabaseServerClient()
+  let organizationId: string | null = null
+
+  try {
+    const { data: organization, error: organizationError } = await supabase
+      .from('organizations')
+      .insert({ name, slug, domain, currency, timezone })
+      .select('id')
+      .single()
+
+    if (organizationError) {
+      return {
+        error:
+          organizationError.code === '23505'
+            ? 'That workspace ID is already in use.'
+            : 'The client could not be created.',
+      }
+    }
+    organizationId = organization.id
+
+    const { error: integrationError } = await supabase.from('integrations').insert({
+      organization_id: organizationId,
+      provider: 'meta_capi',
+      meta_pixel_id: pixelId,
+      meta_capi_token_encrypted: encryptSecret(token),
+      meta_capi_token_hint: secretHint(token),
+      meta_test_event_code: testEventCode,
+      enabled: true,
+      test_mode: true,
+    })
+    if (integrationError) throw new Error('integration_failed')
+
+    // api_keys intentionally has no signed-in policies. The service role is
+    // used only after the platform-admin guard above and stores only the hash.
+    const admin = createSupabaseAdminClient()
+    const { error: keyError } = await admin.from('api_keys').insert({
+      organization_id: organizationId,
+      name: 'Primary landing page',
+      key_prefix: key.slice(0, KEY_PREFIX.length + 6),
+      key_hash: keyHash,
+    })
+    if (keyError) throw new Error('key_failed')
+
+    const requestHeaders = await headers()
+    const host = (requestHeaders.get('x-forwarded-host') ?? requestHeaders.get('host') ?? '')
+      .split(',')[0]
+      .trim()
+    const forwardedProto = (requestHeaders.get('x-forwarded-proto') ?? '')
+      .split(',')[0]
+      .trim()
+    const protocol = forwardedProto || (host.startsWith('localhost') || host.startsWith('127.') ? 'http' : 'https')
+
+    revalidatePath('/admin')
+    revalidatePath(`/admin/clients/${slug}`)
+    return {
+      key,
+      slug,
+      clientName: name,
+      apiUrl: host ? `${protocol}://${host}` : '',
+    }
+  } catch {
+    // Roll back only the tenant created by this invocation. Cascades remove its
+    // integration and key hash; no existing client can be touched here.
+    if (organizationId) {
+      await createSupabaseAdminClient()
+        .from('organizations')
+        .delete()
+        .eq('id', organizationId)
+    }
+    return { error: 'Setup could not be completed. Nothing was saved; try again.' }
+  }
 }
 
 export async function createOrganization(formData: FormData) {
