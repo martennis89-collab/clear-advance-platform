@@ -43,7 +43,7 @@ or `sale`.
 `C:` reached **0 bytes free** (457.7 GB used), which is what had been crashing Docker
 Desktop all day, including the "corrupt" Supabase Studio image, which was really an
 interrupted pull. Space has since been reclaimed (113 GB free) and the full verification
-suite now runs: unit 26/26, isolation 31/31, ingestion 8/8, delivery 33/33.
+suite now runs: unit 27/27, isolation 32/32, ingestion 8/8, delivery 37/37.
 
 Worth knowing if it recurs: Docker was the largest consumer at 39.1 GB, then Chrome at
 7.6 GB and the npm cache at 3.1 GB. All `node_modules` in `Documents` together came to
@@ -60,6 +60,14 @@ before Kamborlieva's page is pointed at production.
 Prerequisites: merge the landing page's uncommitted work, publish the Bulgarian privacy
 notice, schedule dispatch plus the 90-day attribution purge, configure and test Resend,
 and run isolation, ingestion, and delivery checks against the hosted environment.
+
+Before campaigns optimize against the new stream, use Meta Events Manager Test Events
+with the real Kamborlieva pixel and verify receipt of `Lead`, `QualifiedLead`,
+`Schedule`, `AppointmentAttended`, and `Purchase`; then clear test mode, resolve
+every Diagnostics warning, inspect Event Match Quality, and configure the
+campaign/custom conversions to optimize for the intended outcome. The local suite
+proves routing and payload shape but cannot prove acceptance by a production pixel that
+is not connected locally.
 
 ## 6. Local Supabase Studio image — RE-PULLED 2026-09-05
 

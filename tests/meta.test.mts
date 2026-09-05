@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { encryptSecret, decryptSecret, secretHint } from '../lib/crypto.ts'
-import { buildMetaBody, metaEndpoint, metaError, metaEventName } from '../lib/delivery/meta.ts'
+import {
+  buildMetaBody,
+  metaAcceptedEvents,
+  metaEndpoint,
+  metaError,
+  metaEventName,
+} from '../lib/delivery/meta.ts'
 import type { DeliveryPayload } from '../lib/delivery/payload.ts'
 
 process.env.CREDENTIAL_ENCRYPTION_KEY = 'a'.repeat(64)
@@ -41,13 +47,21 @@ const payload: DeliveryPayload = {
   test_mode: false,
   value: 4000,
   currency: 'EUR',
-  user_data: { em: 'hashed-email', ph: 'hashed-phone', fbp: 'fb.1.x', fbc: 'fb.1.y' },
+  user_data: {
+    em: 'hashed-email',
+    ph: 'hashed-phone',
+    fn: 'hashed-first-name',
+    ln: 'hashed-last-name',
+    fbp: 'fb.1.x',
+    fbc: 'fb.1.y',
+  },
   attribution: { gclid: 'gclid-test' },
   lead_reference: 'lead-1',
 }
 
 test('our event names become the ones Meta matches on', () => {
   assert.equal(metaEventName('lead_created'), 'Lead')
+  assert.equal(metaEventName('lead_qualified'), 'QualifiedLead')
   assert.equal(metaEventName('appointment_booked'), 'Schedule')
   assert.equal(metaEventName('sale'), 'Purchase')
 })
@@ -63,6 +77,8 @@ test('hashed fields are sent as arrays, identifiers as plain strings', () => {
   const userData = body.data[0].user_data as Record<string, unknown>
   assert.deepEqual(userData.em, ['hashed-email'])
   assert.deepEqual(userData.ph, ['hashed-phone'])
+  assert.deepEqual(userData.fn, ['hashed-first-name'])
+  assert.deepEqual(userData.ln, ['hashed-last-name'])
   assert.equal(userData.fbp, 'fb.1.x')
   assert.equal(userData.fbc, 'fb.1.y')
 })
@@ -97,6 +113,7 @@ test('a browser event carries its landing page URL', () => {
 test('the access token travels in the body, never the URL', () => {
   const body = buildMetaBody(payload, { accessToken: TOKEN })
   assert.equal(body.access_token, TOKEN)
+  assert.equal(metaEndpoint('123'), 'https://graph.facebook.com/v25.0/123/events')
   assert.ok(!metaEndpoint('123').includes(TOKEN))
   assert.ok(!metaEndpoint('123').includes('access_token'))
 })
@@ -114,4 +131,11 @@ test("Meta's own rejection reason is kept, not just the status", () => {
   const body = JSON.stringify({ error: { message: 'Invalid parameter: user_data' } })
   assert.match(metaError(400, body), /Invalid parameter: user_data/)
   assert.match(metaError(500, 'not json'), /500/)
+})
+
+test('a Meta success is trusted only when its receipt accepts an event', () => {
+  assert.equal(metaAcceptedEvents('{"events_received":1,"fbtrace_id":"trace"}'), 1)
+  assert.equal(metaAcceptedEvents('{"events_received":0}'), null)
+  assert.equal(metaAcceptedEvents('{}'), null)
+  assert.equal(metaAcceptedEvents('not json'), null)
 })

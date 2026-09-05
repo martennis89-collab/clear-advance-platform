@@ -59,7 +59,7 @@ re-checked at send time. Personal data is SHA-256 hashed before it leaves, so no
 patient detail reaches a tagging container. Credentials for Meta and Google live in the
 client's Stape container, not our database.
 
-Proven by `npm test` (26/26) and `npm run verify:delivery` (33/33) against local
+Proven by `npm test` (27/27) and `npm run verify:delivery` (37/37) against local
 stand-ins. **Not** yet proven against the real Stape container — see `STAPE.md`, which
 is waiting on DNS verification and its GTM server-container configuration.
 
@@ -88,9 +88,12 @@ The platform dispatches its `lead_created` event after responding and the schedu
 worker remains the durable retry path. Queue rows are atomically leased, and enabling a
 destination reactivates events recorded before it existed.
 
-Proven by `npm run verify:delivery` (33/33), which drives both destinations through the
+Proven by `npm run verify:delivery` (37/37), which drives both destinations through the
 real dispatcher and asserts recovery, concurrency-safe claiming, central Lead delivery,
-and that no raw patient detail or plaintext secret reaches either destination.
+separate client keys/pixels/receivers, and that no raw patient detail or plaintext secret
+reaches either destination. Delivery rows and events are bound to the same organisation
+by a composite foreign key, including for service-role code. Meta success is recorded
+only when its response reports at least one accepted event.
 
 ### Later — LOCKED
 Ad-spend ingestion, ROAS, Google/GA4 container tags, automated Stape provisioning,

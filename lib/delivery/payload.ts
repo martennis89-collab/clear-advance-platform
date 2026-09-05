@@ -73,9 +73,12 @@ export function buildPayload(args: {
 }): DeliveryPayload {
   const { event, lead } = args
 
-  // Meta matches better on a first name than a full one, and a Bulgarian full
-  // name is "Първо Фамилия" - take the first token.
-  const firstName = lead.name?.trim().split(/\s+/)[0]
+  // Send the first and final name tokens separately: Meta accepts both as
+  // normalized hashes. For a three-part Bulgarian name, the middle patronymic
+  // is intentionally omitted and the final family name becomes `ln`.
+  const nameParts = lead.name?.trim().split(/\s+/).filter(Boolean) ?? []
+  const firstName = nameParts[0]
+  const lastName = nameParts.length > 1 ? nameParts[nameParts.length - 1] : undefined
 
   const userData: Record<string, string> = {}
   const add = (key: string, value: string | undefined) => {
@@ -85,6 +88,7 @@ export function buildPayload(args: {
   add('em', hash(lead.email))
   add('ph', hashPhone(lead.phone_e164))
   add('fn', hash(firstName))
+  add('ln', hash(lastName))
   // Opaque advertising identifiers - matched literally, never hashed.
   add('fbp', asString(lead.fbp))
   add('fbc', asString(lead.fbc))

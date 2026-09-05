@@ -8,7 +8,10 @@
  */
 import type { DeliveryPayload } from './payload'
 
-const META_API_VERSION = 'v21.0'
+// Keep aligned with Meta's maintained server-side GTM template. Pinning the
+// version makes a future API change deliberate instead of silently changing
+// the conversion contract underneath us.
+const META_API_VERSION = 'v25.0'
 
 /**
  * Meta matches on its own vocabulary. Three of ours map onto standard events;
@@ -18,6 +21,7 @@ const META_API_VERSION = 'v21.0'
  */
 const EVENT_NAMES: Record<string, string> = {
   lead_created: 'Lead',
+  lead_qualified: 'QualifiedLead',
   appointment_booked: 'Schedule',
   appointment_attended: 'AppointmentAttended',
   sale: 'Purchase',
@@ -102,4 +106,18 @@ export function metaError(status: number, body: string): string {
     // fall through to the status
   }
   return `Meta responded ${status}`
+}
+
+/**
+ * A 2xx response alone is not enough evidence that Meta accepted the event.
+ * Its success receipt reports how many events were received; require a positive
+ * integer so the queue cannot record a false success on an empty response.
+ */
+export function metaAcceptedEvents(body: string): number | null {
+  try {
+    const count = JSON.parse(body)?.events_received
+    return Number.isInteger(count) && count > 0 ? count : null
+  } catch {
+    return null
+  }
 }

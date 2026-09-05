@@ -1,6 +1,11 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildPayload, type DeliveryPayload } from '@/lib/delivery/payload'
-import { buildMetaBody, metaEndpoint, metaError } from '@/lib/delivery/meta'
+import {
+  buildMetaBody,
+  metaAcceptedEvents,
+  metaEndpoint,
+  metaError,
+} from '@/lib/delivery/meta'
 import { decryptSecret } from '@/lib/crypto'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 
@@ -111,6 +116,7 @@ async function deliverOne(
       .from('tracking_events')
       .select('event_name, event_id, occurred_at, value_minor, currency, lead_id')
       .eq('id', delivery.tracking_event_id)
+      .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
   ])
 
@@ -126,7 +132,12 @@ async function deliverOne(
   }
 
   const [{ data: lead }, { data: organization }] = await Promise.all([
-    admin.from('leads').select('*').eq('id', event.lead_id).maybeSingle(),
+    admin
+      .from('leads')
+      .select('*')
+      .eq('id', event.lead_id)
+      .eq('organization_id', delivery.organization_id)
+      .maybeSingle(),
     admin
       .from('organizations')
       .select('slug')
@@ -241,8 +252,12 @@ async function sendToMeta(
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
-  if (response.ok) return { ok: true }
-  return { ok: false, error: metaError(response.status, await response.text()) }
+  const responseBody = await response.text()
+  if (response.ok) {
+    if (metaAcceptedEvents(responseBody) !== null) return { ok: true }
+    return { ok: false, error: 'Meta returned no accepted-event receipt' }
+  }
+  return { ok: false, error: metaError(response.status, responseBody) }
 }
 
 async function failure(

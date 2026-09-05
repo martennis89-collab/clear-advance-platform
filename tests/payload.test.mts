@@ -44,8 +44,9 @@ test('personal data is hashed the way Meta and Google specify', () => {
   assert.equal(payload.user_data.ph, sha256('359888112233'))
   // Email: trimmed and lowercased.
   assert.equal(payload.user_data.em, sha256('maria.test@example.bg'))
-  // First token of the name only - Meta matches better on a first name.
+  // The middle patronymic is omitted; first and family names are separate.
   assert.equal(payload.user_data.fn, sha256('мария'))
+  assert.equal(payload.user_data.ln, sha256('петрова'))
 })
 
 test('no raw patient detail reaches the container', () => {
@@ -143,6 +144,7 @@ test('missing optional data simply omits the field', () => {
 
   assert.equal(sparse.user_data.em, undefined)
   assert.equal(sparse.user_data.fbp, undefined)
+  assert.equal(sparse.user_data.ln, undefined)
   assert.deepEqual(sparse.attribution, {})
   assert.ok(sparse.user_data.ph)
 })

@@ -279,6 +279,20 @@ try {
       a.leadEventId,
   )
 
+  // Even service-role code must not be able to point A's event at B's
+  // destination. RLS cannot protect against a privileged application bug;
+  // this assertion proves the composite database constraint does.
+  const ownLeadEvent = ownEvents.find((row) => row.event_name === 'lead_created')
+  const { error: crossTenantDeliveryError } = await admin
+    .from('event_deliveries')
+    .update({ organization_id: b.orgId })
+    .eq('tracking_event_id', ownLeadEvent.id)
+  check(
+    "even the service role cannot route A's event through B's destination",
+    crossTenantDeliveryError?.code === '23503',
+    crossTenantDeliveryError?.code ?? 'unexpectedly allowed',
+  )
+
   const { error: eventInsertError } = await asA.from('tracking_events').insert({
     organization_id: a.orgId,
     lead_id: a.leadId,

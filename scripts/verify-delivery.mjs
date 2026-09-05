@@ -29,9 +29,11 @@ const admin = createClient(
 
 const stamp = Date.now()
 const containerSecret = `container-secret-${stamp}`
+const tenantBSecret = `tenant-b-secret-${stamp}`
 const created = { orgs: [] }
 const results = []
 const received = []
+const tenantBReceived = []
 // Meta's Conversions API, stood in for locally. The dev server reaches it
 // because META_GRAPH_BASE points here; the override is ignored in production.
 const metaReceived = []
@@ -67,6 +69,28 @@ const receiver = createServer((req, res) => {
   })
 })
 
+// A genuinely separate client destination with a different credential and
+// receive buffer. This is not just another row pointed at the same test sink:
+// it lets the suite prove that payloads cannot cross between destinations.
+const tenantBReceiver = createServer((req, res) => {
+  if (req.headers.authorization !== `Bearer ${tenantBSecret}`) {
+    res.writeHead(401).end('{"error":"unauthorized"}')
+    return
+  }
+  let body = ''
+  req.on('data', (chunk) => {
+    body += chunk
+  })
+  req.on('end', () => {
+    try {
+      tenantBReceived.push(JSON.parse(body))
+      res.writeHead(200, { 'Content-Type': 'application/json' }).end('{"ok":true}')
+    } catch {
+      res.writeHead(400).end('{"error":"invalid_json"}')
+    }
+  })
+})
+
 const metaReceiver = createServer((req, res) => {
   let body = ''
   req.on('data', (chunk) => {
@@ -84,8 +108,12 @@ const metaReceiver = createServer((req, res) => {
 
 async function listen() {
   await new Promise((resolve) => receiver.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve) => tenantBReceiver.listen(0, '127.0.0.1', resolve))
   await new Promise((resolve) => metaReceiver.listen(META_PORT, '127.0.0.1', resolve))
-  return receiver.address().port
+  return {
+    port: receiver.address().port,
+    tenantBPort: tenantBReceiver.address().port,
+  }
 }
 
 async function dispatch() {
@@ -106,7 +134,7 @@ async function waitFor(predicate, timeoutMs = 3000) {
   return predicate()
 }
 
-async function makeOrg(label, endpointUrl) {
+async function makeOrg(label, endpointUrl, secret = containerSecret) {
   const { data: org, error } = await admin
     .from('organizations')
     .insert({ slug: `deliver-${label}-${stamp}`, name: `Deliver ${label}`, currency: 'EUR' })
@@ -119,8 +147,8 @@ async function makeOrg(label, endpointUrl) {
     const { error: intError } = await admin.from('integrations').insert({
       organization_id: org.id,
       endpoint_url: endpointUrl,
-      secret_encrypted: encryptSecret(containerSecret),
-      secret_hint: secretHint(containerSecret),
+      secret_encrypted: encryptSecret(secret),
+      secret_hint: secretHint(secret),
       enabled: true,
     })
     if (intError) throw new Error(`integration ${label}: ${intError.message}`)
@@ -152,8 +180,9 @@ async function makeLead(orgId, label, consentMarketing) {
 }
 
 try {
-  const port = await listen()
+  const { port, tenantBPort } = await listen()
   const endpoint = `http://127.0.0.1:${port}/collect`
+  const tenantBEndpoint = `http://127.0.0.1:${tenantBPort}/collect`
 
   // ---------------------------------------------- a consented lead is sent
   const orgId = await makeOrg('a', endpoint)
@@ -181,7 +210,9 @@ try {
   check(
     'personal data is hashed, never sent in the clear',
     leadCreated?.user_data?.ph === sha256('359888112233') &&
-      leadCreated?.user_data?.em === sha256('maria.test@example.bg'),
+      leadCreated?.user_data?.em === sha256('maria.test@example.bg') &&
+      leadCreated?.user_data?.fn === sha256('мария') &&
+      leadCreated?.user_data?.ln === sha256('тестова'),
   )
   const asText = JSON.stringify(leadCreated ?? {})
   check(
@@ -230,6 +261,30 @@ try {
     'every delivery is recorded as delivered',
     (delivered ?? []).length > 0 && (delivered ?? []).every((row) => row.status === 'delivered'),
     (delivered ?? []).map((row) => row.status).join(', '),
+  )
+
+  // -------------------------- two clients reach only their own destinations
+  const tenantBOrgId = await makeOrg('tenant-b', tenantBEndpoint, tenantBSecret)
+  const tenantAEventId = `deliver-tenant-a-second-${stamp}`
+  const tenantBEventId = `deliver-tenant-b-${stamp}`
+  await makeLead(orgId, 'tenant-a-second', true)
+  await makeLead(tenantBOrgId, 'tenant-b', true)
+  await dispatch()
+
+  check(
+    "client A's new event reaches only client A's receiver",
+    received.some((payload) => payload.event_id === tenantAEventId) &&
+      !tenantBReceived.some((payload) => payload.event_id === tenantAEventId),
+  )
+  check(
+    "client B's event reaches only client B's receiver",
+    tenantBReceived.some((payload) => payload.event_id === tenantBEventId) &&
+      !received.some((payload) => payload.event_id === tenantBEventId),
+  )
+  check(
+    'each receiver sees only its own client identity',
+    received.every((payload) => payload.client !== `deliver-tenant-b-${stamp}`) &&
+      tenantBReceived.every((payload) => payload.client === `deliver-tenant-b-${stamp}`),
   )
 
   // ------------------------------------------- refused consent is not sent
@@ -366,7 +421,9 @@ try {
   check(
     'personal data is hashed for Meta too',
     Array.isArray(purchase?.body?.data?.[0]?.user_data?.ph) &&
-      purchase?.body?.data?.[0]?.user_data?.ph?.[0] === sha256('359888112233'),
+      purchase?.body?.data?.[0]?.user_data?.ph?.[0] === sha256('359888112233') &&
+      purchase?.body?.data?.[0]?.user_data?.fn?.[0] === sha256('мария') &&
+      purchase?.body?.data?.[0]?.user_data?.ln?.[0] === sha256('тестова'),
   )
   const metaText = JSON.stringify(purchase?.body?.data ?? {})
   check(
@@ -416,6 +473,38 @@ try {
     configResponse.ok && config.meta_pixel_id === '1234567890123456',
   )
 
+  const { data: secondMetaOrg } = await admin
+    .from('organizations')
+    .insert({ slug: `deliver-meta-second-${stamp}`, name: 'Deliver Meta Second', currency: 'EUR' })
+    .select('id')
+    .single()
+  created.orgs.push(secondMetaOrg.id)
+  await admin.from('integrations').insert({
+    organization_id: secondMetaOrg.id,
+    provider: 'meta_capi',
+    meta_pixel_id: '9999999999999999',
+    meta_capi_token_encrypted: encryptSecret(`EAAtest-second-${stamp}`),
+    meta_capi_token_hint: secretHint(`EAAtest-second-${stamp}`),
+    enabled: true,
+  })
+  const secondKey = generateApiKey()
+  await admin.from('api_keys').insert({
+    organization_id: secondMetaOrg.id,
+    name: 'Second client landing page',
+    key_prefix: secondKey.prefix,
+    key_hash: secondKey.hash,
+  })
+  const secondConfigResponse = await fetch(`${baseUrl}/api/v1/config`, {
+    headers: { Authorization: `Bearer ${secondKey.key}` },
+  })
+  const secondConfig = await secondConfigResponse.json()
+  check(
+    "each landing-page key resolves only its own client's pixel",
+    secondConfigResponse.ok &&
+      secondConfig.meta_pixel_id === '9999999999999999' &&
+      secondConfig.meta_pixel_id !== config.meta_pixel_id,
+  )
+
   const immediateEventId = `deliver-immediate-${stamp}`
   const leadResponse = await fetch(`${baseUrl}/api/v1/leads`, {
     method: 'POST',
@@ -453,8 +542,10 @@ try {
   // Drop keep-alive sockets first; closing the server with any still open
   // crashes the process on Windows before the results are printed.
   receiver.closeAllConnections?.()
+  tenantBReceiver.closeAllConnections?.()
   metaReceiver.closeAllConnections?.()
   await new Promise((resolve) => receiver.close(resolve))
+  await new Promise((resolve) => tenantBReceiver.close(resolve))
   await new Promise((resolve) => metaReceiver.close(resolve))
 }
 
