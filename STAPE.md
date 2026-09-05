@@ -1,9 +1,9 @@
 # Stape setup
 
-What I found in the account on 2026-09-05, what to create, and in what order.
-Nothing in Stape has been changed — the two things that block it are yours to
-unblock, and doing it in the wrong order costs money and produces a setup that
-looks fine but doesn't work.
+The container exists as of 2026-09-05. What remains is one DNS record, which
+belongs to the client's domain administrator, and a Google Tag Manager server
+container. Order matters here: done in the wrong sequence this produces a setup
+that looks fine and quietly doesn't work.
 
 ## The container, as created 2026-09-05
 
@@ -72,25 +72,21 @@ Google Ads and GA4 from one place. One container per client.
 > of product. It becomes the container endpoint, or the landing page stops
 > sending its own server event once the container handles both.
 
-## Blocked on two things
+## What is blocking now
 
-**1. Billing information.** No container can run without it. This is a card
-decision and a plan choice — check the per-container cost against your per-client
-margin before creating the first one.
+**1. The DNS record.** `CNAME t.diamondclinic.bg -> eut.stape.net`, on
+`diamondclinic.bg`, which the clinic controls. Until it resolves, the container
+answers only on `horzjtow.eut.stape.net` — a third-party domain, where Safari
+caps the cookies and matching degrades. Everything is already configured to
+switch the moment the record appears; Stape connects the domain itself.
 
-**2. The client's domain.** A container needs a custom domain on the **client's
-own registrable domain** — the same one the landing page runs on. Kamborlieva's
-is `diamondclinic.bg`, and `blueprint/kamborlieva/facts.md:14` records that
-access is not yet available.
+**2. A GTM server container**, for the Container Configuration string. Without
+it the container reads "Waiting for config" and has no tags to run.
 
-Creating the container now on Stape's default domain would give you third-party
-cookies: Safari caps them, matching degrades, and you would have paid for
-server-side tagging and received none of its benefit. It also has to be redone
-later, including the DNS.
+Neither blocks the landing page, which needs its own separate record:
+`CNAME invisalign -> cname.vercel-dns.com`.
 
-**Do the domain first.** Everything else is twenty minutes.
-
-## Order of work, once unblocked
+## Order of work
 
 1. ~~Decide the landing page domain~~ — `invisalign.diamondclinic.bg`. **Done.**
 2. ~~Add billing information in Stape~~ — **done 2026-09-05.**
