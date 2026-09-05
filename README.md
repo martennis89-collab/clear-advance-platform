@@ -33,7 +33,12 @@ npm run key:create -- kamborlieva "Kamborlieva landing page"
 ```bash
 npm run dev
 npm run verify:isolation
+npm run verify:ingestion
 ```
+
+Advertising identifiers are accepted only with marketing consent and retained for 90
+days. Run `npm run attribution:purge` daily in production; the command is safe to run
+more often. Raw client IP and user agent are not stored.
 
 ## Sending a lead
 

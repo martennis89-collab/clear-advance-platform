@@ -29,8 +29,9 @@ marking one attended advances it to Attended), and the **lead notification email
 **Bulgarian UI** shipped with it: everything under `/o/[org]` is Bulgarian, `/admin`
 stays English for Clear Advance staff.
 
-**V0.3 hardening** adds role-aware write policies and database-atomic appointment →
-pipeline advancement. Remaining production and multi-tenant generalisation work is in
+**V0.3 hardening** adds role-aware write policies, database-atomic appointment →
+pipeline advancement, and consented capture plus 90-day retention of irrecoverable
+advertising identity. Remaining production and multi-tenant generalisation work is in
 `BACKLOG.md`; it does not unlock V0.4.
 
 ### V0.4 — Revenue — LOCKED

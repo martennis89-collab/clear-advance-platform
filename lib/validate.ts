@@ -46,6 +46,10 @@ export interface Touch {
   ad_id?: string
   fbclid?: string
   gclid?: string
+  wbraid?: string
+  gbraid?: string
+  ttclid?: string
+  msclkid?: string
   landing_page?: string
   referrer?: string
   seen_at?: string
@@ -63,6 +67,8 @@ export interface LeadPayload {
   referrer?: unknown
   first_touch?: unknown
   last_touch?: unknown
+  fbp?: unknown
+  fbc?: unknown
 }
 
 export interface ValidLead {
@@ -76,7 +82,20 @@ export interface ValidLead {
   referrer: string | null
   first_touch: Touch
   last_touch: Touch
+  fbp: string | null
+  fbc: string | null
 }
+
+const ADVERTISING_IDENTIFIER_KEYS = new Set([
+  'fbclid',
+  'gclid',
+  'gbraid',
+  'wbraid',
+  'ttclid',
+  'msclkid',
+  'fbp',
+  'fbc',
+])
 
 /** Trim, cap length, and treat empty strings as absent. */
 function str(value: unknown, max: number): string | null {
@@ -85,13 +104,15 @@ function str(value: unknown, max: number): string | null {
   return trimmed.length > 0 ? trimmed : null
 }
 
-function touch(value: unknown): Touch {
+function touch(value: unknown, includeAdvertisingIdentifiers: boolean): Touch {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
   const out: Touch = {}
   // Only keep string values, capped, so a hostile page cannot push a megabyte
   // of nested JSON into the row.
   for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
-    if (typeof raw === 'string' && raw.length > 0) out[key.slice(0, 64)] = raw.slice(0, 300)
+    const cleanKey = key.slice(0, 64)
+    if (!includeAdvertisingIdentifiers && ADVERTISING_IDENTIFIER_KEYS.has(cleanKey)) continue
+    if (typeof raw === 'string' && raw.length > 0) out[cleanKey] = raw.slice(0, 300)
   }
   return out
 }
@@ -120,8 +141,9 @@ export function validateLeadPayload(
     return { ok: false, error: 'invalid_input', field: 'consent_privacy' }
   }
 
-  const last_touch = touch(body.last_touch)
-  const first_touch = touch(body.first_touch)
+  const consent_marketing = body.consent_marketing === true
+  const last_touch = touch(body.last_touch, consent_marketing)
+  const first_touch = touch(body.first_touch, consent_marketing)
 
   return {
     ok: true,
@@ -130,12 +152,14 @@ export function validateLeadPayload(
       phone_e164,
       email,
       consent_privacy: true,
-      consent_marketing: body.consent_marketing === true,
+      consent_marketing,
       event_id: str(body.event_id, 100),
       landing_page: str(body.landing_page, 500) ?? str(last_touch.landing_page, 500),
       referrer: str(body.referrer, 500) ?? str(last_touch.referrer, 500),
       first_touch,
       last_touch,
+      fbp: consent_marketing ? str(body.fbp, 100) : null,
+      fbc: consent_marketing ? str(body.fbc, 300) : null,
     },
   }
 }

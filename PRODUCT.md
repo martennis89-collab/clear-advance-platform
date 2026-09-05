@@ -27,8 +27,8 @@ platform assumptions.
 2. PostgreSQL RLS is the tenant-isolation boundary.
 3. The ingestion credential—not request data—chooses the organisation.
 4. Operational actions and their conversion signals change atomically.
-5. Capture irrecoverable attribution identifiers before the first paid click, subject
-   to consent, necessity, access, and retention rules.
+5. Capture irrecoverable attribution identifiers before the first paid click only with
+   marketing consent, and delete them after 90 days. Raw IP and user agent are not stored.
 6. Build only the active milestone. A future-feature stub is still scope creep.
 
 ## Current scope

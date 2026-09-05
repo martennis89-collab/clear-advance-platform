@@ -59,6 +59,10 @@ export interface Lead {
   ad_id: string | null
   fbclid: string | null
   gclid: string | null
+  wbraid: string | null
+  gbraid: string | null
+  fbp: string | null
+  fbc: string | null
 }
 
 export interface LeadStatusHistory {

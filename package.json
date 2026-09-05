@@ -1,6 +1,7 @@
 {
   "name": "clear-advance-platform",
   "version": "0.3.1",
+  "type": "module",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -10,7 +11,10 @@
     "db:reset": "npx supabase db reset",
     "user:create": "node scripts/create-user.mjs",
     "key:create": "node scripts/create-api-key.mjs",
-    "verify:isolation": "node scripts/verify-isolation.mjs"
+    "verify:isolation": "node scripts/verify-isolation.mjs",
+    "verify:ingestion": "node scripts/verify-ingestion.mjs",
+    "attribution:purge": "node scripts/purge-attribution.mjs",
+    "test": "node --experimental-strip-types --test tests/*.test.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.8.0",

@@ -101,8 +101,14 @@ export async function POST(req: NextRequest) {
     campaign_id: pick(last, 'campaign_id'),
     adset_id: pick(last, 'adset_id'),
     ad_id: pick(last, 'ad_id'),
-    fbclid: pick(last, 'fbclid'),
-    gclid: pick(last, 'gclid'),
+    // validateLeadPayload also strips these from touch JSON. The explicit
+    // guards keep the final storage boundary obvious and defensive.
+    fbclid: lead.consent_marketing ? pick(last, 'fbclid') : null,
+    gclid: lead.consent_marketing ? pick(last, 'gclid') : null,
+    wbraid: lead.consent_marketing ? pick(last, 'wbraid') : null,
+    gbraid: lead.consent_marketing ? pick(last, 'gbraid') : null,
+    fbp: lead.consent_marketing ? lead.fbp : null,
+    fbc: lead.consent_marketing ? lead.fbc : null,
   }
 
   const { data, error } = await admin.from('leads').insert(row).select('id').single()
