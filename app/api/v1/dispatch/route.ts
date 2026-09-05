@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { hasBearerSecret } from '@/lib/cron-auth'
 import { dispatchDueEvents } from '@/lib/delivery/dispatch'
 
 /**
@@ -15,19 +16,8 @@ export const dynamic = 'force-dynamic'
 
 const MAX_BATCH = 200
 
-function authorised(req: NextRequest): boolean {
-  const expected = process.env.DISPATCH_SECRET
-  if (!expected) return false
-
-  const header = req.headers.get('authorization') ?? ''
-  const presented = /^Bearer\s+(.+)$/i.exec(header.trim())?.[1]?.trim()
-  // Vercel Cron sends its own header; accept either.
-  const cron = req.headers.get('x-vercel-cron-signature')
-  return presented === expected || cron === expected
-}
-
-export async function POST(req: NextRequest) {
-  if (!authorised(req)) {
+async function drain(req: NextRequest, expected: string | undefined) {
+  if (!hasBearerSecret(req, expected)) {
     return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
   }
 
@@ -43,4 +33,14 @@ export async function POST(req: NextRequest) {
     console.error('[dispatch] run failed', err instanceof Error ? err.message : err)
     return NextResponse.json({ ok: false, error: 'server_error' }, { status: 500 })
   }
+}
+
+/** Vercel Cron invokes configured paths with GET + Authorization: Bearer CRON_SECRET. */
+export async function GET(req: NextRequest) {
+  return drain(req, process.env.CRON_SECRET)
+}
+
+/** Kept separately for controlled manual queue drains and verification scripts. */
+export async function POST(req: NextRequest) {
+  return drain(req, process.env.DISPATCH_SECRET)
 }

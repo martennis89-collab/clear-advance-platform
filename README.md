@@ -38,8 +38,11 @@ npm run verify:delivery
 ```
 
 Advertising identifiers are accepted only with marketing consent and retained for 90
-days. Run `npm run attribution:purge` daily in production; the command is safe to run
-more often. Raw client IP and user agent are not stored.
+days. Production schedules the purge daily through `vercel.json`; `npm run
+attribution:purge` remains available for a manual run. The same configuration drains
+the delivery queue every five minutes, while a newly captured Lead is also attempted
+immediately. Set a distinct `CRON_SECRET` in Vercel so scheduled GET requests are
+authenticated. Raw client IP and user agent are not stored.
 
 ## Sending a lead
 

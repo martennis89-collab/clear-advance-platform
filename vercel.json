@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "crons": [
+    {
+      "path": "/api/v1/dispatch?batch=200",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/v1/maintenance/purge-attribution",
+      "schedule": "17 2 * * *"
+    }
+  ]
+}
