@@ -7,6 +7,7 @@ import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Lead, Organization, TrackingEvent } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
+import { ClientLoginCreator } from '@/components/ClientLoginCreator'
 
 export const dynamic = 'force-dynamic'
 
@@ -27,6 +28,16 @@ export default async function AdminClientPage({
   if (!organization) notFound()
 
   const org = organization as Organization
+
+  const { data: memberships } = await supabase
+    .from('organization_members')
+    .select('user_id, role')
+    .eq('organization_id', org.id)
+  const memberIds = (memberships ?? []).map((membership) => membership.user_id)
+  const { data: memberProfiles } = memberIds.length
+    ? await supabase.from('profiles').select('id, email, full_name').in('id', memberIds)
+    : { data: [] }
+  const profilesById = new Map((memberProfiles ?? []).map((profile) => [profile.id, profile]))
 
   const [{ data: leads }, { data: eventRows }, { data: deliveryRows }, { data: integration }] =
     await Promise.all([
@@ -108,6 +119,35 @@ export default async function AdminClientPage({
           the organisation from the key, so the page never sends an id it could get wrong.
         </p>
         <ApiKeyMinter orgSlug={org.slug} />
+      </div>
+
+      <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+        <h2 className="text-sm font-medium">Client access</h2>
+        <p className="mt-1 text-sm text-[var(--color-muted)]">
+          Creates an account that can access only this client workspace. Existing accounts
+          are never silently attached to another client.
+        </p>
+        {(memberships ?? []).length > 0 ? (
+          <ul className="mt-3 divide-y divide-[var(--color-line)] rounded border border-[var(--color-line)] text-sm">
+            {(memberships ?? []).map((membership) => {
+              const profile = profilesById.get(membership.user_id)
+              return (
+                <li key={membership.user_id} className="flex items-center justify-between gap-4 px-3 py-2">
+                  <span className="min-w-0">
+                    <span className="block truncate">{profile?.full_name || profile?.email || 'Client user'}</span>
+                    {profile?.full_name && profile.email ? (
+                      <span className="block truncate text-xs text-[var(--color-muted)]">{profile.email}</span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-xs capitalize text-[var(--color-muted)]">{membership.role}</span>
+                </li>
+              )
+            })}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-[var(--color-muted)]">No client login exists yet.</p>
+        )}
+        <ClientLoginCreator orgSlug={org.slug} />
       </div>
 
       <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">

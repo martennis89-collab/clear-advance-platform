@@ -29,6 +29,12 @@ export interface CreateMetaClientState {
   apiUrl?: string
 }
 
+export interface CreateClientLoginState {
+  error?: string
+  email?: string
+  password?: string
+}
+
 function text(form: FormData, field: string): string {
   return String(form.get(field) ?? '').trim()
 }
@@ -40,6 +46,70 @@ function normaliseDomain(value: string): string | null {
   } catch {
     return null
   }
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+/**
+ * Create a fresh tenant-scoped login without ever reusing an existing account.
+ *
+ * Refusing existing users is deliberate: silently adding an existing identity
+ * to another organisation is exactly how accidental cross-client access starts.
+ * The generated password is returned once and is never stored by Clear Advance.
+ */
+export async function createClientLogin(
+  _previous: CreateClientLoginState | null,
+  formData: FormData,
+): Promise<CreateClientLoginState> {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const email = text(formData, 'email').toLowerCase()
+  const fullName = text(formData, 'full_name')
+
+  if (!EMAIL_RE.test(email)) return { error: 'Enter a valid client email address.' }
+  if (fullName.length < 2) return { error: 'Enter the client contact name.' }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) return { error: 'Unknown organisation.' }
+
+  const password = `Ca!${randomBytes(18).toString('base64url')}`
+  const admin = createSupabaseAdminClient()
+  const { data: created, error: createError } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+    user_metadata: { full_name: fullName },
+  })
+
+  if (createError || !created.user) {
+    return {
+      error:
+        createError?.code === 'email_exists' || createError?.message.toLowerCase().includes('already')
+          ? 'That email already has an account. It was not added to this client.'
+          : 'The client login could not be created.',
+    }
+  }
+
+  const { error: membershipError } = await admin.from('organization_members').insert({
+    organization_id: org.id,
+    user_id: created.user.id,
+    role: 'owner',
+  })
+
+  if (membershipError) {
+    // Do not leave behind an unscoped account if the tenant link fails.
+    await admin.auth.admin.deleteUser(created.user.id)
+    return { error: 'The client login could not be linked. Nothing was saved.' }
+  }
+
+  revalidatePath(`/admin/clients/${slug}`)
+  return { email, password }
 }
 
 /**
