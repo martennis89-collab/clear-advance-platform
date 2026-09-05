@@ -1,4 +1,4 @@
-/** Row shapes for the V0.1-V0.3 tables. Kept in step with supabase/migrations/. */
+/** Row shapes for the V0.1-V0.4 tables. Kept in step with supabase/migrations/. */
 
 export type OrgRole = 'owner' | 'admin' | 'member' | 'viewer'
 
@@ -82,6 +82,20 @@ export interface Appointment {
   lead_id: string
   scheduled_at: string
   status: AppointmentStatus
+  note: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface Sale {
+  id: string
+  organization_id: string
+  lead_id: string
+  /** Integer minor units. See lib/money.ts - never a float. */
+  amount_minor: number
+  currency: string
+  occurred_at: string
   note: string | null
   created_by: string | null
   created_at: string

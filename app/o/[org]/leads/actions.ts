@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { requireOrgOperator } from '@/lib/auth'
 import { zonedLocalToUtcIso } from '@/lib/datetime'
+import { parseAmountToMinor } from '@/lib/money'
 import { isAppointmentStatus, isLeadStatus } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
@@ -87,6 +88,43 @@ export async function updateAppointmentStatus(formData: FormData) {
   if (error) throw new Error('appointment_update_failed')
 
   // The database trigger advances the lead to Attended in this same transaction.
+
+  refresh(orgSlug, leadId)
+}
+
+export async function recordSale(formData: FormData) {
+  const orgSlug = String(formData.get('org') ?? '')
+  const leadId = String(formData.get('lead_id') ?? '')
+  const amountInput = String(formData.get('amount') ?? '')
+  const occurredLocal = String(formData.get('occurred_at') ?? '').trim()
+  const note = String(formData.get('note') ?? '').trim() || null
+
+  const { organization } = await requireOrgOperator(orgSlug)
+
+  // Reject rather than round: this number becomes the value we bid on.
+  const amountMinor = parseAmountToMinor(amountInput)
+  if (amountMinor === null) throw new Error('invalid_amount')
+
+  // When the treatment was actually sold, not when it was typed in. Google's
+  // offline conversion import wants the former.
+  const occurredAt = occurredLocal
+    ? zonedLocalToUtcIso(occurredLocal, organization.timezone)
+    : new Date().toISOString()
+  if (!occurredAt) throw new Error('invalid_datetime')
+
+  const supabase = await createSupabaseServerClient()
+
+  const { error } = await supabase.from('sales').insert({
+    organization_id: organization.id,
+    lead_id: leadId,
+    amount_minor: amountMinor,
+    currency: organization.currency,
+    occurred_at: occurredAt,
+    note,
+  })
+  if (error) throw new Error('sale_create_failed')
+
+  // The database trigger moves the lead to Won in this same transaction.
 
   refresh(orgSlug, leadId)
 }

@@ -3,10 +3,16 @@ import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
 import { canManageOrg, requireOrgMember } from '@/lib/auth'
 import { formatBg } from '@/lib/datetime'
+import { formatMoney, sumMinor } from '@/lib/money'
 import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
-import type { Appointment, Lead, LeadStatusHistory } from '@/lib/types'
-import { createAppointment, updateAppointmentStatus, updateLeadStatus } from '../actions'
+import type { Appointment, Lead, LeadStatusHistory, Sale } from '@/lib/types'
+import {
+  createAppointment,
+  recordSale,
+  updateAppointmentStatus,
+  updateLeadStatus,
+} from '../actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -30,21 +36,29 @@ export default async function LeadDetailPage({
   if (!leadRow) notFound()
   const lead = leadRow as Lead
 
-  const [{ data: historyRows }, { data: appointmentRows }] = await Promise.all([
-    supabase
-      .from('lead_status_history')
-      .select('*')
-      .eq('lead_id', lead.id)
-      .order('created_at', { ascending: false }),
-    supabase
-      .from('appointments')
-      .select('*')
-      .eq('lead_id', lead.id)
-      .order('scheduled_at', { ascending: false }),
-  ])
+  const [{ data: historyRows }, { data: appointmentRows }, { data: saleRows }] =
+    await Promise.all([
+      supabase
+        .from('lead_status_history')
+        .select('*')
+        .eq('lead_id', lead.id)
+        .order('created_at', { ascending: false }),
+      supabase
+        .from('appointments')
+        .select('*')
+        .eq('lead_id', lead.id)
+        .order('scheduled_at', { ascending: false }),
+      supabase
+        .from('sales')
+        .select('*')
+        .eq('lead_id', lead.id)
+        .order('occurred_at', { ascending: false }),
+    ])
 
   const history = (historyRows ?? []) as LeadStatusHistory[]
   const appointments = (appointmentRows ?? []) as Appointment[]
+  const sales = (saleRows ?? []) as Sale[]
+  const revenueMinor = sumMinor(sales.map((sale) => sale.amount_minor))
   const suggested = nextStage(lead.status)
   const tz = organization.timezone
   const campaign = [lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ')
@@ -157,6 +171,80 @@ export default async function LeadDetailPage({
                   className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
                 >
                   Насрочи час
+                </button>
+              </form>
+            ) : null}
+          </div>
+
+          <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="text-sm font-medium">Приход</h2>
+              {revenueMinor > 0 ? (
+                <p className="text-lg font-medium tabular-nums">
+                  {formatMoney(revenueMinor, organization.currency)}
+                </p>
+              ) : null}
+            </div>
+
+            {sales.length === 0 ? (
+              <p className="mt-2 text-sm text-[var(--color-muted)]">
+                Няма записана продажба.
+              </p>
+            ) : (
+              <ul className="mt-3 flex flex-col gap-2 text-sm">
+                {sales.map((sale) => (
+                  <li
+                    key={sale.id}
+                    className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-line)] pb-2 last:border-0 last:pb-0"
+                  >
+                    <span className="text-[var(--color-muted)]">
+                      {formatBg(sale.occurred_at, tz)}
+                      {sale.note ? ` · ${sale.note}` : ''}
+                    </span>
+                    <span className="tabular-nums">
+                      {formatMoney(sale.amount_minor, sale.currency)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {canManage ? (
+              <form action={recordSale} className="mt-5 flex flex-wrap items-end gap-3">
+                <input type="hidden" name="org" value={org} />
+                <input type="hidden" name="lead_id" value={lead.id} />
+                <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+                  Стойност ({organization.currency})
+                  <input
+                    type="text"
+                    name="amount"
+                    inputMode="decimal"
+                    placeholder="4000"
+                    required
+                    className="w-32 rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </label>
+                <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+                  Дата на продажбата
+                  <input
+                    type="datetime-local"
+                    name="occurred_at"
+                    className="rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </label>
+                <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
+                  Бележка
+                  <input
+                    type="text"
+                    name="note"
+                    className="w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
+                >
+                  Запиши продажба
                 </button>
               </form>
             ) : null}

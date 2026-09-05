@@ -121,6 +121,6 @@ not a missing capability.
 | V0.1 | Supabase, auth, organizations, members, roles, RLS, admin + client shells | done |
 | V0.2 | `api_keys`, `leads`, ingestion API, lead list, Kamborlieva connected | done |
 | V0.3 | CRM pipeline, status history, appointments, lead notifications | done |
-| V0.4 | Sales and revenue | not started |
+| V0.4 | Sales and revenue | done |
 | V0.5 | Event engine (`tracking_events`) | not started |
 | V0.6 | Stape, Meta CAPI, Google, GA4, spend, ROAS, tracking health | not started |

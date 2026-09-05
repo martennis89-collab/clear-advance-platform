@@ -185,6 +185,65 @@ try {
     historyInsertError?.code ?? '',
   )
 
+  const { data: bSale, error: bSaleError } = await admin
+    .from('sales')
+    .insert({
+      organization_id: b.orgId,
+      lead_id: b.leadId,
+      amount_minor: 400000,
+      currency: 'EUR',
+    })
+    .select('id')
+    .single()
+  if (bSaleError) throw new Error(`sale b: ${bSaleError.message}`)
+
+  const { error: saleError } = await asA.from('sales').insert({
+    organization_id: a.orgId,
+    lead_id: a.leadId,
+    amount_minor: 400000,
+    currency: 'EUR',
+  })
+  check('an operator can record a sale', !saleError, saleError?.code ?? '')
+
+  const { data: wonLead } = await asA
+    .from('leads')
+    .select('status')
+    .eq('id', a.leadId)
+    .single()
+  check(
+    'a recorded sale atomically advances its lead to won',
+    wonLead?.status === 'won',
+    wonLead?.status ?? 'missing',
+  )
+
+  const { data: visibleSales } = await asA.from('sales').select('id')
+  const saleIds = (visibleSales ?? []).map((row) => row.id)
+  check("member of A cannot see B's revenue", !saleIds.includes(bSale.id), `saw ${saleIds.length} sale(s)`)
+
+  const { error: crossOrgSaleError } = await asA.from('sales').insert({
+    organization_id: a.orgId,
+    lead_id: b.leadId,
+    amount_minor: 100000,
+    currency: 'EUR',
+  })
+  check(
+    "a sale cannot pair organisation A with B's lead",
+    Boolean(crossOrgSaleError),
+    crossOrgSaleError?.code ?? '',
+  )
+
+  const { error: negativeSaleError } = await asA.from('sales').insert({
+    organization_id: a.orgId,
+    lead_id: a.leadId,
+    amount_minor: -100,
+    currency: 'EUR',
+  })
+  check(
+    'a negative conversion value is rejected',
+    Boolean(negativeSaleError),
+    negativeSaleError?.code ?? '',
+  )
+
   const { error: viewerRoleError } = await admin
     .from('organization_members')
     .update({ role: 'viewer' })
@@ -223,6 +282,18 @@ try {
     'a viewer cannot create an appointment',
     Boolean(viewerAppointmentInsertError),
     viewerAppointmentInsertError?.code ?? '',
+  )
+
+  const { error: viewerSaleInsertError } = await asA.from('sales').insert({
+    organization_id: a.orgId,
+    lead_id: a.leadId,
+    amount_minor: 250000,
+    currency: 'EUR',
+  })
+  check(
+    'a viewer cannot record revenue',
+    Boolean(viewerSaleInsertError),
+    viewerSaleInsertError?.code ?? '',
   )
 
   const anon = createClient(url, anonKey, { auth: { persistSession: false } })

@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import { formatMoney } from '@/lib/money'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Organization } from '@/lib/types'
 
@@ -20,7 +21,10 @@ export default async function AdminPage() {
 
   // One row per lead, tallied in memory. Honest at one clinic's volume; when it
   // stops being honest this becomes a grouped count in Postgres.
-  const { data: leadRows } = await supabase.from('leads').select('organization_id, status')
+  const [{ data: leadRows }, { data: saleRows }] = await Promise.all([
+    supabase.from('leads').select('organization_id, status'),
+    supabase.from('sales').select('organization_id, amount_minor'),
+  ])
 
   // Leads is the vanity number. Booked and Won are the ones that will become ad
   // platform events - they are what tells us whether the spend actually worked.
@@ -31,6 +35,14 @@ export default async function AdminPage() {
     if (['booked', 'attended', 'won'].includes(row.status)) tally.booked += 1
     if (row.status === 'won') tally.won += 1
     counts.set(row.organization_id, tally)
+  }
+
+  const revenue = new Map<string, number>()
+  for (const sale of saleRows ?? []) {
+    revenue.set(
+      sale.organization_id,
+      (revenue.get(sale.organization_id) ?? 0) + sale.amount_minor,
+    )
   }
 
   const clients = (organizations ?? []) as Organization[]
@@ -54,6 +66,7 @@ export default async function AdminPage() {
               <th className="px-4 py-3 font-medium">Leads</th>
               <th className="px-4 py-3 font-medium">Booked</th>
               <th className="px-4 py-3 font-medium">Won</th>
+              <th className="px-4 py-3 font-medium">Revenue</th>
             </tr>
           </thead>
           <tbody>
@@ -72,6 +85,9 @@ export default async function AdminPage() {
                 <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.leads ?? 0}</td>
                 <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.booked ?? 0}</td>
                 <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.won ?? 0}</td>
+                <td className="px-4 py-3 tabular-nums">
+                  {formatMoney(revenue.get(org.id) ?? 0, org.currency, 'en-GB')}
+                </td>
               </tr>
             ))}
           </tbody>

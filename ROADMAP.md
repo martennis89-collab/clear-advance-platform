@@ -34,8 +34,12 @@ pipeline advancement, and consented capture plus 90-day retention of irrecoverab
 advertising identity. Remaining production and multi-tenant generalisation work is in
 `BACKLOG.md`; it does not unlock V0.4.
 
-### V0.4 — Revenue — LOCKED
-`sales`, treatment value on a won lead, revenue per organisation.
+### V0.4 — Revenue — DONE
+`sales` in integer minor units (never a float), treatment value and sale date on a won
+lead, revenue on the client overview and in the master console. Recording a sale moves
+the lead to Won inside the same database transaction, like appointments in V0.3.
+`occurred_at` is stored separately from `created_at` because Google's offline
+conversion import wants when the sale happened, not when it was typed in.
 
 ### V0.5 — Event engine — LOCKED
 `tracking_events`: `lead_created`, `lead_qualified`, `appointment_booked`,

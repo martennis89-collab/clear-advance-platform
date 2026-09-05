@@ -41,7 +41,7 @@ All intelligence — storage, attribution, CRM, tracking — lives here.
 Do not build, scaffold, stub, mock, or "prepare for" any of the following. They are all
 real parts of the product (see `ARCHITECTURE.md`) and all of them come later:
 
-- Sales, revenue, treatment value, ROAS
+- ROAS, cost and ad-spend figures of any kind
 - Attribution reporting, dashboards with charts, exports, filters
 - The tracking event engine (`tracking_events`), Stape, Meta CAPI, Google Ads, GA4
 - Campaign / ad-spend ingestion
@@ -56,8 +56,9 @@ If a task appears to require something on this list, **stop and ask** rather tha
 building a small version of it. A stub is not a compromise — it is the first 200 lines of
 the thing we said we would not build yet.
 
-Currently in scope: maintenance and production hardening of **V0.1-V0.3**. Do not
-start V0.4. See `ROADMAP.md`.
+Currently in scope: maintenance and production hardening of **V0.1-V0.4**. V0.4
+(revenue) was unlocked by Martin on 2026-09-05 and is built. V0.5 (event engine)
+and V0.6 (Stape, Meta, Google) remain locked and need the same explicit unlock.
 
 **Why the pipeline exists:** every stage after `new` is a conversion event that Meta
 and Google cannot see today. `lead_created` is the signal that makes ad platforms buy

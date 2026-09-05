@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { requireOrgMember } from '@/lib/auth'
+import { formatMoney, sumMinor } from '@/lib/money'
 import { LOST, PIPELINE, STATUS_BG, STATUS_TONE } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { LeadStatus } from '@/lib/types'
@@ -17,10 +18,10 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
   const { organization } = await requireOrgMember(org)
 
   const supabase = await createSupabaseServerClient()
-  const { data: rows } = await supabase
-    .from('leads')
-    .select('status')
-    .eq('organization_id', organization.id)
+  const [{ data: rows }, { data: saleRows }] = await Promise.all([
+    supabase.from('leads').select('status').eq('organization_id', organization.id),
+    supabase.from('sales').select('amount_minor').eq('organization_id', organization.id),
+  ])
 
   const counts = new Map<LeadStatus, number>()
   for (const row of rows ?? []) {
@@ -30,6 +31,7 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
 
   const total = rows?.length ?? 0
   const lost = counts.get(LOST) ?? 0
+  const revenueMinor = sumMinor((saleRows ?? []).map((sale) => sale.amount_minor))
 
   return (
     <section className="flex flex-col gap-6">
@@ -38,6 +40,15 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
         <p className="text-sm text-[var(--color-muted)]">
           {total} {total === 1 ? 'запитване' : 'запитвания'} общо
           {lost > 0 ? ` · ${lost} загубени` : ''}
+        </p>
+      </div>
+
+      <div className="w-fit rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-6 py-5">
+        <p className="text-xs uppercase tracking-wide text-[var(--color-muted)]">
+          Приход от спечелени
+        </p>
+        <p className="mt-1 text-3xl font-medium tabular-nums">
+          {formatMoney(revenueMinor, organization.currency)}
         </p>
       </div>
 

@@ -39,12 +39,13 @@ Prerequisites: merge the landing page's uncommitted work, publish the Bulgarian 
 notice, schedule the 90-day attribution purge, configure and test Resend, and run the
 isolation plus end-to-end ingestion checks against the hosted environment.
 
-## 4. Local Supabase Studio image is broken
+## 4. Local Supabase Studio image — RE-PULLED 2026-09-05
 
-`npx supabase start` fails on an unhealthy Studio container (corrupt image from an
-interrupted pull) and takes the whole stack down with it. Workaround in use:
+The corrupt Studio image was deleted and pulled again
+(`ghcr.io/supabase/studio:2026.08.17-sha-0c1da8f`). Not yet proven: the next full
+`npx supabase start` (without `-x studio,...`) is the confirmation. If it fails the same
+way, the workaround remains
 `npx supabase start -x studio,imgproxy,storage-api,edge-runtime,logflare,vector,supavisor`.
-Re-pull the image to get Studio back.
 
 ## 5. Tenant locale and phone-country configuration
 
