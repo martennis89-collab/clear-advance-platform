@@ -18,8 +18,7 @@ removed after 90 days by `public.purge_expired_ad_identity`; production must sch
 `npm run attribution:purge` daily. Unit and HTTP ingestion checks cover consent granted,
 consent refused, JSON sanitisation, and retention cleanup.
 
-This remains capture-only work. The event engine, Meta/Google outcome delivery, and ROAS
-reporting stay locked to their roadmap milestones.
+The 90-day deletion rule remains in force now that outcome delivery exists.
 
 ---
 
@@ -29,13 +28,11 @@ The verified V0.3 baseline is commit `90b256e` on `main`. The mistakenly initial
 empty repository under `Documents/ChatGPT/Clear Advance Dashboard Server Side` is not
 the application and should not be used for future work.
 
-## 3. Stape container for Kamborlieva — BLOCKED
+## 3. Stape container for Kamborlieva — IN PROGRESS
 
-See `STAPE.md` for the full runbook and what I found in the account (EU region, no
-containers, no billing info). Blocked on two things only Martin can unblock: billing
-information in Stape, and DNS access to `diamondclinic.bg` for the container's
-first-party subdomain. Doing it before the domain exists produces third-party cookies
-and has to be redone.
+The EU South container exists on the Free plan and `t.diamondclinic.bg` is registered
+with Stape. It is waiting for the DNS CNAME and a Google Tag Manager server-container
+configuration. See `STAPE.md` for the exact record and remaining sequence.
 
 Key finding: use an **sGTM container**, not the Meta CAPI Gateway. The gateway is
 Meta-only and driven by browser pixel events, so it cannot carry `appointment_attended`
@@ -46,7 +43,7 @@ or `sale`.
 `C:` reached **0 bytes free** (457.7 GB used), which is what had been crashing Docker
 Desktop all day, including the "corrupt" Supabase Studio image, which was really an
 interrupted pull. Space has since been reclaimed (113 GB free) and the full verification
-suite now runs: isolation 31/31, ingestion 8/8, delivery 17/17.
+suite now runs: unit 26/26, isolation 31/31, ingestion 8/8, delivery 33/33.
 
 Worth knowing if it recurs: Docker was the largest consumer at 39.1 GB, then Chrome at
 7.6 GB and the npm cache at 3.1 GB. All `node_modules` in `Documents` together came to
@@ -61,8 +58,8 @@ and `api.clearadvance.bg` DNS. Then the cutover check: verify a real submission 
 before Kamborlieva's page is pointed at production.
 
 Prerequisites: merge the landing page's uncommitted work, publish the Bulgarian privacy
-notice, schedule the 90-day attribution purge, configure and test Resend, and run the
-isolation plus end-to-end ingestion checks against the hosted environment.
+notice, schedule dispatch plus the 90-day attribution purge, configure and test Resend,
+and run isolation, ingestion, and delivery checks against the hosted environment.
 
 ## 6. Local Supabase Studio image — RE-PULLED 2026-09-05
 

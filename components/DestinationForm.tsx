@@ -9,7 +9,7 @@ const INPUT =
 export interface Destination {
   provider: string
   endpoint_url: string | null
-  secret: string | null
+  secret_hint: string | null
   meta_pixel_id: string | null
   meta_capi_token_hint: string | null
   meta_test_event_code: string | null
@@ -26,6 +26,7 @@ export function DestinationForm({
 }) {
   const [provider, setProvider] = useState(destination?.provider ?? 'meta_capi')
   const hasToken = Boolean(destination?.meta_capi_token_hint)
+  const hasContainerSecret = Boolean(destination?.secret_hint)
 
   return (
     <form action={saveDestination} className="mt-4 flex flex-col gap-3">
@@ -113,12 +114,15 @@ export function DestinationForm({
             Shared secret
             <input
               name="secret"
-              defaultValue={destination?.secret ?? ''}
+              type="password"
+              placeholder={hasContainerSecret ? 'Stored — leave blank to keep it' : ''}
               autoComplete="off"
               className={INPUT}
             />
             <span className="text-xs text-[var(--color-muted)]">
-              Sent as a bearer token so the container can reject anything that is not us.
+              {hasContainerSecret
+                ? `Currently set: ${destination?.secret_hint}. Leave blank to keep it.`
+                : 'Sent as a bearer token so the container can reject anything that is not us.'}
             </span>
           </label>
         </>

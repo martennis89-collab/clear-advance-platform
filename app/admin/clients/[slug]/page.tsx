@@ -47,7 +47,7 @@ export default async function AdminClientPage({
     supabase
       .from('integrations')
       .select(
-        'provider, endpoint_url, secret, enabled, test_mode, meta_pixel_id, meta_capi_token_hint, meta_test_event_code',
+        'provider, endpoint_url, secret_hint, enabled, test_mode, meta_pixel_id, meta_capi_token_hint, meta_test_event_code',
       )
       .eq('organization_id', org.id)
       .maybeSingle(),

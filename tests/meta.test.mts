@@ -78,6 +78,22 @@ test('the deduplication id and action source survive', () => {
   assert.equal(body.data[0].action_source, 'system_generated')
 })
 
+test('a browser event carries its landing page URL', () => {
+  const body = buildMetaBody(
+    {
+      ...payload,
+      event_name: 'lead_created',
+      action_source: 'website',
+      attribution: { landing_page: 'https://invisalign.diamondclinic.bg/' },
+    },
+    { accessToken: TOKEN },
+  )
+  assert.equal(
+    body.data[0].event_source_url,
+    'https://invisalign.diamondclinic.bg/',
+  )
+})
+
 test('the access token travels in the body, never the URL', () => {
   const body = buildMetaBody(payload, { accessToken: TOKEN })
   assert.equal(body.access_token, TOKEN)

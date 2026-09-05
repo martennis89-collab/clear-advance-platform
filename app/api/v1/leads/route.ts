@@ -1,4 +1,5 @@
-import { NextResponse, type NextRequest } from 'next/server'
+import { after, NextResponse, type NextRequest } from 'next/server'
+import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { bearerToken, resolveApiKey, touchApiKey } from '@/lib/ingest/apiKeys'
 import { clientIp, rateLimit } from '@/lib/ingest/rateLimit'
 import { notifyNewLead } from '@/lib/notify'
@@ -153,6 +154,30 @@ export async function POST(req: NextRequest) {
       utm_campaign: row.utm_campaign,
     },
   })
+
+  // Send only this lead's event after the response. The queue remains the
+  // durable source of truth, so a failed or interrupted attempt is retried by
+  // the scheduled dispatcher without making the form wait on Meta.
+  if (lead.consent_marketing) {
+    after(async () => {
+      try {
+        const { data: event, error: eventError } = await admin
+          .from('tracking_events')
+          .select('id')
+          .eq('lead_id', data.id)
+          .eq('event_name', 'lead_created')
+          .maybeSingle()
+
+        if (eventError) throw eventError
+        if (event) await dispatchTrackingEvent(event.id, admin)
+      } catch (err) {
+        console.error(
+          '[leads] immediate delivery failed',
+          err instanceof Error ? err.message : err,
+        )
+      }
+    })
+  }
 
   return NextResponse.json({ ok: true, lead_id: data.id }, { status: 201 })
 }

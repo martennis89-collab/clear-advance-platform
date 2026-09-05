@@ -68,12 +68,9 @@ Two reasons that is the wrong product here:
 An sGTM container accepts our server-to-server events and fans them out to Meta,
 Google Ads and GA4 from one place. One container per client.
 
-`STAPE_CAPI_URL` in `kamborlieva-lp` is a separate matter, and not a mistake.
-That call is Graph-API shaped -- `{base}/{version}/{pixelId}/events` -- so the
-slot takes either `https://graph.facebook.com` directly or a proxy in front of
-it, which is exactly what CAPI Gateway is. The sGTM container is not a drop-in
-for that URL; it serves the *offline* events at its own data-client path. Two
-jobs, two endpoints.
+The landing page no longer has a CAPI URL or token. Clear Advance can deliver
+directly to Meta during phase 1, then switch the same event stream to the sGTM
+container when its data client and Google tags are ready.
 
 ## What is blocking now
 
@@ -119,10 +116,10 @@ redoing an earlier step.
 
 ### Phase 1 — Meta ads, today. No GTM, no container, no tracking DNS.
 
-Set `STAPE_CAPI_URL=https://graph.facebook.com` and the landing page sends the
-`Lead` event to Meta's Conversions API itself, deduplicated against the browser
-pixel by a shared `event_id`. Meta optimises on leads. The only DNS record this
-needs is `invisalign` for the landing page.
+Choose **Meta Conversions API — direct** in the Clear Advance console and enter the
+pixel id plus CAPI token there. The landing page reads the public pixel id through its
+server-held Clear Advance key; Clear Advance sends the matching server `Lead` with the
+same `event_id`. No Meta credential is stored in the landing-page project.
 
 Meanwhile the platform records everything regardless: appointments, attendance,
 sales, and **all six click identifiers** -- `fbclid`, `fbp`, `fbc`, `gclid`,

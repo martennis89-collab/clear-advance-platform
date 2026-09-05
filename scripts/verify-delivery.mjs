@@ -15,6 +15,7 @@ import { createHash } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 import { loadEnv, requireEnv } from './env.mjs'
 import { encryptSecret, secretHint } from '../lib/crypto.ts'
+import { generateApiKey } from '../lib/ingest/apiKeys.ts'
 
 loadEnv()
 
@@ -96,6 +97,15 @@ async function dispatch() {
   return response.json()
 }
 
+async function waitFor(predicate, timeoutMs = 3000) {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (predicate()) return true
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  return predicate()
+}
+
 async function makeOrg(label, endpointUrl) {
   const { data: org, error } = await admin
     .from('organizations')
@@ -109,7 +119,8 @@ async function makeOrg(label, endpointUrl) {
     const { error: intError } = await admin.from('integrations').insert({
       organization_id: org.id,
       endpoint_url: endpointUrl,
-      secret: containerSecret,
+      secret_encrypted: encryptSecret(containerSecret),
+      secret_hint: secretHint(containerSecret),
       enabled: true,
     })
     if (intError) throw new Error(`integration ${label}: ${intError.message}`)
@@ -147,6 +158,16 @@ try {
   // ---------------------------------------------- a consented lead is sent
   const orgId = await makeOrg('a', endpoint)
   const leadId = await makeLead(orgId, 'a', true)
+
+  const { data: containerIntegration } = await admin
+    .from('integrations')
+    .select('*')
+    .eq('organization_id', orgId)
+    .single()
+  check(
+    'the container bearer secret is not stored in plaintext',
+    !JSON.stringify(containerIntegration ?? {}).includes(containerSecret),
+  )
 
   await dispatch()
 
@@ -246,6 +267,65 @@ try {
     new Date(failed?.next_attempt_at ?? 0).getTime() > Date.now(),
   )
 
+  // -------------------------- enabling a destination recovers earlier events
+  const lateOrgId = await makeOrg('late', null)
+  await makeLead(lateOrgId, 'late', true)
+  const { data: beforeIntegration } = await admin
+    .from('event_deliveries')
+    .select('status')
+    .eq('organization_id', lateOrgId)
+    .single()
+  check(
+    'an event records that no destination existed yet',
+    beforeIntegration?.status === 'skipped_no_integration',
+  )
+
+  await admin.from('integrations').insert({
+    organization_id: lateOrgId,
+    endpoint_url: endpoint,
+    secret_encrypted: encryptSecret(containerSecret),
+    secret_hint: secretHint(containerSecret),
+    enabled: true,
+  })
+  const { data: requeued } = await admin
+    .from('event_deliveries')
+    .select('status')
+    .eq('organization_id', lateOrgId)
+    .single()
+  check('enabling a destination requeues the earlier event', requeued?.status === 'pending')
+  await dispatch()
+  check(
+    'the recovered event reaches the destination',
+    received.some((payload) => payload.event_id === `deliver-late-${stamp}`),
+  )
+
+  // -------------------------------- overlapping workers claim only one copy
+  const claimOrgId = await makeOrg('claim', endpoint)
+  const claimLeadId = await makeLead(claimOrgId, 'claim', true)
+  const { data: claimEvent } = await admin
+    .from('tracking_events')
+    .select('id')
+    .eq('lead_id', claimLeadId)
+    .eq('event_name', 'lead_created')
+    .single()
+  const claims = await Promise.all([
+    admin.rpc('claim_event_deliveries', {
+      batch_size: 1,
+      only_tracking_event_id: claimEvent.id,
+    }),
+    admin.rpc('claim_event_deliveries', {
+      batch_size: 1,
+      only_tracking_event_id: claimEvent.id,
+    }),
+  ])
+  if (claims.some((claim) => claim.error)) {
+    throw new Error('concurrent claim RPC failed')
+  }
+  check(
+    'overlapping workers cannot claim the same event',
+    claims.reduce((sum, claim) => sum + (claim.data?.length ?? 0), 0) === 1,
+  )
+
   // ------------------------------------ a Meta destination reaches Meta
   const { data: metaOrg } = await admin
     .from('organizations')
@@ -316,6 +396,51 @@ try {
   check(
     'and no column of the stored row holds it in the clear',
     !JSON.stringify(storedRow ?? {}).includes(META_TOKEN),
+  )
+
+  // -------------------- a landing page reads config and triggers one Lead
+  const generatedKey = generateApiKey()
+  await admin.from('api_keys').insert({
+    organization_id: metaOrg.id,
+    name: 'Delivery verification landing page',
+    key_prefix: generatedKey.prefix,
+    key_hash: generatedKey.hash,
+  })
+
+  const configResponse = await fetch(`${baseUrl}/api/v1/config`, {
+    headers: { Authorization: `Bearer ${generatedKey.key}` },
+  })
+  const config = await configResponse.json()
+  check(
+    'the landing page can read its public pixel id through its ingestion key',
+    configResponse.ok && config.meta_pixel_id === '1234567890123456',
+  )
+
+  const immediateEventId = `deliver-immediate-${stamp}`
+  const leadResponse = await fetch(`${baseUrl}/api/v1/leads`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${generatedKey.key}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      name: 'Мария Незабавна',
+      phone: '0888 445 566',
+      consent_privacy: true,
+      consent_marketing: true,
+      event_id: immediateEventId,
+      first_touch: { utm_source: 'meta' },
+      last_touch: { utm_source: 'meta' },
+    }),
+  })
+  check('central ingestion accepts the landing-page lead', leadResponse.ok)
+  check(
+    'Clear Advance delivers the matching server Lead after responding',
+    await waitFor(() =>
+      metaReceived.some(
+        (request) => request.body?.data?.[0]?.event_id === immediateEventId,
+      ),
+    ),
   )
 
   // ------------------------------------------------- the endpoint is guarded

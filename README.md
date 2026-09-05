@@ -5,7 +5,7 @@ Kamborlieva is client #1, not the product — see `CLAUDE.md`.
 
 - `ARCHITECTURE.md` — where this is going
 - `PRODUCT.md` — the product contract and drift test
-- `ROADMAP.md` — what is in scope right now (V0.1-V0.3 hardening)
+- `ROADMAP.md` — what is built now and what remains locked
 
 ## Local setup
 
@@ -34,6 +34,7 @@ npm run key:create -- kamborlieva "Kamborlieva landing page"
 npm run dev
 npm run verify:isolation
 npm run verify:ingestion
+npm run verify:delivery
 ```
 
 Advertising identifiers are accepted only with marketing consent and retained for 90
@@ -51,3 +52,7 @@ curl -X POST http://localhost:3000/api/v1/leads \
 
 The organisation is resolved from the API key. An `organization_id` in the body is
 ignored.
+
+The same bearer key authorises `GET /api/v1/config`, which returns only public
+browser configuration such as the enabled Meta pixel id. Ad-platform tokens remain
+encrypted in Clear Advance and are never returned to a landing page.

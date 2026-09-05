@@ -66,7 +66,7 @@ export async function saveDestination(formData: FormData) {
 
   const { data: existing } = await supabase
     .from('integrations')
-    .select('id, meta_capi_token_encrypted, meta_capi_token_hint')
+    .select('id, meta_capi_token_encrypted, meta_capi_token_hint, secret_encrypted, secret_hint')
     .eq('organization_id', org.id)
     .maybeSingle()
 
@@ -80,7 +80,9 @@ export async function saveDestination(formData: FormData) {
   if (provider === 'meta_capi') {
     row.endpoint_url = null
     row.secret = null
-    row.meta_pixel_id = text(formData, 'meta_pixel_id')
+    const pixelId = text(formData, 'meta_pixel_id')
+    if (!/^\d{5,30}$/.test(pixelId)) throw new Error('invalid_pixel_id')
+    row.meta_pixel_id = pixelId
     row.meta_test_event_code = text(formData, 'meta_test_event_code') || null
 
     const token = text(formData, 'meta_capi_token')
@@ -98,11 +100,21 @@ export async function saveDestination(formData: FormData) {
     }
   } else {
     row.endpoint_url = text(formData, 'endpoint_url')
-    row.secret = text(formData, 'secret') || null
+    row.secret = null
     row.meta_pixel_id = null
     row.meta_capi_token_encrypted = null
     row.meta_capi_token_hint = null
     row.meta_test_event_code = null
+
+    const secret = text(formData, 'secret')
+    if (secret) {
+      row.secret_encrypted = encryptSecret(secret)
+      row.secret_hint = secretHint(secret)
+    } else {
+      if (row.enabled && !existing?.secret_encrypted) throw new Error('secret_required')
+      row.secret_encrypted = existing?.secret_encrypted ?? null
+      row.secret_hint = existing?.secret_hint ?? null
+    }
   }
 
   const { error } = existing

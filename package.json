@@ -16,7 +16,7 @@
     "attribution:purge": "node scripts/purge-attribution.mjs",
     "test": "node --experimental-strip-types --test tests/*.test.mts",
     "dispatch": "node scripts/dispatch.mjs",
-    "integration:set": "node scripts/set-integration.mjs",
+    "integration:set": "node --experimental-strip-types scripts/set-integration.mjs",
     "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs"
   },
   "dependencies": {

@@ -4,8 +4,7 @@
 
 Clear Advance Platform is multi-tenant lead and measurement infrastructure for Clear
 Advance clients. It receives leads from separate client websites, records the real
-offline journey, and will later return trustworthy conversion outcomes to advertising
-platforms.
+offline journey, and returns consented conversion outcomes to advertising platforms.
 
 The CRM is an instrument, not the product. Its job is to produce reliable `qualified`,
 `booked`, `attended`, and `won` signals that an advertising platform cannot observe in
@@ -15,7 +14,8 @@ the browser.
 
 - Clear Advance staff use the master console across organisations.
 - A client's owner and staff use the shared client application within their organisation.
-- A client website is a write-only machine caller identified by an ingestion API key.
+- A client website is a machine caller identified by an ingestion API key. It writes
+  leads and may read only its public browser configuration.
 
 Dr Kamborlieva is client #1 and the current launch customer. Her language, country,
 industry, currency, workflows, and brand must remain configuration rather than become
@@ -33,13 +33,14 @@ platform assumptions.
 
 ## Current scope
 
-V0.1-V0.3 maintenance and production hardening: tenant foundation, ingestion, lead
-pipeline, appointments, status history, notification, permissions, and launch safety.
+V0.1-V0.7 maintenance and production hardening: tenant foundation, ingestion, lead
+pipeline, revenue, the conversion event stream, delivery, onboarding, permissions, and
+launch safety.
 
 ## Explicitly out of scope
 
-Revenue, the event engine, ad-platform delivery, spend/ROAS reporting, tracking-health
-monitoring, workflow builders, AI, billing, and self-serve onboarding remain locked by
+Ad-spend ingestion, ROAS reporting, Google/GA4 container tags, automated Stape
+provisioning, workflow builders, AI, billing, and self-serve onboarding remain locked by
 `ROADMAP.md` and `CLAUDE.md`.
 
 ## Drift test
@@ -53,8 +54,9 @@ A change is off-course if it:
 - weakens tenant isolation, consent handling, auditability, or signal consistency; or
 - implements a locked milestone early.
 
-## V0.3 success condition
+## Launch success condition
 
 A real Kamborlieva submission reaches the correct organisation, alerts the clinic, can
 move through appointment outcomes without inconsistent rows, remains invisible to
-another tenant, and preserves the attribution data required by later milestones.
+another tenant, and produces one consented, recoverable conversion stream without
+placing ad-platform secrets in a landing-page repository.

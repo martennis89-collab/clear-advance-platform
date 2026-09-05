@@ -56,9 +56,11 @@ If a task appears to require something on this list, **stop and ask** rather tha
 building a small version of it. A stub is not a compromise — it is the first 200 lines of
 the thing we said we would not build yet.
 
-Currently in scope: maintenance and production hardening of **V0.1-V0.6**. V0.4
+Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
-V0.6 (delivery) is built and unit-proven; it awaits a real Stape container (`STAPE.md`).
+V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits
+container configuration and DNS verification (`STAPE.md`); direct Meta delivery is
+available without that dependency.
 
 `tracking_events` exists and is append-only, written only by database triggers from
 `lead_status_history` and `sales`. Never insert into it from application code, never

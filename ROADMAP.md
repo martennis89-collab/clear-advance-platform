@@ -59,14 +59,9 @@ re-checked at send time. Personal data is SHA-256 hashed before it leaves, so no
 patient detail reaches a tagging container. Credentials for Meta and Google live in the
 client's Stape container, not our database.
 
-Proven by 13 unit tests and by `npm run verify:delivery` (17/17) against a local
-stand-in container. **Not** yet proven against a real Stape container — see `STAPE.md`, which is blocked on billing and
-on the client's domain.
-
-### Later — LOCKED
-Ad spend ingestion, ROAS, tracking health monitoring, onboarding wizard, Stape
-provisioning via the Stape API, AI.
-
+Proven by `npm test` (26/26) and `npm run verify:delivery` (33/33) against local
+stand-ins. **Not** yet proven against the real Stape container — see `STAPE.md`, which
+is waiting on DNS verification and its GTM server-container configuration.
 
 ### V0.7 — Onboarding — DONE
 
@@ -88,6 +83,15 @@ not the same risk as a Google refresh token. So it is allowed, and it is encrypt
 AES-256-GCM under a key held outside the database, never returned to a browser, and
 never placed in a URL where a log could keep it.
 
-Proven by `npm run verify:delivery` (25/25), which drives both destinations through the
-real dispatcher and asserts that no raw patient detail and no token in the clear reaches
-either one.
+The landing page reads only the public pixel id through its server-held ingestion key.
+The platform dispatches its `lead_created` event after responding and the scheduled
+worker remains the durable retry path. Queue rows are atomically leased, and enabling a
+destination reactivates events recorded before it existed.
+
+Proven by `npm run verify:delivery` (33/33), which drives both destinations through the
+real dispatcher and asserts recovery, concurrency-safe claiming, central Lead delivery,
+and that no raw patient detail or plaintext secret reaches either destination.
+
+### Later — LOCKED
+Ad-spend ingestion, ROAS, Google/GA4 container tags, automated Stape provisioning,
+workflow builders, AI, billing, and self-serve onboarding.

@@ -1,8 +1,8 @@
 # Clear Advance Platform — Architecture
 
 The long-term picture. Written down so the direction is unambiguous and the code can
-stay boring. **Most of this does not exist yet** — every section is tagged with the
-version that builds it, and `CLAUDE.md` forbids building ahead.
+stay boring. Every section is tagged with the version that builds it, and `CLAUDE.md`
+forbids building ahead.
 
 ## The shape of the thing
 
@@ -48,20 +48,22 @@ organisation. We do not maintain twenty dashboards.
      PostgreSQL     Event Engine                V0.5
      (Supabase)          │
                          ▼
-                       Stape                    V0.6
+                  Delivery queue                V0.6
                          │
                   ┌──────┴──────┐
                   ▼             ▼
-                Meta          Google            V0.6+
+              Meta direct     Stape
+                                  │
+                             Meta / Google       V0.6+
 ```
 
 The important inversion: **landing pages do not talk to Stape, Meta or Google.** They
 talk to us; we own the event engine. Adding a fourth ad platform then means changing one
 codebase, not seven websites.
 
-> Transitional exception: `kamborlieva-lp` still fires its own Meta Pixel + Stape CAPI
-> `Lead` event, because the central event engine is V0.5. That call moves here when the
-> engine exists — not before.
+The browser pixel remains on the landing page and loads only after consent. Its public
+pixel id comes from `GET /api/v1/config`; the CAPI token and every server-side event
+remain in Clear Advance.
 
 ## Data model
 
@@ -96,7 +98,7 @@ through a compromised or buggy application layer. Clear Advance staff
 |---|---|
 | Clear Advance admin (Martin) | `/admin` — every client, plus any single client's view |
 | Clinic owner / staff | `/o/<slug>` — their organisation only |
-| Landing page (machine) | Nothing. Write-only, through one API key, into one org. |
+| Landing page (machine) | Write leads and read its public pixel id through one API key. |
 
 Users are created by invitation. There is no public signup, and there will not be one
 until the product is sold self-serve.
@@ -110,9 +112,8 @@ until the product is sold self-serve.
              -> their leads appear in their dashboard
 ```
 
-No new CRM. No new dashboard. No new database. In V0.2 this is two scripts
-(`create-user`, `create-api-key`) plus a seed row; the wizard is a later convenience,
-not a missing capability.
+No new CRM. No new dashboard. No new database. The V0.7 console creates the
+organisation, destination, and one-time API key in the same shared platform.
 
 ## Version map
 

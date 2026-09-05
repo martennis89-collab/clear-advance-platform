@@ -49,6 +49,13 @@ export function buildMetaBody(
     user_data: userData,
   }
 
+  if (
+    payload.action_source === 'website' &&
+    typeof payload.attribution.landing_page === 'string'
+  ) {
+    event.event_source_url = payload.attribution.landing_page
+  }
+
   if (payload.value !== undefined) {
     event.custom_data = { value: payload.value, currency: payload.currency ?? 'EUR' }
   }

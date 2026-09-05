@@ -17,7 +17,6 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
  * existed - it makes the ad platform's model confidently wrong.
  */
 
-const MAX_ATTEMPTS = 8
 const REQUEST_TIMEOUT_MS = 10_000
 
 /** 1m, 2m, 4m ... capped at 6h. Long enough to ride out an outage. */
@@ -44,22 +43,51 @@ export async function dispatchDueEvents(
   client?: SupabaseClient,
 ): Promise<DispatchResult> {
   const admin = client ?? createSupabaseAdminClient()
-  const result: DispatchResult = { considered: 0, delivered: 0, failed: 0, skipped: 0 }
+  const due = await claimDeliveries(admin, batchSize)
+  return deliverClaimed(admin, due)
+}
 
-  const { data: due, error } = await admin
-    .from('event_deliveries')
-    .select('id, organization_id, tracking_event_id, attempts')
-    .in('status', ['pending', 'failed'])
-    .lt('attempts', MAX_ATTEMPTS)
-    .lte('next_attempt_at', new Date().toISOString())
-    .order('next_attempt_at')
-    .limit(batchSize)
+/** Deliver one newly-created event without draining another client's queue. */
+export async function dispatchTrackingEvent(
+  trackingEventId: string,
+  client?: SupabaseClient,
+): Promise<DispatchResult> {
+  const admin = client ?? createSupabaseAdminClient()
+  const due = await claimDeliveries(admin, 1, trackingEventId)
+  return deliverClaimed(admin, due)
+}
 
-  if (error) throw new Error(`could not read the delivery queue: ${error.message}`)
+async function claimDeliveries(
+  admin: SupabaseClient,
+  batchSize: number,
+  trackingEventId: string | null = null,
+): Promise<DueDelivery[]> {
+  const { data, error } = await admin.rpc('claim_event_deliveries', {
+    batch_size: Math.min(Math.max(Math.trunc(batchSize), 1), 200),
+    only_tracking_event_id: trackingEventId,
+  })
+  if (error) throw new Error(`could not claim the delivery queue: ${error.message}`)
 
-  result.considered = due?.length ?? 0
+  return (data ?? []).map((row: Record<string, unknown>) => ({
+    id: String(row.delivery_id),
+    organization_id: String(row.organization_id),
+    tracking_event_id: String(row.tracking_event_id),
+    attempts: Number(row.attempts),
+  }))
+}
 
-  for (const delivery of (due ?? []) as DueDelivery[]) {
+async function deliverClaimed(
+  admin: SupabaseClient,
+  due: DueDelivery[],
+): Promise<DispatchResult> {
+  const result: DispatchResult = {
+    considered: due.length,
+    delivered: 0,
+    failed: 0,
+    skipped: 0,
+  }
+
+  for (const delivery of due) {
     const outcome = await deliverOne(admin, delivery)
     result[outcome] += 1
   }
@@ -75,7 +103,7 @@ async function deliverOne(
     admin
       .from('integrations')
       .select(
-        'provider, endpoint_url, secret, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
+        'provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
       )
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
@@ -161,13 +189,15 @@ function scrub(message: string): string {
 
 /** The client's own tagging container, which fans out to Meta, Google and GA4. */
 async function sendToContainer(
-  integration: { endpoint_url: string | null; secret: string | null },
+  integration: { endpoint_url: string | null; secret_encrypted: string | null },
   payload: DeliveryPayload,
 ): Promise<SendResult> {
   if (!integration.endpoint_url) return { ok: false, error: 'no endpoint configured' }
 
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
-  if (integration.secret) headers.Authorization = `Bearer ${integration.secret}`
+  if (integration.secret_encrypted) {
+    headers.Authorization = `Bearer ${decryptSecret(integration.secret_encrypted)}`
+  }
 
   const response = await fetch(integration.endpoint_url, {
     method: 'POST',
@@ -234,8 +264,9 @@ async function mark(
   id: string,
   patch: Record<string, unknown>,
 ): Promise<void> {
-  await admin
+  const { error } = await admin
     .from('event_deliveries')
     .update({ ...patch, updated_at: new Date().toISOString() })
     .eq('id', id)
+  if (error) throw new Error(`could not update delivery ${id}: ${error.message}`)
 }
