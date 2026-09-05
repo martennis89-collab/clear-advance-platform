@@ -1,0 +1,141 @@
+/**
+ * Inbound lead validation.
+ *
+ * normaliseBgPhone is deliberately identical to the copy in kamborlieva-lp: the
+ * landing page validates for UX, we validate because we are the system of
+ * record and a landing page is not to be trusted.
+ */
+
+/**
+ * Normalise a Bulgarian phone number to E.164 (+359...).
+ *
+ * Accepts the ways people actually type it: 0888 123 456, 359888123456,
+ * 00359 888 123 456, +359-888-123-456.
+ * Returns null when the result is not a plausible Bulgarian number.
+ */
+export function normaliseBgPhone(raw: string): string | null {
+  if (!raw) return null
+
+  let digits = raw.replace(/[^\d+]/g, '')
+  if (digits.startsWith('+')) digits = digits.slice(1)
+  digits = digits.replace(/\D/g, '')
+
+  if (digits.startsWith('00359')) digits = digits.slice(5)
+  else if (digits.startsWith('359')) digits = digits.slice(3)
+  else if (digits.startsWith('0')) digits = digits.slice(1)
+
+  // National significant number: 9 digits for mobile (8x xxx xxxx),
+  // 8 for most landlines (e.g. Sliven 44 xxxxxx).
+  if (!/^\d{8,9}$/.test(digits)) return null
+  // A mobile must start 87/88/89/98/99; landlines start with an area code.
+  if (digits.length === 9 && !/^[89]/.test(digits)) return null
+
+  return `+359${digits}`
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
+
+export interface Touch {
+  utm_source?: string
+  utm_medium?: string
+  utm_campaign?: string
+  utm_content?: string
+  utm_term?: string
+  campaign_id?: string
+  adset_id?: string
+  ad_id?: string
+  fbclid?: string
+  gclid?: string
+  landing_page?: string
+  referrer?: string
+  seen_at?: string
+  [key: string]: unknown
+}
+
+export interface LeadPayload {
+  name?: unknown
+  phone?: unknown
+  email?: unknown
+  consent_privacy?: unknown
+  consent_marketing?: unknown
+  event_id?: unknown
+  landing_page?: unknown
+  referrer?: unknown
+  first_touch?: unknown
+  last_touch?: unknown
+}
+
+export interface ValidLead {
+  name: string
+  phone_e164: string
+  email: string | null
+  consent_privacy: true
+  consent_marketing: boolean
+  event_id: string | null
+  landing_page: string | null
+  referrer: string | null
+  first_touch: Touch
+  last_touch: Touch
+}
+
+/** Trim, cap length, and treat empty strings as absent. */
+function str(value: unknown, max: number): string | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim().slice(0, max)
+  return trimmed.length > 0 ? trimmed : null
+}
+
+function touch(value: unknown): Touch {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const out: Touch = {}
+  // Only keep string values, capped, so a hostile page cannot push a megabyte
+  // of nested JSON into the row.
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof raw === 'string' && raw.length > 0) out[key.slice(0, 64)] = raw.slice(0, 300)
+  }
+  return out
+}
+
+export type ValidationFailure = { ok: false; error: 'invalid_input'; field: string }
+export type ValidationSuccess = { ok: true; lead: ValidLead }
+
+export function validateLeadPayload(
+  body: LeadPayload,
+): ValidationSuccess | ValidationFailure {
+  const name = str(body.name, 120)
+  if (!name || name.length < 2) return { ok: false, error: 'invalid_input', field: 'name' }
+
+  const phoneRaw = typeof body.phone === 'string' ? body.phone : ''
+  const phone_e164 = normaliseBgPhone(phoneRaw)
+  if (!phone_e164) return { ok: false, error: 'invalid_input', field: 'phone' }
+
+  const email = str(body.email, 254)
+  if (email && !EMAIL_RE.test(email)) {
+    return { ok: false, error: 'invalid_input', field: 'email' }
+  }
+
+  // Consent is not a formality: without it we have no lawful basis to store a
+  // patient's contact details, so the lead is rejected rather than saved.
+  if (body.consent_privacy !== true) {
+    return { ok: false, error: 'invalid_input', field: 'consent_privacy' }
+  }
+
+  const last_touch = touch(body.last_touch)
+  const first_touch = touch(body.first_touch)
+
+  return {
+    ok: true,
+    lead: {
+      name,
+      phone_e164,
+      email,
+      consent_privacy: true,
+      consent_marketing: body.consent_marketing === true,
+      event_id: str(body.event_id, 100),
+      landing_page: str(body.landing_page, 500) ?? str(last_touch.landing_page, 500),
+      referrer: str(body.referrer, 500) ?? str(last_touch.referrer, 500),
+      first_touch,
+      last_touch,
+    },
+  }
+}

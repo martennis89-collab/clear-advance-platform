@@ -1,0 +1,85 @@
+/** Row shapes for the V0.1-V0.3 tables. Kept in step with supabase/migrations/. */
+
+export type OrgRole = 'owner' | 'admin' | 'member' | 'viewer'
+
+export type LeadStatus =
+  | 'new'
+  | 'contacted'
+  | 'qualified'
+  | 'booked'
+  | 'attended'
+  | 'won'
+  | 'lost'
+
+export type AppointmentStatus = 'scheduled' | 'attended' | 'no_show' | 'cancelled'
+
+export interface Organization {
+  id: string
+  slug: string
+  name: string
+  domain: string | null
+  industry: string
+  currency: string
+  timezone: string
+  status: 'active' | 'paused' | 'archived'
+  notification_email: string | null
+  created_at: string
+}
+
+export interface Profile {
+  id: string
+  email: string | null
+  full_name: string | null
+  is_platform_admin: boolean
+  created_at: string
+}
+
+export interface Lead {
+  id: string
+  organization_id: string
+  created_at: string
+  updated_at: string
+  name: string
+  phone_e164: string
+  email: string | null
+  consent_privacy: boolean
+  consent_marketing: boolean
+  source: string
+  status: LeadStatus
+  event_id: string | null
+  landing_page: string | null
+  referrer: string | null
+  utm_source: string | null
+  utm_medium: string | null
+  utm_campaign: string | null
+  utm_content: string | null
+  utm_term: string | null
+  campaign_id: string | null
+  adset_id: string | null
+  ad_id: string | null
+  fbclid: string | null
+  gclid: string | null
+}
+
+export interface LeadStatusHistory {
+  id: string
+  organization_id: string
+  lead_id: string
+  from_status: LeadStatus | null
+  to_status: LeadStatus
+  changed_by: string | null
+  note: string | null
+  created_at: string
+}
+
+export interface Appointment {
+  id: string
+  organization_id: string
+  lead_id: string
+  scheduled_at: string
+  status: AppointmentStatus
+  note: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}

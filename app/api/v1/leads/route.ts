@@ -1,0 +1,152 @@
+import { NextResponse, type NextRequest } from 'next/server'
+import { bearerToken, resolveApiKey, touchApiKey } from '@/lib/ingest/apiKeys'
+import { clientIp, rateLimit } from '@/lib/ingest/rateLimit'
+import { notifyNewLead } from '@/lib/notify'
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'
+import { validateLeadPayload, type LeadPayload, type Touch } from '@/lib/validate'
+
+/**
+ * The one door into the platform.
+ *
+ *   client landing page  ->  POST /api/v1/leads  ->  leads table
+ *
+ * Two rules make this multi-tenant-safe:
+ *
+ *  1. The organisation is resolved from the API key. An organization_id in the
+ *     body is ignored, so a leaked page cannot write into another clinic.
+ *  2. The service-role client is used deliberately, because a landing page has
+ *     no user session. Every insert below sets organization_id explicitly.
+ */
+
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
+
+const WINDOW_SECONDS = 60
+const PER_IP_LIMIT = 20
+const PER_KEY_LIMIT = 120
+
+/** Postgres unique_violation - our (organization_id, event_id) index. */
+const UNIQUE_VIOLATION = '23505'
+
+function pick(touch: Touch, key: string): string | null {
+  const value = touch[key]
+  return typeof value === 'string' && value.length > 0 ? value.slice(0, 300) : null
+}
+
+export async function POST(req: NextRequest) {
+  // Cheapest check first: an unauthenticated flood should not reach the database.
+  const ip = clientIp(req.headers)
+  const ipLimit = rateLimit(`ip:${ip}`, PER_IP_LIMIT, WINDOW_SECONDS)
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { ok: false, error: 'rate_limited' },
+      { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) } },
+    )
+  }
+
+  const token = bearerToken(req.headers.get('authorization'))
+  if (!token) {
+    return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+  }
+
+  const admin = createSupabaseAdminClient()
+  const key = await resolveApiKey(admin, token)
+  if (!key) {
+    return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+  }
+
+  const keyLimit = rateLimit(`key:${key.apiKeyId}`, PER_KEY_LIMIT, WINDOW_SECONDS)
+  if (!keyLimit.allowed) {
+    return NextResponse.json(
+      { ok: false, error: 'rate_limited' },
+      { status: 429, headers: { 'Retry-After': String(keyLimit.retryAfterSeconds) } },
+    )
+  }
+
+  let body: LeadPayload
+  try {
+    body = (await req.json()) as LeadPayload
+  } catch {
+    return NextResponse.json({ ok: false, error: 'invalid_json' }, { status: 400 })
+  }
+
+  const validated = validateLeadPayload(body)
+  if (!validated.ok) {
+    return NextResponse.json(
+      { ok: false, error: validated.error, field: validated.field },
+      { status: 400 },
+    )
+  }
+  const lead = validated.lead
+  const last = lead.last_touch
+
+  const row = {
+    organization_id: key.organizationId,
+    name: lead.name,
+    phone_e164: lead.phone_e164,
+    email: lead.email,
+    consent_privacy: lead.consent_privacy,
+    consent_marketing: lead.consent_marketing,
+    source: 'landing_page',
+    event_id: lead.event_id,
+    landing_page: lead.landing_page,
+    referrer: lead.referrer,
+    first_touch: lead.first_touch,
+    last_touch: last,
+    utm_source: pick(last, 'utm_source'),
+    utm_medium: pick(last, 'utm_medium'),
+    utm_campaign: pick(last, 'utm_campaign'),
+    utm_content: pick(last, 'utm_content'),
+    utm_term: pick(last, 'utm_term'),
+    campaign_id: pick(last, 'campaign_id'),
+    adset_id: pick(last, 'adset_id'),
+    ad_id: pick(last, 'ad_id'),
+    fbclid: pick(last, 'fbclid'),
+    gclid: pick(last, 'gclid'),
+  }
+
+  const { data, error } = await admin.from('leads').insert(row).select('id').single()
+
+  if (error) {
+    // The landing page retries on timeout. A retry carries the same event_id, so
+    // the second attempt lands here and must return the first lead, not a new one.
+    if (error.code === UNIQUE_VIOLATION && lead.event_id) {
+      const { data: existing } = await admin
+        .from('leads')
+        .select('id')
+        .eq('organization_id', key.organizationId)
+        .eq('event_id', lead.event_id)
+        .maybeSingle()
+
+      if (existing) {
+        return NextResponse.json({ ok: true, lead_id: existing.id, deduplicated: true })
+      }
+    }
+
+    // Log the tenant and the failure, never the patient's details.
+    console.error('[leads] insert failed', {
+      organization: key.organization.slug,
+      code: error.code,
+    })
+    return NextResponse.json({ ok: false, error: 'server_error' }, { status: 500 })
+  }
+
+  await touchApiKey(admin, key.apiKeyId)
+
+  // Awaited, not fire-and-forget: a serverless instance can be frozen the moment
+  // the response is returned, and a notification nobody sent is worse than a
+  // slightly slower 201. notifyNewLead never throws.
+  await notifyNewLead({
+    organization: key.organization,
+    lead: {
+      id: data.id,
+      name: lead.name,
+      phone_e164: lead.phone_e164,
+      email: lead.email,
+      utm_source: row.utm_source,
+      utm_campaign: row.utm_campaign,
+    },
+  })
+
+  return NextResponse.json({ ok: true, lead_id: data.id }, { status: 201 })
+}

@@ -1,0 +1,160 @@
+/**
+ * Proves tenant isolation is enforced by Postgres, not by our route guards.
+ *
+ *   node scripts/verify-isolation.mjs
+ *
+ * Creates two throwaway organisations with one user and one lead each, signs in
+ * as user A through the ANON key (so RLS applies exactly as it does in a
+ * browser), and asserts that A can see its own lead and nothing of B's. Cleans
+ * up after itself whether it passes or fails.
+ */
+import { createClient } from '@supabase/supabase-js'
+import { loadEnv, requireEnv } from './env.mjs'
+
+loadEnv()
+
+const url = requireEnv('NEXT_PUBLIC_SUPABASE_URL')
+const anonKey = requireEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY')
+const admin = createClient(url, requireEnv('SUPABASE_SERVICE_ROLE_KEY'), {
+  auth: { persistSession: false, autoRefreshToken: false },
+})
+
+const stamp = Date.now()
+const password = `verify-${stamp}-pw`
+const created = { orgs: [], users: [] }
+const results = []
+
+function check(name, passed, detail = '') {
+  results.push({ name, passed, detail })
+  console.log(`${passed ? 'PASS' : 'FAIL'}  ${name}${detail ? ` — ${detail}` : ''}`)
+}
+
+async function makeTenant(label) {
+  const slug = `verify-${label}-${stamp}`
+  const { data: org, error: orgError } = await admin
+    .from('organizations')
+    .insert({ slug, name: `Verify ${label}`, industry: 'dental' })
+    .select('id')
+    .single()
+  if (orgError) throw new Error(`org ${label}: ${orgError.message}`)
+  created.orgs.push(org.id)
+
+  const email = `verify-${label}-${stamp}@example.test`
+  const { data: user, error: userError } = await admin.auth.admin.createUser({
+    email,
+    password,
+    email_confirm: true,
+  })
+  if (userError) throw new Error(`user ${label}: ${userError.message}`)
+  created.users.push(user.user.id)
+
+  const { error: memberError } = await admin
+    .from('organization_members')
+    .insert({ organization_id: org.id, user_id: user.user.id, role: 'owner' })
+  if (memberError) throw new Error(`membership ${label}: ${memberError.message}`)
+
+  const { data: lead, error: leadError } = await admin
+    .from('leads')
+    .insert({
+      organization_id: org.id,
+      name: `Lead ${label}`,
+      phone_e164: '+359888000000',
+      consent_privacy: true,
+    })
+    .select('id')
+    .single()
+  if (leadError) throw new Error(`lead ${label}: ${leadError.message}`)
+
+  const { data: appointment, error: apptError } = await admin
+    .from('appointments')
+    .insert({
+      organization_id: org.id,
+      lead_id: lead.id,
+      scheduled_at: new Date(Date.now() + 86400000).toISOString(),
+    })
+    .select('id')
+    .single()
+  if (apptError) throw new Error(`appointment ${label}: ${apptError.message}`)
+
+  return { orgId: org.id, slug, email, leadId: lead.id, appointmentId: appointment.id }
+}
+
+async function cleanup() {
+  for (const id of created.users) await admin.auth.admin.deleteUser(id)
+  // Leads and memberships cascade from the organisation.
+  for (const id of created.orgs) await admin.from('organizations').delete().eq('id', id)
+}
+
+try {
+  const a = await makeTenant('a')
+  const b = await makeTenant('b')
+
+  const asA = createClient(url, anonKey, { auth: { persistSession: false } })
+  const { error: signInError } = await asA.auth.signInWithPassword({
+    email: a.email,
+    password,
+  })
+  if (signInError) throw new Error(`sign in: ${signInError.message}`)
+
+  const { data: visibleLeads } = await asA.from('leads').select('id, organization_id')
+  const ids = (visibleLeads ?? []).map((row) => row.id)
+  check("member of A sees its own lead", ids.includes(a.leadId))
+  check("member of A cannot see B's lead", !ids.includes(b.leadId), `saw ${ids.length} lead(s)`)
+
+  const { data: visibleOrgs } = await asA.from('organizations').select('id')
+  const orgIds = (visibleOrgs ?? []).map((row) => row.id)
+  check('member of A sees only organisation A', orgIds.length === 1 && orgIds[0] === a.orgId)
+
+  const { data: keys } = await asA.from('api_keys').select('id')
+  check('api_keys are invisible to any signed-in user', (keys ?? []).length === 0)
+
+  const { error: insertError } = await asA
+    .from('leads')
+    .insert({
+      organization_id: a.orgId,
+      name: 'Injected',
+      phone_e164: '+359888000001',
+      consent_privacy: true,
+    })
+  check('a signed-in user cannot insert a lead', Boolean(insertError), insertError?.code ?? '')
+
+  const { data: visibleAppointments } = await asA.from('appointments').select('id')
+  const apptIds = (visibleAppointments ?? []).map((row) => row.id)
+  check('member of A sees its own appointment', apptIds.includes(a.appointmentId))
+  check(
+    "member of A cannot see B's appointment",
+    !apptIds.includes(b.appointmentId),
+    `saw ${apptIds.length} appointment(s)`,
+  )
+
+  const { data: visibleHistory } = await asA
+    .from('lead_status_history')
+    .select('id, lead_id')
+  const historyLeadIds = new Set((visibleHistory ?? []).map((row) => row.lead_id))
+  check('member of A sees its own status history', historyLeadIds.has(a.leadId))
+  check("member of A cannot see B's status history", !historyLeadIds.has(b.leadId))
+
+  const { error: historyInsertError } = await asA.from('lead_status_history').insert({
+    organization_id: a.orgId,
+    lead_id: a.leadId,
+    from_status: 'new',
+    to_status: 'won',
+  })
+  check(
+    'nobody can author a status transition by hand',
+    Boolean(historyInsertError),
+    historyInsertError?.code ?? '',
+  )
+
+  const anon = createClient(url, anonKey, { auth: { persistSession: false } })
+  const { data: anonLeads } = await anon.from('leads').select('id')
+  check('a signed-out visitor sees no leads', (anonLeads ?? []).length === 0)
+} catch (err) {
+  check('setup', false, err.message)
+} finally {
+  await cleanup()
+}
+
+const failed = results.filter((r) => !r.passed)
+console.log(`\n${results.length - failed.length}/${results.length} checks passed.`)
+process.exit(failed.length === 0 ? 0 : 1)

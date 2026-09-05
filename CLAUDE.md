@@ -1,0 +1,99 @@
+# CLAUDE.md — Clear Advance Platform
+
+Guidance for Claude Code working in this repository. These rules override default
+behaviour.
+
+## What this is
+
+**Clear Advance Platform is multi-tenant SaaS infrastructure.**
+
+Dr Kamborlieva is client #1 connected to the platform. She is **not** the product. Never
+write code, a column, a route or a copy string that assumes there is one clinic, one
+country, one treatment or one currency. If a piece of code would need rewriting when
+client #2 arrives, it is wrong.
+
+The public landing pages live in their own repos (the first is
+`../kamborlieva-lp`). They know exactly one thing: *"send this lead to Clear Advance."*
+All intelligence — storage, attribution, CRM, tracking — lives here.
+
+## The non-negotiables
+
+1. **Every tenant-scoped table carries `organization_id`.** No exceptions.
+2. **Postgres RLS is the isolation boundary**, not application `if` statements. Route
+   guards are a convenience for good UX; the database is what actually stops a leak. Any
+   new table gets RLS enabled and policies written in the same migration that creates it.
+3. **The service-role key never leaves `lib/supabase/admin.ts`.** It is not imported into
+   a client component, not into anything under a `"use client"` boundary, and never
+   exposed through `NEXT_PUBLIC_*`. `lib/supabase/admin.ts` is the only file allowed to
+   read `SUPABASE_SERVICE_ROLE_KEY`.
+4. **A caller never chooses its own tenant.** The ingestion API derives
+   `organization_id` from the hashed API key. An `organization_id` in a request body is
+   ignored, always.
+5. **Schema changes are SQL files** in `supabase/migrations/`, numbered, additive,
+   replayable. No schema edits made only through the Supabase dashboard.
+6. **Never log patient data.** Log the org slug and the lead id. Not the name, not the
+   phone, not the email.
+
+## Forbidden until explicitly unlocked
+
+Do not build, scaffold, stub, mock, or "prepare for" any of the following. They are all
+real parts of the product (see `ARCHITECTURE.md`) and all of them come later:
+
+- Sales, revenue, treatment value, ROAS
+- Attribution reporting, dashboards with charts, exports, filters
+- The tracking event engine (`tracking_events`), Stape, Meta CAPI, Google Ads, GA4
+- Campaign / ad-spend ingestion
+- Tracking-health monitoring
+- AI features of any kind
+- Automations and workflow builders (the new-lead notification in `lib/notify.ts`
+  is the one exception, and it is not a framework - do not generalise it)
+- SMS
+- Billing, self-serve signup, client onboarding wizard, Stape provisioning
+
+If a task appears to require something on this list, **stop and ask** rather than
+building a small version of it. A stub is not a compromise — it is the first 200 lines of
+the thing we said we would not build yet.
+
+Currently in scope: **V0.1** (foundation), **V0.2** (lead ingestion) and **V0.3**
+(pipeline, appointments, notification). See `ROADMAP.md`.
+
+**Why the pipeline exists:** every stage after `new` is a conversion event that Meta
+and Google cannot see today. `lead_created` is the signal that makes ad platforms buy
+cheap junk leads; `booked`, `attended` and `won` are the signals that make them buy
+patients. The CRM is not the product - it is the apparatus that produces trustworthy
+conversion signal. Judge any proposal by whether it improves what we can eventually
+send back.
+
+## Stack and conventions
+
+- Next.js 16.3.4, App Router, TypeScript, Tailwind 4. One deployable on Vercel.
+- **This is not the Next.js in your training data.** Read `node_modules/next/dist/docs/`
+  before writing routing code. Notably: middleware is now `proxy.ts`; `cookies()`,
+  `params` and `searchParams` are all async.
+- Supabase: Postgres + Auth + RLS. Three clients, used deliberately:
+  - `lib/supabase/server.ts` — RLS-enforced, acting as the signed-in user. **Default.**
+  - `lib/supabase/client.ts` — browser, anon key, RLS-enforced.
+  - `lib/supabase/admin.ts` — service role, bypasses RLS. Ingestion and scripts only.
+- Comments explain *why*, not *what*. Match the tone of `../kamborlieva-lp`.
+
+## Commands
+
+```bash
+npm run dev            # Next dev server on :3000
+npx supabase start     # local Postgres + Auth (Docker)
+npm run db:reset       # re-apply migrations + seed to the local database
+npm run user:create    # create a user (see scripts/create-user.mjs)
+npm run key:create     # mint an ingestion API key for an org
+npm run verify:isolation  # prove tenant isolation via RLS
+npm run typecheck
+```
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+# This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

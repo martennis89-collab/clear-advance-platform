@@ -1,0 +1,107 @@
+import Link from 'next/link'
+import { StatusBadge } from '@/components/StatusBadge'
+import type { Lead } from '@/lib/types'
+
+type Locale = 'bg' | 'en'
+
+const COPY = {
+  bg: {
+    empty: 'Все още няма запитвания. Появяват се тук в момента, в който страницата изпрати такова.',
+    received: 'Получено',
+    name: 'Име',
+    phone: 'Телефон',
+    email: 'Имейл',
+    campaign: 'Кампания',
+    stage: 'Етап',
+    intlLocale: 'bg-BG',
+  },
+  en: {
+    empty: 'No leads yet. They appear here the moment the landing page sends one.',
+    received: 'Received',
+    name: 'Name',
+    phone: 'Phone',
+    email: 'Email',
+    campaign: 'Campaign',
+    stage: 'Stage',
+    intlLocale: 'en-GB',
+  },
+} as const
+
+/**
+ * Shared by the clinic's own list and the Clear Advance console. The clinic
+ * reads Bulgarian; we read English. Same rows, same RLS, different labels.
+ */
+export function LeadsTable({
+  leads,
+  timezone,
+  locale = 'en',
+  orgSlug,
+}: {
+  leads: Lead[]
+  timezone: string
+  locale?: Locale
+  /** When set, each row links through to the lead. */
+  orgSlug?: string
+}) {
+  const copy = COPY[locale]
+
+  if (leads.length === 0) {
+    return <p className="text-sm text-[var(--color-muted)]">{copy.empty}</p>
+  }
+
+  const formatter = new Intl.DateTimeFormat(copy.intlLocale, {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: timezone,
+  })
+
+  return (
+    <div className="overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
+      <table className="w-full min-w-[52rem] border-collapse text-sm">
+        <thead>
+          <tr className="border-b border-[var(--color-line)] text-left text-xs uppercase tracking-wide text-[var(--color-muted)]">
+            <th className="px-4 py-3 font-medium">{copy.received}</th>
+            <th className="px-4 py-3 font-medium">{copy.name}</th>
+            <th className="px-4 py-3 font-medium">{copy.phone}</th>
+            <th className="px-4 py-3 font-medium">{copy.email}</th>
+            <th className="px-4 py-3 font-medium">{copy.campaign}</th>
+            <th className="px-4 py-3 font-medium">{copy.stage}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {leads.map((lead) => (
+            <tr key={lead.id} className="border-b border-[var(--color-line)] last:border-0">
+              <td className="whitespace-nowrap px-4 py-3 text-[var(--color-muted)]">
+                {formatter.format(new Date(lead.created_at))}
+              </td>
+              <td className="px-4 py-3">
+                {orgSlug ? (
+                  <Link
+                    href={`/o/${orgSlug}/leads/${lead.id}`}
+                    className="underline underline-offset-4"
+                  >
+                    {lead.name}
+                  </Link>
+                ) : (
+                  lead.name
+                )}
+              </td>
+              <td className="whitespace-nowrap px-4 py-3">
+                <a href={`tel:${lead.phone_e164}`} className="underline underline-offset-4">
+                  {lead.phone_e164}
+                </a>
+              </td>
+              <td className="px-4 py-3">{lead.email ?? '—'}</td>
+              <td className="px-4 py-3 text-[var(--color-muted)]">
+                {[lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ') || '—'}
+              </td>
+              <td className="px-4 py-3">
+                <StatusBadge status={lead.status} locale={locale} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}

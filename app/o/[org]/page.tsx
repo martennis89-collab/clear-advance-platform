@@ -1,0 +1,61 @@
+import Link from 'next/link'
+import { requireOrgMember } from '@/lib/auth'
+import { LOST, PIPELINE, STATUS_BG, STATUS_TONE } from '@/lib/pipeline'
+import { createSupabaseServerClient } from '@/lib/supabase/server'
+import type { LeadStatus } from '@/lib/types'
+
+export const dynamic = 'force-dynamic'
+
+/**
+ * The funnel, which is the point of the whole platform.
+ *
+ * Every stage after "Нов" is a conversion event the ad platforms cannot see
+ * today. Counting them here is the first step towards sending them back.
+ */
+export default async function OrgPage({ params }: { params: Promise<{ org: string }> }) {
+  const { org } = await params
+  const { organization } = await requireOrgMember(org)
+
+  const supabase = await createSupabaseServerClient()
+  const { data: rows } = await supabase
+    .from('leads')
+    .select('status')
+    .eq('organization_id', organization.id)
+
+  const counts = new Map<LeadStatus, number>()
+  for (const row of rows ?? []) {
+    const status = row.status as LeadStatus
+    counts.set(status, (counts.get(status) ?? 0) + 1)
+  }
+
+  const total = rows?.length ?? 0
+  const lost = counts.get(LOST) ?? 0
+
+  return (
+    <section className="flex flex-col gap-6">
+      <div>
+        <h1 className="text-lg font-medium tracking-tight">Общ преглед</h1>
+        <p className="text-sm text-[var(--color-muted)]">
+          {total} {total === 1 ? 'запитване' : 'запитвания'} общо
+          {lost > 0 ? ` · ${lost} загубени` : ''}
+        </p>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {PIPELINE.map((stage) => (
+          <div key={stage} className={`rounded border px-4 py-4 ${STATUS_TONE[stage]}`}>
+            <p className="text-xs uppercase tracking-wide opacity-80">{STATUS_BG[stage]}</p>
+            <p className="mt-1 text-2xl font-medium tabular-nums">{counts.get(stage) ?? 0}</p>
+          </div>
+        ))}
+      </div>
+
+      <Link
+        href={`/o/${organization.slug}/leads`}
+        className="w-fit text-sm underline underline-offset-4"
+      >
+        Вижте всички запитвания
+      </Link>
+    </section>
+  )
+}

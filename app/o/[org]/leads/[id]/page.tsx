@@ -1,0 +1,225 @@
+import Link from 'next/link'
+import { notFound } from 'next/navigation'
+import { StatusBadge } from '@/components/StatusBadge'
+import { requireOrgMember } from '@/lib/auth'
+import { formatBg } from '@/lib/datetime'
+import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, nextStage } from '@/lib/pipeline'
+import { createSupabaseServerClient } from '@/lib/supabase/server'
+import type { Appointment, Lead, LeadStatusHistory } from '@/lib/types'
+import { createAppointment, updateAppointmentStatus, updateLeadStatus } from '../actions'
+
+export const dynamic = 'force-dynamic'
+
+export default async function LeadDetailPage({
+  params,
+}: {
+  params: Promise<{ org: string; id: string }>
+}) {
+  const { org, id } = await params
+  const { organization } = await requireOrgMember(org)
+  const supabase = await createSupabaseServerClient()
+
+  const { data: leadRow } = await supabase
+    .from('leads')
+    .select('*')
+    .eq('id', id)
+    .eq('organization_id', organization.id)
+    .maybeSingle()
+  if (!leadRow) notFound()
+  const lead = leadRow as Lead
+
+  const [{ data: historyRows }, { data: appointmentRows }] = await Promise.all([
+    supabase
+      .from('lead_status_history')
+      .select('*')
+      .eq('lead_id', lead.id)
+      .order('created_at', { ascending: false }),
+    supabase
+      .from('appointments')
+      .select('*')
+      .eq('lead_id', lead.id)
+      .order('scheduled_at', { ascending: false }),
+  ])
+
+  const history = (historyRows ?? []) as LeadStatusHistory[]
+  const appointments = (appointmentRows ?? []) as Appointment[]
+  const suggested = nextStage(lead.status)
+  const tz = organization.timezone
+  const campaign = [lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ')
+
+  return (
+    <section className="flex flex-col gap-8">
+      <div>
+        <Link
+          href={`/o/${org}/leads`}
+          className="text-xs text-[var(--color-muted)] underline underline-offset-4"
+        >
+          Всички запитвания
+        </Link>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <h1 className="text-lg font-medium tracking-tight">{lead.name}</h1>
+          <StatusBadge status={lead.status} />
+        </div>
+        <p className="mt-1 text-sm text-[var(--color-muted)]">
+          Получено {formatBg(lead.created_at, tz)}
+        </p>
+      </div>
+
+      <div className="grid gap-8 md:grid-cols-[1fr_20rem]">
+        <div className="flex flex-col gap-8">
+          <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+            <h2 className="text-sm font-medium">Контакт</h2>
+            <dl className="mt-3 grid grid-cols-[9rem_1fr] gap-y-2 text-sm">
+              <dt className="text-[var(--color-muted)]">Телефон</dt>
+              <dd>
+                <a href={`tel:${lead.phone_e164}`} className="underline underline-offset-4">
+                  {lead.phone_e164}
+                </a>
+              </dd>
+              <dt className="text-[var(--color-muted)]">Имейл</dt>
+              <dd className="break-all">{lead.email ?? '—'}</dd>
+              <dt className="text-[var(--color-muted)]">Кампания</dt>
+              <dd>{campaign || '—'}</dd>
+              <dt className="text-[var(--color-muted)]">Страница</dt>
+              <dd className="break-all">{lead.landing_page ?? '—'}</dd>
+              <dt className="text-[var(--color-muted)]">Маркетинг съгласие</dt>
+              <dd>{lead.consent_marketing ? 'Да' : 'Не'}</dd>
+            </dl>
+          </div>
+
+          <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+            <h2 className="text-sm font-medium">Часове</h2>
+
+            {appointments.length === 0 ? (
+              <p className="mt-2 text-sm text-[var(--color-muted)]">Няма насрочен час.</p>
+            ) : (
+              <ul className="mt-3 flex flex-col gap-3">
+                {appointments.map((appointment) => (
+                  <li
+                    key={appointment.id}
+                    className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-line)] pb-3 last:border-0 last:pb-0"
+                  >
+                    <div className="text-sm">
+                      <p>{formatBg(appointment.scheduled_at, tz)}</p>
+                      <p className="text-xs text-[var(--color-muted)]">
+                        {APPOINTMENT_STATUS_BG[appointment.status]}
+                        {appointment.note ? ` · ${appointment.note}` : ''}
+                      </p>
+                    </div>
+                    {appointment.status === 'scheduled' ? (
+                      <div className="flex flex-wrap gap-2">
+                        {(['attended', 'no_show', 'cancelled'] as const).map((next) => (
+                          <form action={updateAppointmentStatus} key={next}>
+                            <input type="hidden" name="org" value={org} />
+                            <input type="hidden" name="lead_id" value={lead.id} />
+                            <input type="hidden" name="appointment_id" value={appointment.id} />
+                            <input type="hidden" name="status" value={next} />
+                            <button
+                              type="submit"
+                              className="rounded border border-[var(--color-line)] px-2 py-1 text-xs"
+                            >
+                              {APPOINTMENT_STATUS_BG[next]}
+                            </button>
+                          </form>
+                        ))}
+                      </div>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            <form action={createAppointment} className="mt-5 flex flex-wrap items-end gap-3">
+              <input type="hidden" name="org" value={org} />
+              <input type="hidden" name="lead_id" value={lead.id} />
+              <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+                Дата и час
+                <input
+                  type="datetime-local"
+                  name="scheduled_at"
+                  required
+                  className="rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                />
+              </label>
+              <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
+                Бележка
+                <input
+                  type="text"
+                  name="note"
+                  className="w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                />
+              </label>
+              <button
+                type="submit"
+                className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
+              >
+                Насрочи час
+              </button>
+            </form>
+          </div>
+
+          <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+            <h2 className="text-sm font-medium">История</h2>
+            <ol className="mt-3 flex flex-col gap-2 text-sm">
+              {history.map((entry) => (
+                <li key={entry.id} className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs tabular-nums text-[var(--color-muted)]">
+                    {formatBg(entry.created_at, tz)}
+                  </span>
+                  <span>
+                    {entry.from_status
+                      ? `${STATUS_BG[entry.from_status]} → ${STATUS_BG[entry.to_status]}`
+                      : `Създадено · ${STATUS_BG[entry.to_status]}`}
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </div>
+
+        <aside className="flex h-fit flex-col gap-4 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+          <h2 className="text-sm font-medium">Етап</h2>
+
+          {suggested ? (
+            <form action={updateLeadStatus}>
+              <input type="hidden" name="org" value={org} />
+              <input type="hidden" name="lead_id" value={lead.id} />
+              <input type="hidden" name="status" value={suggested} />
+              <button
+                type="submit"
+                className="w-full rounded bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-white"
+              >
+                Премести в „{STATUS_BG[suggested]}“
+              </button>
+            </form>
+          ) : null}
+
+          <form action={updateLeadStatus} className="flex flex-col gap-2">
+            <input type="hidden" name="org" value={org} />
+            <input type="hidden" name="lead_id" value={lead.id} />
+            <label className="text-xs text-[var(--color-muted)]">
+              Или изберете етап
+              <select
+                name="status"
+                defaultValue={lead.status}
+                className="mt-1 w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+              >
+                {ALL_STATUSES.map((status) => (
+                  <option key={status} value={status}>
+                    {STATUS_BG[status]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="submit"
+              className="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm"
+            >
+              Запази
+            </button>
+          </form>
+        </aside>
+      </div>
+    </section>
+  )
+}

@@ -1,0 +1,47 @@
+# Clear Advance Platform
+
+Multi-tenant lead and measurement infrastructure for Clear Advance's clients.
+Kamborlieva is client #1, not the product — see `CLAUDE.md`.
+
+- `ARCHITECTURE.md` — where this is going
+- `ROADMAP.md` — what is in scope right now (V0.1 + V0.2)
+
+## Local setup
+
+```bash
+npm install
+npx supabase start
+cp .env.example .env.local
+npm run db:reset
+```
+
+`npx supabase start` prints the API URL, anon key and service-role key for the local
+stack; copy them into `.env.local`.
+
+Create the first users and an ingestion key:
+
+```bash
+npm run user:create -- martennis89@gmail.com CHANGE_ME --platform-admin
+npm run user:create -- clinic@example.bg CHANGE_ME --org kamborlieva --role owner
+npm run key:create -- kamborlieva "Kamborlieva landing page"
+```
+
+`key:create` prints the key once; only its SHA-256 hash is stored. Paste it into
+`kamborlieva-lp` as `CLEAR_ADVANCE_API_KEY`.
+
+```bash
+npm run dev
+npm run verify:isolation
+```
+
+## Sending a lead
+
+```bash
+curl -X POST http://localhost:3000/api/v1/leads \
+  -H "Authorization: Bearer ca_sk_..." \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Maria","phone":"0888123456","consent_privacy":true,"event_id":"ld-1"}'
+```
+
+The organisation is resolved from the API key. An `organization_id` in the body is
+ignored.

@@ -1,0 +1,45 @@
+# Roadmap
+
+One milestone at a time. `CLAUDE.md` lists what is forbidden until the milestone that
+owns it is unlocked. `BACKLOG.md` holds decided-but-unscheduled work and proposals
+still under review.
+
+### V0.1 — Multi-tenant foundation — IN SCOPE
+Supabase project, `organizations`, `profiles`, `organization_members`, roles, RLS
+policies and helpers, Supabase Auth (invite-only), platform-admin shell at `/admin`,
+client dashboard shell at `/o/[org]`.
+
+### V0.2 — Leads — IN SCOPE
+`api_keys` (hashed), `leads` with attribution columns, `POST /api/v1/leads` with
+validation, rate limiting and idempotent dedupe, read-only lead list, `kamborlieva-lp`
+switched from HighLevel to Clear Advance.
+
+**Milestone:** submit the form on Kamborlieva's landing page, refresh Clear Advance, and
+the lead appears under her organisation — while another organisation's user cannot see
+it.
+
+---
+
+### V0.3 — CRM pipeline — DONE
+`New -> Contacted -> Qualified -> Booked -> Attended -> Won/Lost` with every transition
+recorded by a database trigger, `appointments` (booking advances the lead to Booked,
+marking one attended advances it to Attended), and the **lead notification email**
+(`lib/notify.ts`, Resend, env-gated - unconfigured logs and carries on).
+
+**Bulgarian UI** shipped with it: everything under `/o/[org]` is Bulgarian, `/admin`
+stays English for Clear Advance staff.
+
+### V0.4 — Revenue — LOCKED
+`sales`, treatment value on a won lead, revenue per organisation.
+
+### V0.5 — Event engine — LOCKED
+`tracking_events`: `lead_created`, `lead_qualified`, `appointment_booked`,
+`appointment_attended`, `sale`.
+
+### V0.6 — Stape — LOCKED
+Server-side tagging per client. Meta CAPI moves out of the landing pages and into the
+event engine. Then Google Ads, then GA4.
+
+### Later — LOCKED
+Ad spend ingestion, ROAS, tracking health monitoring, onboarding wizard, Stape
+provisioning via the Stape API, AI.

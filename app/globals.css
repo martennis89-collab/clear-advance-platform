@@ -1,0 +1,20 @@
+@import "tailwindcss";
+
+/*
+ * Internal tooling, not marketing. The palette is deliberately neutral: this
+ * application is shared by Clear Advance staff and by every client, so it must
+ * not wear any one clinic's brand.
+ */
+@theme {
+  --color-page: #fbfbfa;
+  --color-panel: #ffffff;
+  --color-line: #e6e5e1;
+  --color-ink: #1b1c1a;
+  --color-muted: #6b6d68;
+  --color-accent: #14524a;
+}
+
+html {
+  background-color: var(--color-page);
+  color: var(--color-ink);
+}
