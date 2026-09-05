@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
-import { requireOrgMember } from '@/lib/auth'
+import { canManageOrg, requireOrgMember } from '@/lib/auth'
 import { formatBg } from '@/lib/datetime'
 import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -16,7 +16,9 @@ export default async function LeadDetailPage({
   params: Promise<{ org: string; id: string }>
 }) {
   const { org, id } = await params
-  const { organization } = await requireOrgMember(org)
+  const context = await requireOrgMember(org)
+  const { organization } = context
+  const canManage = canManageOrg(context)
   const supabase = await createSupabaseServerClient()
 
   const { data: leadRow } = await supabase
@@ -106,7 +108,7 @@ export default async function LeadDetailPage({
                         {appointment.note ? ` · ${appointment.note}` : ''}
                       </p>
                     </div>
-                    {appointment.status === 'scheduled' ? (
+                    {appointment.status === 'scheduled' && canManage ? (
                       <div className="flex flex-wrap gap-2">
                         {(['attended', 'no_show', 'cancelled'] as const).map((next) => (
                           <form action={updateAppointmentStatus} key={next}>
@@ -129,33 +131,35 @@ export default async function LeadDetailPage({
               </ul>
             )}
 
-            <form action={createAppointment} className="mt-5 flex flex-wrap items-end gap-3">
-              <input type="hidden" name="org" value={org} />
-              <input type="hidden" name="lead_id" value={lead.id} />
-              <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
-                Дата и час
-                <input
-                  type="datetime-local"
-                  name="scheduled_at"
-                  required
-                  className="rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
-                />
-              </label>
-              <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
-                Бележка
-                <input
-                  type="text"
-                  name="note"
-                  className="w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
-                />
-              </label>
-              <button
-                type="submit"
-                className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
-              >
-                Насрочи час
-              </button>
-            </form>
+            {canManage ? (
+              <form action={createAppointment} className="mt-5 flex flex-wrap items-end gap-3">
+                <input type="hidden" name="org" value={org} />
+                <input type="hidden" name="lead_id" value={lead.id} />
+                <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+                  Дата и час
+                  <input
+                    type="datetime-local"
+                    name="scheduled_at"
+                    required
+                    className="rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </label>
+                <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
+                  Бележка
+                  <input
+                    type="text"
+                    name="note"
+                    className="w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
+                >
+                  Насрочи час
+                </button>
+              </form>
+            ) : null}
           </div>
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
@@ -180,7 +184,11 @@ export default async function LeadDetailPage({
         <aside className="flex h-fit flex-col gap-4 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
           <h2 className="text-sm font-medium">Етап</h2>
 
-          {suggested ? (
+          {!canManage ? (
+            <p className="text-sm text-[var(--color-muted)]">
+              Имате достъп само за преглед.
+            </p>
+          ) : suggested ? (
             <form action={updateLeadStatus}>
               <input type="hidden" name="org" value={org} />
               <input type="hidden" name="lead_id" value={lead.id} />
@@ -194,30 +202,32 @@ export default async function LeadDetailPage({
             </form>
           ) : null}
 
-          <form action={updateLeadStatus} className="flex flex-col gap-2">
-            <input type="hidden" name="org" value={org} />
-            <input type="hidden" name="lead_id" value={lead.id} />
-            <label className="text-xs text-[var(--color-muted)]">
-              Или изберете етап
-              <select
-                name="status"
-                defaultValue={lead.status}
-                className="mt-1 w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+          {canManage ? (
+            <form action={updateLeadStatus} className="flex flex-col gap-2">
+              <input type="hidden" name="org" value={org} />
+              <input type="hidden" name="lead_id" value={lead.id} />
+              <label className="text-xs text-[var(--color-muted)]">
+                Или изберете етап
+                <select
+                  name="status"
+                  defaultValue={lead.status}
+                  className="mt-1 w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                >
+                  {ALL_STATUSES.map((status) => (
+                    <option key={status} value={status}>
+                      {STATUS_BG[status]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="submit"
+                className="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm"
               >
-                {ALL_STATUSES.map((status) => (
-                  <option key={status} value={status}>
-                    {STATUS_BG[status]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button
-              type="submit"
-              className="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm"
-            >
-              Запази
-            </button>
-          </form>
+                Запази
+              </button>
+            </form>
+          ) : null}
         </aside>
       </div>
     </section>

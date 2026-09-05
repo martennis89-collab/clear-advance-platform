@@ -4,12 +4,12 @@ One milestone at a time. `CLAUDE.md` lists what is forbidden until the milestone
 owns it is unlocked. `BACKLOG.md` holds decided-but-unscheduled work and proposals
 still under review.
 
-### V0.1 — Multi-tenant foundation — IN SCOPE
+### V0.1 — Multi-tenant foundation — DONE
 Supabase project, `organizations`, `profiles`, `organization_members`, roles, RLS
 policies and helpers, Supabase Auth (invite-only), platform-admin shell at `/admin`,
 client dashboard shell at `/o/[org]`.
 
-### V0.2 — Leads — IN SCOPE
+### V0.2 — Leads — DONE
 `api_keys` (hashed), `leads` with attribution columns, `POST /api/v1/leads` with
 validation, rate limiting and idempotent dedupe, read-only lead list, `kamborlieva-lp`
 switched from HighLevel to Clear Advance.
@@ -28,6 +28,10 @@ marking one attended advances it to Attended), and the **lead notification email
 
 **Bulgarian UI** shipped with it: everything under `/o/[org]` is Bulgarian, `/admin`
 stays English for Clear Advance staff.
+
+**V0.3 hardening** adds role-aware write policies and database-atomic appointment →
+pipeline advancement. Remaining production and multi-tenant generalisation work is in
+`BACKLOG.md`; it does not unlock V0.4.
 
 ### V0.4 — Revenue — LOCKED
 `sales`, treatment value on a won lead, revenue per organisation.

@@ -4,13 +4,14 @@ Multi-tenant lead and measurement infrastructure for Clear Advance's clients.
 Kamborlieva is client #1, not the product — see `CLAUDE.md`.
 
 - `ARCHITECTURE.md` — where this is going
-- `ROADMAP.md` — what is in scope right now (V0.1 + V0.2)
+- `PRODUCT.md` — the product contract and drift test
+- `ROADMAP.md` — what is in scope right now (V0.1-V0.3 hardening)
 
 ## Local setup
 
 ```bash
 npm install
-npx supabase start
+npx supabase start -x studio,imgproxy,storage-api,edge-runtime,logflare,vector,supavisor
 cp .env.example .env.local
 npm run db:reset
 ```

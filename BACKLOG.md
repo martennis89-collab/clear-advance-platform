@@ -1,13 +1,25 @@
 # Backlog
 
-Open items that are decided but not scheduled, and proposals awaiting review. Nothing
-here is approved for building — `CLAUDE.md` still governs what is locked.
+Open items that are decided but not scheduled, and proposals awaiting review. Only an
+item explicitly marked approved may be built; `CLAUDE.md` still governs what is locked.
 
 ---
 
-## 1. Capture the click ids and Meta cookies on the lead row — NEEDS REVIEW
+## 1. Capture click identity before production — REVIEWED, PRIVACY DECISION REQUIRED
 
-**Status:** proposed 2026-09-05, parked for review against Codex before any decision.
+**Status:** reviewed 2026-09-05. The data-capture direction is approved because the
+identifiers cannot be recovered later. Implementation remains blocked until the clinic's
+marketing-consent and retention rules explicitly cover each stored identifier.
+
+**Review conditions:** store advertising click ids and `_fbp`/`_fbc` only when marketing
+consent is present; use typed columns for `_fbp`, `_fbc`, `gbraid`, and `wbraid`; keep
+`ttclid` and `msclkid` in the touch JSON until their integrations exist. The current
+landing-page attribution helper captures `fbclid`/`gclid` before consent, so the change
+must audit existing identifiers as well as the new ones. Raw IP must either have a
+documented necessity, restricted access and short retention, or be omitted—hashing it
+does not preserve its intended Meta matching use. Add ingestion tests proving that a
+consent-off payload cannot persist advertising identifiers through either columns or
+the touch JSON.
 
 ### Why this is being raised
 
@@ -21,13 +33,14 @@ an ad depends entirely on identifiers stored at capture time.
 
 | Identifier | Status | Consequence if never stored |
 |---|---|---|
-| `_fbp`, `_fbc` | Reach `kamborlieva-lp`'s route and go straight to Meta; **never forwarded to the platform** | Server-side Meta events for this lead have no Meta browser identifier; match quality falls back to hashed email/phone + IP only |
+| `_fbp`, `_fbc` | Reach `kamborlieva-lp`'s route and go straight to Meta; **never forwarded to the platform** | Later server-side Meta events have no Meta browser identifier; matching falls back to hashed email/phone |
 | `wbraid`, `gbraid` | **Not captured at all** — `lib/attribution.ts` tracks `fbclid, gclid, ttclid, msclkid` | iOS Google Ads traffic cannot be attributed offline |
 | client IP, user agent | Used for the immediate Meta call, not stored | Cannot be replayed on a later server event |
 
-Already stored and correct: `gclid`, `fbclid`, full UTM set, first/last touch, raw email
-and phone (hashable at send time for Meta `em`/`ph` and Google Enhanced Conversions),
-`consent_marketing` (the legal basis to send anything back), and a shared `event_id`.
+Already stored: `gclid`, `fbclid`, full UTM set, first/last touch, raw email and phone
+(hashable at send time for Meta `em`/`ph` and Google Enhanced Conversions),
+`consent_marketing`, and a shared `event_id`. The click ids are currently captured before
+marketing consent, so their storage is not considered correct until this item resolves it.
 
 ### Why it cannot wait for V0.5
 
@@ -38,12 +51,14 @@ after it.
 ### Proposed change (roughly 40 lines, pure data capture)
 
 No sending, no event engine, no Stape, no Meta call. Storage only, so the V0.5/V0.6
-locks are untouched. Four files, in this order.
+locks are untouched. Five files across the platform and landing-page repositories, in
+this order.
 
-**1. `supabase/migrations/0004_click_identity.sql`** (new file)
+**1. `supabase/migrations/0005_click_identity.sql`** (new file; `0004` is pipeline
+integrity)
 
 ```sql
--- 0004_click_identity.sql — store what a later server-side event needs to match.
+-- 0005_click_identity.sql — store what a later server-side event needs to match.
 --
 -- A click id exists for one moment, in one browser. When V0.5 fires this lead's
 -- `attended` event weeks from now there is no browser left to ask, so whatever
@@ -52,9 +67,10 @@ alter table public.leads
   add column fbp        text,  -- _fbp cookie, Meta browser id
   add column fbc        text,  -- _fbc cookie, derived from fbclid at click time
   add column wbraid     text,  -- Google web-to-app click id (iOS)
-  add column gbraid     text,  -- Google app-to-web click id (iOS)
-  add column client_ip  text,  -- the visitor's IP, not the landing page server's
-  add column user_agent text;
+  add column gbraid     text;  -- Google app-to-web click id (iOS)
+
+-- client_ip and user_agent are deliberately excluded until necessity and
+-- retention are approved. Add them in this migration only if that review passes.
 ```
 
 **2. `kamborlieva-lp/lib/attribution.ts`** — one line:
@@ -64,10 +80,10 @@ alter table public.leads
 +const CLICK_ID_KEYS = ['fbclid', 'gclid', 'gbraid', 'wbraid', 'ttclid', 'msclkid'] as const
 ```
 
-**3. `kamborlieva-lp/app/api/lead/route.ts`** — the landing page already has all four
-values; it just never passes them on. The IP matters especially: Clear Advance sees the
-*landing page server's* address on this hop, so the visitor's own IP has to be sent
-explicitly or it is lost.
+**3. `kamborlieva-lp/app/api/lead/route.ts`** — the landing page already has `_fbp` and
+`_fbc`, and step 2 adds the Google braid values to its touch data. Forward identifiers
+only when the visitor gave marketing consent. Client IP and user agent remain excluded
+unless their separate necessity and retention review passes.
 
 ```diff
    const delivered = await sendToClearAdvance({
@@ -79,12 +95,10 @@ explicitly or it is lost.
      event_id: eventId,
      landing_page: last.landing_page,
      referrer: last.referrer,
-+    // Meta's browser identifiers, and the visitor's own network identity. Not
-+    // used here - stored so a server-side event weeks from now can still match.
-+    fbp: body.fbp,
-+    fbc: body.fbc,
-+    client_ip: clientIp(req),
-+    user_agent: req.headers.get('user-agent') ?? undefined,
++    // Forward advertising identifiers only with the matching consent.
++    ...(body.consentMarketing === true
++      ? { fbp: body.fbp, fbc: body.fbc }
++      : {}),
      first_touch: first,
      last_touch: last,
    })
@@ -92,21 +106,20 @@ explicitly or it is lost.
 
 **4. `lib/validate.ts`** — accept them (`str()` already trims, caps and nulls empties):
 
+The validator must also remove advertising click ids from `first_touch` and `last_touch`
+when `consent_marketing` is false; column gating alone would leave them in JSON.
+
 ```diff
  export interface LeadPayload {
    ...
 +  fbp?: unknown
 +  fbc?: unknown
-+  client_ip?: unknown
-+  user_agent?: unknown
  }
 
  export interface ValidLead {
    ...
 +  fbp: string | null
 +  fbc: string | null
-+  client_ip: string | null
-+  user_agent: string | null
  }
 ```
 
@@ -115,21 +128,21 @@ and in the returned `lead` object:
 ```diff
 +      fbp: str(body.fbp, 100),
 +      fbc: str(body.fbc, 300),
-+      client_ip: str(body.client_ip, 64),
-+      user_agent: str(body.user_agent, 500),
 ```
 
 **5. `app/api/v1/leads/route.ts`** — add to the `row` literal:
 
 ```diff
-     fbclid: pick(last, 'fbclid'),
-     gclid: pick(last, 'gclid'),
-+    wbraid: pick(last, 'wbraid'),
-+    gbraid: pick(last, 'gbraid'),
-+    fbp: lead.fbp,
-+    fbc: lead.fbc,
-+    client_ip: lead.client_ip,
-+    user_agent: lead.user_agent,
+-    fbclid: pick(last, 'fbclid'),
+-    gclid: pick(last, 'gclid'),
++    // Defence in depth: never persist these without marketing consent, even
++    // when a caller sends them contrary to the API contract.
++    fbclid: lead.consent_marketing ? pick(last, 'fbclid') : null,
++    gclid: lead.consent_marketing ? pick(last, 'gclid') : null,
++    wbraid: lead.consent_marketing ? pick(last, 'wbraid') : null,
++    gbraid: lead.consent_marketing ? pick(last, 'gbraid') : null,
++    fbp: lead.consent_marketing ? lead.fbp : null,
++    fbc: lead.consent_marketing ? lead.fbc : null,
    }
 ```
 
@@ -144,37 +157,36 @@ to land **before the first real ad click**, not urgently today.
 
 ### Honest limits — do not oversell this
 
-- Meta's default click attribution window is 7 days. A sale that closes weeks later will
-  **not** appear in Meta's ads reporting even with perfect identifiers; its value is
-  feeding the optimisation model and offline conversions.
+- A sale that closes weeks later may fall outside the Meta campaign's configured click
+  attribution window even with perfect identifiers. Do not promise that every stored
+  identity will produce an attributed sale.
 - The real ROAS gain therefore comes from `appointment_booked` and
   `appointment_attended`, which land within days — not from `sale`.
 - Google's offline conversion import is more forgiving (up to ~90 days on `gclid`).
 
-### Open questions for review
+### Decisions still required
 
-- Is storing raw `client_ip` proportionate under GDPR, or should it be hashed or dropped?
-  The clinic is the controller and this is patient-adjacent data.
-- Should `fbp`/`fbc` live in the `last_touch` JSON rather than as columns? They are not
-  really attribution *touches*, which argues for columns.
-- Is there a case for capturing `msclkid`/`ttclid` as columns too, or is JSON enough
-  until Microsoft/TikTok spend actually exists?
-- Does the retention policy for these identifiers need stating before we start storing
-  them?
+- Whether raw `client_ip` and user agent are necessary and proportionate. If not, drop
+  them; do not hash an IP and pretend it still serves Meta matching.
+- The concrete retention period and deletion mechanism for advertising identifiers.
 
 ---
 
-## 2. Put `clear-advance-platform` under version control
+## 2. Put `clear-advance-platform` under version control — DONE 2026-09-05
 
-The repo has no git history at all. Migrations, RLS policies, the ingestion route and
-the governing docs exist only as working files. `../kamborlieva-lp` has a clean history;
-this does not. Needs `git init` and an initial commit.
+The verified V0.3 baseline is commit `90b256e` on `main`. The mistakenly initialised
+empty repository under `Documents/ChatGPT/Clear Advance Dashboard Server Side` is not
+the application and should not be used for future work.
 
 ## 3. Production deployment
 
 Hosted Supabase project, Vercel deploy, real ingestion API key, `app.clearadvance.bg`
 and `api.clearadvance.bg` DNS. Then the cutover check: verify a real submission lands
 before Kamborlieva's page is pointed at production.
+
+Prerequisites: merge the landing page's uncommitted work, publish the Bulgarian privacy
+notice, complete backlog item 1, configure and test Resend, and run the isolation plus
+end-to-end ingestion checks against the hosted environment.
 
 ## 4. Local Supabase Studio image is broken
 
@@ -183,7 +195,14 @@ interrupted pull) and takes the whole stack down with it. Workaround in use:
 `npx supabase start -x studio,imgproxy,storage-api,edge-runtime,logflare,vector,supavisor`.
 Re-pull the image to get Studio back.
 
-## 5. Bulgarian UI for the client side
+## 5. Tenant locale and phone-country configuration
 
-Tracked in `ROADMAP.md` under V0.3. The V0.1/V0.2 shells are English because they were
-built for Clear Advance staff; the clinic owner reads Bulgarian.
+Bulgarian UI shipped in V0.3 for client #1, but the shared `/o/[org]` application and
+notification template now assume every future client reads Bulgarian. Lead validation
+also accepts only Bulgarian phone numbers, while organisation defaults assume dental,
+EUR and Europe/Sofia.
+
+Before client #2: add organisation locale and default phone country, validate with those
+values after resolving the API key, localise client-facing copy and notification
+templates, and remove country/industry/currency defaults that can silently create a
+misconfigured tenant.

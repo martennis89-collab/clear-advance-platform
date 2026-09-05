@@ -22,10 +22,12 @@ All intelligence — storage, attribution, CRM, tracking — lives here.
 2. **Postgres RLS is the isolation boundary**, not application `if` statements. Route
    guards are a convenience for good UX; the database is what actually stops a leak. Any
    new table gets RLS enabled and policies written in the same migration that creates it.
-3. **The service-role key never leaves `lib/supabase/admin.ts`.** It is not imported into
-   a client component, not into anything under a `"use client"` boundary, and never
-   exposed through `NEXT_PUBLIC_*`. `lib/supabase/admin.ts` is the only file allowed to
-   read `SUPABASE_SERVICE_ROLE_KEY`.
+3. **The service-role key never enters browser or shared runtime code.** It is not
+   imported into a client component, not into anything under a `"use client"` boundary,
+   and never exposed through `NEXT_PUBLIC_*`. In the application runtime,
+   `lib/supabase/admin.ts` is the only file allowed to read
+   `SUPABASE_SERVICE_ROLE_KEY`; server-only maintenance scripts may read it through
+   `scripts/env.mjs`.
 4. **A caller never chooses its own tenant.** The ingestion API derives
    `organization_id` from the hashed API key. An `organization_id` in a request body is
    ignored, always.
@@ -54,8 +56,8 @@ If a task appears to require something on this list, **stop and ask** rather tha
 building a small version of it. A stub is not a compromise — it is the first 200 lines of
 the thing we said we would not build yet.
 
-Currently in scope: **V0.1** (foundation), **V0.2** (lead ingestion) and **V0.3**
-(pipeline, appointments, notification). See `ROADMAP.md`.
+Currently in scope: maintenance and production hardening of **V0.1-V0.3**. Do not
+start V0.4. See `ROADMAP.md`.
 
 **Why the pipeline exists:** every stage after `new` is a conversion event that Meta
 and Google cannot see today. `lead_created` is the signal that makes ad platforms buy

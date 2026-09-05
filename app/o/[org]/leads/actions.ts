@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requireOrgMember } from '@/lib/auth'
+import { requireOrgOperator } from '@/lib/auth'
 import { zonedLocalToUtcIso } from '@/lib/datetime'
 import { isAppointmentStatus, isLeadStatus } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -9,11 +9,11 @@ import { createSupabaseServerClient } from '@/lib/supabase/server'
 /**
  * Pipeline mutations.
  *
- * Each one re-runs requireOrgMember, so a forged form post cannot reach another
- * tenant's rows - and even if it did, every query below runs as the signed-in
- * user and RLS would return nothing. The status history is written by a database
- * trigger, never here: a transition that happened must be recorded, whichever
- * code path caused it.
+ * Each one re-runs requireOrgOperator, so a viewer or forged form post cannot
+ * change another tenant's rows. Even if this guard were wrong, every query below
+ * runs as the signed-in user and RLS would return nothing. The status history is
+ * written by a database trigger, never here: a transition that happened must be
+ * recorded, whichever code path caused it.
  */
 
 function refresh(orgSlug: string, leadId?: string) {
@@ -29,7 +29,7 @@ export async function updateLeadStatus(formData: FormData) {
 
   if (!isLeadStatus(status)) throw new Error('invalid_status')
 
-  const { organization } = await requireOrgMember(orgSlug)
+  const { organization } = await requireOrgOperator(orgSlug)
   const supabase = await createSupabaseServerClient()
 
   const { error } = await supabase
@@ -48,7 +48,7 @@ export async function createAppointment(formData: FormData) {
   const local = String(formData.get('scheduled_at') ?? '')
   const note = String(formData.get('note') ?? '').trim() || null
 
-  const { organization } = await requireOrgMember(orgSlug)
+  const { organization } = await requireOrgOperator(orgSlug)
 
   const scheduledAt = zonedLocalToUtcIso(local, organization.timezone)
   if (!scheduledAt) throw new Error('invalid_datetime')
@@ -63,21 +63,7 @@ export async function createAppointment(formData: FormData) {
   })
   if (error) throw new Error('appointment_create_failed')
 
-  // Booking an appointment is what "booked" means. Only ever move forwards, so
-  // a second appointment for a patient who already attended does not undo that.
-  const { data: lead } = await supabase
-    .from('leads')
-    .select('status')
-    .eq('id', leadId)
-    .maybeSingle()
-
-  if (lead && ['new', 'contacted', 'qualified'].includes(lead.status)) {
-    await supabase
-      .from('leads')
-      .update({ status: 'booked' })
-      .eq('id', leadId)
-      .eq('organization_id', organization.id)
-  }
+  // The database trigger advances the lead to Booked in this same transaction.
 
   refresh(orgSlug, leadId)
 }
@@ -90,7 +76,7 @@ export async function updateAppointmentStatus(formData: FormData) {
 
   if (!isAppointmentStatus(status)) throw new Error('invalid_status')
 
-  const { organization } = await requireOrgMember(orgSlug)
+  const { organization } = await requireOrgOperator(orgSlug)
   const supabase = await createSupabaseServerClient()
 
   const { error } = await supabase
@@ -100,24 +86,7 @@ export async function updateAppointmentStatus(formData: FormData) {
     .eq('organization_id', organization.id)
   if (error) throw new Error('appointment_update_failed')
 
-  // The attended appointment IS the attended event - the one the ad platforms
-  // most need and never receive. Recording it on the appointment without moving
-  // the lead would leave the signal stranded on the wrong row.
-  if (status === 'attended') {
-    const { data: lead } = await supabase
-      .from('leads')
-      .select('status')
-      .eq('id', leadId)
-      .maybeSingle()
-
-    if (lead && lead.status === 'booked') {
-      await supabase
-        .from('leads')
-        .update({ status: 'attended' })
-        .eq('id', leadId)
-        .eq('organization_id', organization.id)
-    }
-  }
+  // The database trigger advances the lead to Attended in this same transaction.
 
   refresh(orgSlug, leadId)
 }

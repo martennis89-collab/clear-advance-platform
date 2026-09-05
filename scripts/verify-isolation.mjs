@@ -134,6 +134,45 @@ try {
   check('member of A sees its own status history', historyLeadIds.has(a.leadId))
   check("member of A cannot see B's status history", !historyLeadIds.has(b.leadId))
 
+  const { data: bookedLead } = await asA
+    .from('leads')
+    .select('status')
+    .eq('id', a.leadId)
+    .single()
+  check(
+    'a scheduled appointment atomically advances its lead to booked',
+    bookedLead?.status === 'booked',
+    bookedLead?.status ?? 'missing',
+  )
+
+  const { error: attendError } = await asA
+    .from('appointments')
+    .update({ status: 'attended' })
+    .eq('id', a.appointmentId)
+  check('an operator can mark its appointment attended', !attendError, attendError?.code ?? '')
+
+  const { data: attendedLead } = await asA
+    .from('leads')
+    .select('status')
+    .eq('id', a.leadId)
+    .single()
+  check(
+    'an attended appointment atomically advances its lead to attended',
+    attendedLead?.status === 'attended',
+    attendedLead?.status ?? 'missing',
+  )
+
+  const { error: crossOrgAppointmentError } = await asA.from('appointments').insert({
+    organization_id: a.orgId,
+    lead_id: b.leadId,
+    scheduled_at: new Date(Date.now() + 172800000).toISOString(),
+  })
+  check(
+    "an appointment cannot pair organisation A with B's lead",
+    Boolean(crossOrgAppointmentError),
+    crossOrgAppointmentError?.code ?? '',
+  )
+
   const { error: historyInsertError } = await asA.from('lead_status_history').insert({
     organization_id: a.orgId,
     lead_id: a.leadId,
@@ -144,6 +183,46 @@ try {
     'nobody can author a status transition by hand',
     Boolean(historyInsertError),
     historyInsertError?.code ?? '',
+  )
+
+  const { error: viewerRoleError } = await admin
+    .from('organization_members')
+    .update({ role: 'viewer' })
+    .eq('organization_id', a.orgId)
+    .eq('user_id', created.users[0])
+  if (viewerRoleError) throw new Error(`viewer role: ${viewerRoleError.message}`)
+
+  const { data: viewerLeadRows, error: viewerLeadError } = await asA
+    .from('leads')
+    .update({ status: 'won' })
+    .eq('id', a.leadId)
+    .select('id')
+  check(
+    'a viewer cannot update a lead',
+    Boolean(viewerLeadError) || (viewerLeadRows ?? []).length === 0,
+    viewerLeadError?.code ?? `${viewerLeadRows?.length ?? 0} rows`,
+  )
+
+  const { data: viewerAppointmentRows, error: viewerAppointmentError } = await asA
+    .from('appointments')
+    .update({ status: 'cancelled' })
+    .eq('id', a.appointmentId)
+    .select('id')
+  check(
+    'a viewer cannot update an appointment',
+    Boolean(viewerAppointmentError) || (viewerAppointmentRows ?? []).length === 0,
+    viewerAppointmentError?.code ?? `${viewerAppointmentRows?.length ?? 0} rows`,
+  )
+
+  const { error: viewerAppointmentInsertError } = await asA.from('appointments').insert({
+    organization_id: a.orgId,
+    lead_id: a.leadId,
+    scheduled_at: new Date(Date.now() + 259200000).toISOString(),
+  })
+  check(
+    'a viewer cannot create an appointment',
+    Boolean(viewerAppointmentInsertError),
+    viewerAppointmentInsertError?.code ?? '',
   )
 
   const anon = createClient(url, anonKey, { auth: { persistSession: false } })

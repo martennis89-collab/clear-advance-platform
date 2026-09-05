@@ -1,13 +1,13 @@
 {
   "name": "clear-advance-platform",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "db:reset": "supabase db reset",
+    "db:reset": "npx supabase db reset",
     "user:create": "node scripts/create-user.mjs",
     "key:create": "node scripts/create-api-key.mjs",
     "verify:isolation": "node scripts/verify-isolation.mjs"

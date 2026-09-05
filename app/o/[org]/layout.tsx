@@ -14,7 +14,7 @@ export default async function OrgLayout({
   const { session, organization } = await requireOrgMember(org)
 
   return (
-    <>
+    <div lang="bg">
       <TopBar
         title={organization.name}
         subtitle="Clear Advance"
@@ -23,6 +23,6 @@ export default async function OrgLayout({
         email={session.email}
       />
       <main className="mx-auto max-w-5xl px-6 py-8">{children}</main>
-    </>
+    </div>
   )
 }

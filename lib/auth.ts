@@ -48,6 +48,19 @@ export interface OrgContext {
   role: OrgRole | null
 }
 
+/** Platform admins and non-viewer members may change operational data. */
+export function canManageOrg({
+  session,
+  role,
+}: Pick<OrgContext, 'session' | 'role'>): boolean {
+  return Boolean(
+    session.profile?.is_platform_admin ||
+      role === 'owner' ||
+      role === 'admin' ||
+      role === 'member',
+  )
+}
+
 export async function requireOrgMember(slug: string): Promise<OrgContext> {
   const session = await getSessionUser()
   if (!session) redirect(`/login?next=/o/${encodeURIComponent(slug)}`)
@@ -75,6 +88,13 @@ export async function requireOrgMember(slug: string): Promise<OrgContext> {
     organization: organization as Organization,
     role: (membership?.role as OrgRole) ?? null,
   }
+}
+
+/** Mutation guard for Server Actions. RLS independently enforces the same rule. */
+export async function requireOrgOperator(slug: string): Promise<OrgContext> {
+  const context = await requireOrgMember(slug)
+  if (!canManageOrg(context)) throw new Error('forbidden')
+  return context
 }
 
 /** Where a signed-in user belongs: the platform console, or their own client. */
