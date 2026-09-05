@@ -68,9 +68,12 @@ Two reasons that is the wrong product here:
 An sGTM container accepts our server-to-server events and fans them out to Meta,
 Google Ads and GA4 from one place. One container per client.
 
-> This also means `STAPE_CAPI_URL` in `kamborlieva-lp` points at the wrong kind
-> of product. It becomes the container endpoint, or the landing page stops
-> sending its own server event once the container handles both.
+`STAPE_CAPI_URL` in `kamborlieva-lp` is a separate matter, and not a mistake.
+That call is Graph-API shaped -- `{base}/{version}/{pixelId}/events` -- so the
+slot takes either `https://graph.facebook.com` directly or a proxy in front of
+it, which is exactly what CAPI Gateway is. The sGTM container is not a drop-in
+for that URL; it serves the *offline* events at its own data-client path. Two
+jobs, two endpoints.
 
 ## What is blocking now
 
@@ -108,6 +111,44 @@ Neither blocks the landing page, which needs its own separate record:
    Drop `--test` when you are satisfied. The script warns if the endpoint is not
    on the organisation's own domain.
 8. **Correct the organisation domain**, which currently says `kamborlieva.bg`.
+
+## Running Meta first, Google later
+
+Nothing about this has to be done at once, and the order below never requires
+redoing an earlier step.
+
+### Phase 1 — Meta ads, today. No GTM, no container, no tracking DNS.
+
+Set `STAPE_CAPI_URL=https://graph.facebook.com` and the landing page sends the
+`Lead` event to Meta's Conversions API itself, deduplicated against the browser
+pixel by a shared `event_id`. Meta optimises on leads. The only DNS record this
+needs is `invisalign` for the landing page.
+
+Meanwhile the platform records everything regardless: appointments, attendance,
+sales, and **all six click identifiers** -- `fbclid`, `fbp`, `fbc`, `gclid`,
+`gbraid`, `wbraid`. Offline events queue with status `skipped_no_integration`.
+Nothing is lost and nothing is being thrown away while we wait.
+
+### Phase 2 — when Meta should optimise on patients, not enquiries
+
+This is the step that needs the GTM server container and the Stape container,
+and the point of the whole design: `appointment_attended` and `sale` have no
+browser behind them, so no pixel and no gateway can carry them. Set the
+integration, the queue drains, and Meta starts learning from who actually turned
+up and paid rather than who filled in a form.
+
+### Phase 3 — Google Ads
+
+One additional tag in the same container, reading the same events already
+arriving. No DNS change, no landing page change, no platform change, and no
+re-verification of the pipeline.
+
+**The one thing that constrains the wait.** Advertising identifiers are purged
+after 90 days, so Google conversions cannot be backfilled further than that.
+Adding Google in month six means starting from month six forward, not
+reconstructing the history. That is a deliberate retention decision, not an
+oversight -- but it does mean the cost of delay is real, and it is measured in
+90-day windows.
 
 ## What the container will receive
 
