@@ -43,7 +43,9 @@ real parts of the product (see `ARCHITECTURE.md`) and all of them come later:
 
 - ROAS, cost and ad-spend figures of any kind
 - Attribution reporting, dashboards with charts, exports, filters
-- Stape, Meta CAPI, Google Ads, GA4 - anything that *sends* an event outwards
+- Direct Meta CAPI / Google Ads API calls from this codebase. We post to the client's
+  Stape container and it fans out; that is what keeps ad-platform credentials out of
+  our database
 - Campaign / ad-spend ingestion
 - Tracking-health monitoring
 - AI features of any kind
@@ -56,9 +58,9 @@ If a task appears to require something on this list, **stop and ask** rather tha
 building a small version of it. A stub is not a compromise — it is the first 200 lines of
 the thing we said we would not build yet.
 
-Currently in scope: maintenance and production hardening of **V0.1-V0.5**. V0.4
+Currently in scope: maintenance and production hardening of **V0.1-V0.6**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
-V0.6 (Stape, Meta, Google delivery) remains locked and needs the same explicit unlock.
+V0.6 (delivery) is built and unit-proven; it awaits a real Stape container (`STAPE.md`).
 
 `tracking_events` exists and is append-only, written only by database triggers from
 `lead_status_history` and `sales`. Never insert into it from application code, never

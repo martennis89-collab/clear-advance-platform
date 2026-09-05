@@ -14,7 +14,10 @@
     "verify:isolation": "node scripts/verify-isolation.mjs",
     "verify:ingestion": "node scripts/verify-ingestion.mjs",
     "attribution:purge": "node scripts/purge-attribution.mjs",
-    "test": "node --experimental-strip-types --test tests/*.test.mts"
+    "test": "node --experimental-strip-types --test tests/*.test.mts",
+    "dispatch": "node scripts/dispatch.mjs",
+    "integration:set": "node scripts/set-integration.mjs",
+    "verify:delivery": "node scripts/verify-delivery.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.8.0",

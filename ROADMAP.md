@@ -51,9 +51,17 @@ event id so the browser pixel and our server copy deduplicate into one conversio
 A won lead with no sale emits nothing: a valueless conversion is the signal we are
 trying to stop sending.
 
-### V0.6 — Stape — LOCKED
-Server-side tagging per client. Meta CAPI moves out of the landing pages and into the
-event engine. Then Google Ads, then GA4.
+### V0.6 — Stape — CODE DONE, NOT YET PROVEN AGAINST A REAL CONTAINER
+`integrations` (one destination per client) and `event_deliveries` (mutable delivery
+state, kept out of the immutable event stream). A dispatcher drains the queue on a
+schedule via `POST /api/v1/dispatch`, with backoff, attempt counting and consent
+re-checked at send time. Personal data is SHA-256 hashed before it leaves, so no raw
+patient detail reaches a tagging container. Credentials for Meta and Google live in the
+client's Stape container, not our database.
+
+Proven by unit tests and by `npm run verify:delivery` against a local stand-in. **Not**
+proven against a real Stape container — see `STAPE.md`, which is blocked on billing and
+on the client's domain.
 
 ### Later — LOCKED
 Ad spend ingestion, ROAS, tracking health monitoring, onboarding wizard, Stape

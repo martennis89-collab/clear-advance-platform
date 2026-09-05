@@ -123,4 +123,5 @@ not a missing capability.
 | V0.3 | CRM pipeline, status history, appointments, lead notifications | done |
 | V0.4 | Sales and revenue | done |
 | V0.5 | Event engine (`tracking_events`) | done |
-| V0.6 | Stape, Meta CAPI, Google, GA4, spend, ROAS, tracking health | not started |
+| V0.6 | Stape delivery, tracking health | code done, awaiting a live container |
+| Later | Meta/Google tags in the container, ad spend, ROAS | not started |

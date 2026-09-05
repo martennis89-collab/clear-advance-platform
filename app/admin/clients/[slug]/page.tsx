@@ -26,7 +26,8 @@ export default async function AdminClientPage({
 
   const org = organization as Organization
 
-  const [{ data: leads }, { data: eventRows }] = await Promise.all([
+  const [{ data: leads }, { data: eventRows }, { data: deliveryRows }, { data: integration }] =
+    await Promise.all([
     supabase
       .from('leads')
       .select('*')
@@ -37,10 +38,37 @@ export default async function AdminClientPage({
       .from('tracking_events')
       .select('event_name, value_minor')
       .eq('organization_id', org.id),
+    supabase
+      .from('event_deliveries')
+      .select('status, delivered_at, last_error')
+      .eq('organization_id', org.id),
+    supabase
+      .from('integrations')
+      .select('endpoint_url, enabled, test_mode')
+      .eq('organization_id', org.id)
+      .maybeSingle(),
   ])
 
   // What we will be able to send to Meta and Google once V0.6 exists. Counts,
   // not charts - this is a readiness check, not reporting.
+  // Tracking health, from our own delivery record rather than a vendor's status
+  // page: how much of what we recorded actually reached the client's container.
+  const delivery = { delivered: 0, pending: 0, failed: 0, skipped: 0 }
+  let lastDeliveredAt: string | null = null
+  let lastError: string | null = null
+  for (const row of deliveryRows ?? []) {
+    if (row.status === 'delivered') {
+      delivery.delivered += 1
+      if (!lastDeliveredAt || (row.delivered_at ?? '') > lastDeliveredAt) {
+        lastDeliveredAt = row.delivered_at
+      }
+    } else if (row.status === 'pending') delivery.pending += 1
+    else if (row.status === 'failed') {
+      delivery.failed += 1
+      lastError = row.last_error ?? lastError
+    } else delivery.skipped += 1
+  }
+
   const signal = new Map<string, { count: number; valueMinor: number }>()
   for (const event of (eventRows ?? []) as Pick<
     TrackingEvent,
@@ -62,6 +90,64 @@ export default async function AdminClientPage({
         <p className="text-sm text-[var(--color-muted)]">
           {org.domain ?? 'no domain set'} · {org.currency} · {org.timezone}
         </p>
+      </div>
+
+      <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+        <h2 className="text-sm font-medium">Tracking health</h2>
+        {!integration ? (
+          <p className="mt-2 text-sm text-[var(--color-muted)]">
+            No container configured. Events are recorded and queued, and will send once an
+            integration is set — nothing is lost in the meantime.
+          </p>
+        ) : (
+          <>
+            <p className="mt-2 text-sm">
+              <span
+                className={
+                  delivery.failed > 0
+                    ? 'text-red-700'
+                    : integration.enabled
+                      ? 'text-emerald-700'
+                      : 'text-[var(--color-muted)]'
+                }
+              >
+                {delivery.failed > 0
+                  ? 'Failing'
+                  : integration.enabled
+                    ? 'Delivering'
+                    : 'Disabled'}
+              </span>
+              <span className="text-[var(--color-muted)]">
+                {' · '}
+                {integration.endpoint_url}
+                {integration.test_mode ? ' (test mode)' : ''}
+              </span>
+            </p>
+            <dl className="mt-3 grid grid-cols-[10rem_1fr] gap-y-1 text-sm">
+              <dt className="text-[var(--color-muted)]">Delivered</dt>
+              <dd className="tabular-nums">{delivery.delivered}</dd>
+              <dt className="text-[var(--color-muted)]">Queued</dt>
+              <dd className="tabular-nums">{delivery.pending}</dd>
+              <dt className="text-[var(--color-muted)]">Failed</dt>
+              <dd className="tabular-nums">{delivery.failed}</dd>
+              <dt className="text-[var(--color-muted)]">Not sent (no consent)</dt>
+              <dd className="tabular-nums">{delivery.skipped}</dd>
+              <dt className="text-[var(--color-muted)]">Last delivered</dt>
+              <dd>
+                {lastDeliveredAt
+                  ? new Intl.DateTimeFormat('en-GB', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                      timeZone: org.timezone,
+                    }).format(new Date(lastDeliveredAt))
+                  : '—'}
+              </dd>
+            </dl>
+            {lastError ? (
+              <p className="mt-3 text-xs text-red-700">Last error: {lastError}</p>
+            ) : null}
+          </>
+        )}
       </div>
 
       <div>
