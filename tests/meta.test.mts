@@ -133,6 +133,23 @@ test("Meta's own rejection reason is kept, not just the status", () => {
   assert.match(metaError(500, 'not json'), /500/)
 })
 
+test("Meta's actionable parameter detail is preferred over its generic message", () => {
+  const body = JSON.stringify({
+    error: {
+      message: 'Invalid parameter',
+      code: 100,
+      error_subcode: 2804010,
+      error_user_title: 'Missing Currency for Purchase Event',
+      error_user_msg: 'Your purchase event does not include a currency parameter.',
+    },
+  })
+
+  const error = metaError(400, body)
+  assert.match(error, /Missing Currency for Purchase Event/)
+  assert.match(error, /does not include a currency parameter/)
+  assert.match(error, /100\/2804010/)
+})
+
 test('a Meta success is trusted only when its receipt accepts an event', () => {
   assert.equal(metaAcceptedEvents('{"events_received":1,"fbtrace_id":"trace"}'), 1)
   assert.equal(metaAcceptedEvents('{"events_received":0}'), null)

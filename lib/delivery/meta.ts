@@ -100,7 +100,20 @@ export function metaEndpoint(pixelId: string): string {
 export function metaError(status: number, body: string): string {
   try {
     const parsed = JSON.parse(body)
-    const message = parsed?.error?.message
+    const error = parsed?.error
+    const message = error?.message
+    const userTitle = error?.error_user_title
+    const userMessage = error?.error_user_msg
+    const detail = [userTitle, userMessage]
+      .filter((value): value is string => typeof value === 'string' && value.length > 0)
+      .join(': ')
+    const code = [error?.code, error?.error_subcode]
+      .filter((value) => typeof value === 'number')
+      .join('/')
+
+    if (detail) {
+      return `Meta rejected the event: ${detail}${code ? ` (code ${code})` : ''}`
+    }
     if (typeof message === 'string') return `Meta rejected the event: ${message}`
   } catch {
     // fall through to the status
