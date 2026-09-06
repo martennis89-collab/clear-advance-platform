@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { requireOrgOperator } from '@/lib/auth'
-import { zonedLocalToUtcIso } from '@/lib/datetime'
+import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
 import { parseAmountToMinor } from '@/lib/money'
 import { isAppointmentStatus, isLeadStatus } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -107,10 +107,12 @@ export async function recordSale(formData: FormData) {
 
   // When the treatment was actually sold, not when it was typed in. Google's
   // offline conversion import wants the former.
+  const now = new Date()
   const occurredAt = occurredLocal
     ? zonedLocalToUtcIso(occurredLocal, organization.timezone)
-    : new Date().toISOString()
+    : now.toISOString()
   if (!occurredAt) throw new Error('invalid_datetime')
+  if (isFutureInstant(occurredAt, now.getTime())) throw new Error('future_sale_datetime')
 
   const supabase = await createSupabaseServerClient()
 

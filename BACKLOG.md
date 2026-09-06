@@ -128,3 +128,53 @@ connection and signing secret.
 The product boundary remains: **clients give us access to their order source and Meta
 destination; Clear Advance reliably sends the right conversion to the right client's
 pixel without managing their website.**
+
+### Next-chat handoff — ecommerce platform
+
+Objective: implement the first complete ecommerce path without requiring access to, or
+ongoing management of, the client's storefront. Start with one provider (Stripe is the
+preferred first vertical slice), but keep the connection and order-fact contracts
+provider-neutral.
+
+Non-negotiable architecture and isolation rules:
+
+- resolve the tenant and Meta destination from the authenticated `commerce_connection`;
+  never trust an organisation, pixel, or account id supplied in a webhook body;
+- verify the provider signature against that connection's encrypted secret before any
+  data is accepted, and reject stale signed requests where the provider supports it;
+- upsert one immutable order/conversion fact using provider event id plus provider order
+  id for idempotency; an endpoint must never insert a Meta tracking event directly;
+- let a database trigger derive the tenant-scoped `Purchase` event and delivery job;
+- store source timestamps as UTC/RFC 3339; use organisation timezone only for values
+  manually entered by an operator;
+- reject or quarantine future timestamps and facts outside Meta's accepted event-time
+  window instead of retrying them indefinitely;
+- corrections must preserve history: void or supersede the original fact and create a
+  corrected fact/event with its own idempotency identity; never edit a delivered fact;
+- send `Purchase` with an ISO currency, value, event time, order id, stable event id,
+  and the strongest legitimately available hashed match data;
+- never allow one tenant's connection, fact, delivery, replay action, secret, or Meta
+  response to be read or used by another tenant, including through service-role code;
+  automated isolation tests must prove this; and
+- make Clear Advance the sole server-side `Purchase` sender after Test Events confirms
+  the integration, or deliberately share event ids with any unavoidable duplicate.
+
+First implementation slice:
+
+1. Add ecommerce client type and onboarding, then create a Stripe connection whose
+   signing secret and Meta destination are scoped to Iliana's organisation.
+2. Receive and verify a Stripe completed-payment webhook; store its immutable order
+   fact, including value, currency, source customer identifiers and timestamps.
+3. Derive and immediately dispatch one Meta `Purchase`; retry transient failures with
+   Supabase Cron and classify permanent failures for review instead of blind retry.
+4. Show connection health plus received, delivered, permanently failed and replayable
+   events in the console. Replays must reuse the original event id.
+5. Add Shopify, WooCommerce, Tradefy and signed custom webhooks only after this vertical
+   slice passes the same contract and isolation suite.
+
+Definition of done: duplicate provider delivery produces one order fact and one Meta
+event; a forged signature stores nothing; cross-tenant ids cannot redirect or expose
+data; a valid purchase appears in the correct client's Meta Test Events with the right
+value/currency and match data; transient failures recover automatically; permanent
+failures are actionable in the console; and no ecommerce secret or Clear Advance API
+key is exposed to the storefront browser.

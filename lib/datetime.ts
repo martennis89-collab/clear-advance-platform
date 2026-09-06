@@ -41,6 +41,34 @@ export function zonedLocalToUtcIso(local: string, timeZone: string): string | nu
   return new Date(asIfUtc.getTime() - offset).toISOString()
 }
 
+/** Format an instant for the value/max attribute of a datetime-local input. */
+export function utcIsoToZonedLocalInput(iso: string, timeZone: string): string | null {
+  const instant = new Date(iso)
+  if (Number.isNaN(instant.getTime())) return null
+
+  const formatter = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hour12: false,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  const parts: Record<string, string> = {}
+  for (const part of formatter.formatToParts(instant)) {
+    if (part.type !== 'literal') parts[part.type] = part.value
+  }
+
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour === '24' ? '00' : parts.hour}:${parts.minute}`
+}
+
+/** Business facts cannot happen after the instant at which they are recorded. */
+export function isFutureInstant(iso: string, nowMs = Date.now()): boolean {
+  const instantMs = Date.parse(iso)
+  return !Number.isFinite(instantMs) || instantMs > nowMs
+}
+
 /** Bulgarian-facing date and time, rendered in the organisation's timezone. */
 export function formatBg(iso: string, timeZone: string): string {
   return new Intl.DateTimeFormat('bg-BG', {

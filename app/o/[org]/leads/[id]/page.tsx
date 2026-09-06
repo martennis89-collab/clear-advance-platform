@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
 import { canManageOrg, requireOrgMember } from '@/lib/auth'
-import { formatBg } from '@/lib/datetime'
+import { formatBg, utcIsoToZonedLocalInput } from '@/lib/datetime'
 import { formatMoney, sumMinor } from '@/lib/money'
 import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -61,6 +61,7 @@ export default async function LeadDetailPage({
   const revenueMinor = sumMinor(sales.map((sale) => sale.amount_minor))
   const suggested = nextStage(lead.status)
   const tz = organization.timezone
+  const saleDateMax = utcIsoToZonedLocalInput(new Date().toISOString(), tz) ?? undefined
   const campaign = [lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ')
 
   return (
@@ -229,8 +230,13 @@ export default async function LeadDetailPage({
                   <input
                     type="datetime-local"
                     name="occurred_at"
+                    max={saleDateMax}
+                    aria-describedby="sale-date-help"
                     className="rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
                   />
+                  <span id="sale-date-help" className="max-w-56 leading-relaxed">
+                    Оставете празно за текущия момент. Бъдещи дати не са позволени.
+                  </span>
                 </label>
                 <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
                   Бележка
