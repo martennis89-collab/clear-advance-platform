@@ -119,8 +119,7 @@ export default async function AdminClientPage({
     signal.set(event.event_name, tally)
   }
 
-  const { data: connections } = org.client_type === 'ecommerce' ? await supabase.from('commerce_connections').select('id, name, source_url, enabled, livemode, consent_notice_verified').eq('organization_id', org.id).order('created_at') : { data: [] }
-  const { data: retryReady } = org.client_type === 'ecommerce' ? await supabase.rpc('commerce_retry_health') : { data: null }
+  const { data: connections } = org.client_type === 'ecommerce' ? await supabase.from('commerce_connections').select('id, provider, name, source_url, enabled, livemode, consent_notice_verified').eq('organization_id', org.id).order('created_at') : { data: [] }
   const baseUrl = process.env.APP_BASE_URL?.replace(/\/$/, '') ?? ''
 
   return (
@@ -144,8 +143,7 @@ export default async function AdminClientPage({
 
       {org.client_type === 'ecommerce' ? <section className="space-y-5 rounded border border-[var(--color-line)] bg-white p-5">
         <h2 className="font-medium">Order source connections</h2>
-        <p className="text-sm">{retryReady ? 'Supabase retry schedule configured.' : 'Live activation is blocked until Supabase retry URL and secret are configured.'}</p>
-        <p className="text-sm text-[var(--color-muted)]">Register each webhook in the client’s Stripe account for checkout.session.completed and checkout.session.async_payment_succeeded. Enable Checkout opt-in collection after verifying the notice. Keep the existing landing-page key unused.</p>
+        <p className="text-sm text-[var(--color-muted)]">Where this shop’s paid orders come from. One source is enough for most shops; the form asks how the shop takes payments and sets the rest up from that.</p>
         {(connections ?? []).map(connection => <div key={connection.id} className="space-y-3 border-t border-[var(--color-line)] pt-4">
           <p className="break-all text-sm"><strong>Webhook URL:</strong> {baseUrl}/api/v1/commerce/{connection.id}</p>
           <CommerceConnectionForm slug={org.slug} connection={connection as CommerceConnectionView}/>

@@ -19,6 +19,11 @@ export default async function AdminPage() {
     .select('*')
     .order('name')
 
+  // Platform-wide, not per client: without the retry schedule no commerce
+  // connection anywhere can go live, and the operator should learn that here
+  // rather than from a blocked button on someone's client page.
+  const { data: retryReady } = await supabase.rpc('commerce_retry_health')
+
   // One row per lead, tallied in memory. Honest at one clinic's volume; when it
   // stops being honest this becomes a grouped count in Postgres.
   const [{ data: leadRows }, { data: saleRows }, { data: integrationRows }] = await Promise.all([
@@ -67,6 +72,13 @@ export default async function AdminPage() {
           Connect client
         </Link>
       </div>
+
+      {retryReady ? null : (
+        <p className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Order delivery retries are not configured, so no shop can be switched to real
+          payments yet. Set the Supabase retry URL and secret.
+        </p>
+      )}
 
       <div className="overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
         <table className="w-full min-w-[36rem] border-collapse text-sm">
