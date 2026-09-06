@@ -26,6 +26,9 @@ export interface Organization {
   timezone: string
   status: 'active' | 'paused' | 'archived'
   notification_email: string | null
+  /** From header for mail to patients. Null disables patient email entirely. */
+  patient_email_from: string | null
+  patient_email_reply_to: string | null
   created_at: string
 }
 

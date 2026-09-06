@@ -41,6 +41,8 @@ export interface ResolvedKey {
     default_phone_country: string
     client_type: string
     notification_email: string | null
+    patient_email_from: string | null
+    patient_email_reply_to: string | null
   }
 }
 
@@ -58,7 +60,7 @@ export async function resolveApiKey(
 
   const { data, error } = await admin
     .from('api_keys')
-    .select('id, organization_id, key_hash, revoked_at, organizations!inner(slug, name, timezone, locale, default_phone_country, client_type, notification_email)')
+    .select('id, organization_id, key_hash, revoked_at, organizations!inner(slug, name, timezone, locale, default_phone_country, client_type, notification_email, patient_email_from, patient_email_reply_to)')
     .eq('key_hash', hash)
     .is('revoked_at', null)
     .maybeSingle()

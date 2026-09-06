@@ -15,7 +15,7 @@ import type { Lead, Organization } from '@/lib/types'
 
 const RESEND_ENDPOINT = 'https://api.resend.com/emails'
 
-function escapeHtml(value: string): string {
+export function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')

@@ -10,5 +10,19 @@ export function ClientSettingsFields({ org, onTypeChange }: { org?: Organization
     <label className="grid gap-1 text-sm">Default phone country<input name="default_phone_country" required minLength={2} maxLength={2} defaultValue={org?.default_phone_country} placeholder="BG, GB, US…" className={FIELD}/></label>
     <label className="grid gap-1 text-sm">Currency<input name="currency" required maxLength={3} defaultValue={org?.currency} placeholder="EUR, USD…" className={FIELD}/></label>
     <label className="grid gap-1 text-sm">Timezone<input name="timezone" required defaultValue={org?.timezone} placeholder="Europe/Sofia" className={FIELD}/></label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Patient email sender
+      <input name="patient_email_from" defaultValue={org?.patient_email_from ?? ''} placeholder="Diamond Clinic &lt;hello@send.diamondclinic.bg&gt;" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        Must be a domain verified in Resend, and it should be the client&apos;s own — a patient
+        gave their details to the clinic, not to us. Leave empty to send no patient email at all.
+      </span>
+    </label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Patient reply-to
+      <input name="patient_email_reply_to" defaultValue={org?.patient_email_reply_to ?? ''} placeholder="reception@diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        Where a patient&apos;s reply lands. Usually a mailbox the clinic actually reads, which is
+        rarely the address the sender is verified for.
+      </span>
+    </label>
   </div>
 }
