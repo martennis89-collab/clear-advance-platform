@@ -8,7 +8,10 @@ import type { Lead, Organization, TrackingEvent } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 import { ClientLoginCreator } from '@/components/ClientLoginCreator'
-import { retryFailedDeliveries } from '@/app/admin/clients/actions'
+import {
+  dispatchPendingDeliveries,
+  retryFailedDeliveries,
+} from '@/app/admin/clients/actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -204,6 +207,17 @@ export default async function AdminClientPage({
                   : '—'}
               </dd>
             </dl>
+            {delivery.pending > 0 ? (
+              <form action={dispatchPendingDeliveries} className="mt-3">
+                <input type="hidden" name="org" value={org.slug} />
+                <button
+                  type="submit"
+                  className="rounded border border-[var(--color-line)] bg-white px-3 py-2 text-sm font-medium hover:bg-neutral-50"
+                >
+                  Send queued deliveries now
+                </button>
+              </form>
+            ) : null}
             {lastError ? (
               <div className="mt-3">
                 <p className="text-xs text-red-700">Last error: {lastError}</p>

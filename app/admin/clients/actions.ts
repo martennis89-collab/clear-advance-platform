@@ -389,3 +389,33 @@ export async function retryFailedDeliveries(formData: FormData) {
 
   revalidatePath(`/admin/clients/${slug}`)
 }
+
+/** Send this client's pending conversions now without draining another tenant's queue. */
+export async function dispatchPendingDeliveries(formData: FormData) {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) throw new Error('unknown_organization')
+
+  const admin = createSupabaseAdminClient()
+  const { data: pending, error } = await admin
+    .from('event_deliveries')
+    .select('tracking_event_id')
+    .eq('organization_id', org.id)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: true })
+    .limit(50)
+  if (error) throw new Error('dispatch_pending_failed')
+
+  for (const delivery of pending ?? []) {
+    await dispatchTrackingEvent(delivery.tracking_event_id, admin)
+  }
+
+  revalidatePath(`/admin/clients/${slug}`)
+}
