@@ -77,9 +77,9 @@ captured request cannot be replayed later.
   shop's existing hashing already satisfies this.
 - `fbp` and `fbc` are **not** hashed — Meta matches them literally.
 - `amount_minor` is an integer in minor units: 2990 is 29.90 BGN.
-- `occurred_at` is when the sale happened. For cash on delivery, send whichever
-  moment the shop treats as the sale — dispatch, or order creation — and be
-  consistent. The platform does not impose a definition.
+- `occurred_at` is when the sale happened. **For Iliana's shop a cash-on-delivery
+  sale counts at dispatch**, which is what her `COD_PURCHASE_ON` already defaults
+  to, so nothing changes on her side. See the note below on what that costs.
 - `order_id` becomes the Meta deduplication key. Send the same value the shop
   sends in its own `Purchase`.
 - `livemode` must match the connection, or the order is refused rather than
@@ -92,6 +92,33 @@ captured request cannot be replayed later.
 Duplicates are safe. The same `order_id` twice returns `deduplicated: true` and
 creates one order, provided the amount and currency match; if they differ it is
 refused as `identity_conflict` rather than overwriting a financial record.
+
+## Counting cash on delivery at dispatch
+
+Dispatch is the right choice and it is what her shop already does. A COD order
+is not revenue until someone actually takes delivery, and Bulgarian COD refusal
+rates are not a rounding error — counting at order creation would report sales
+that never happen, and Meta would bid on them.
+
+It has one cost worth knowing about, because it is invisible when it bites.
+
+Meta attributes a conversion by reading the click timestamp encoded in `fbc`,
+and its default click window is seven days. Reporting at dispatch moves the
+event later without moving the click, so **an order that ships more than seven
+days after the ad click is reported correctly and still credited to nobody.**
+The sale appears in Meta as an unattributed conversion, and the campaign that
+actually produced it looks worse than it was.
+
+Her code already does the part that makes this work at all: `fbp`, `fbc` and
+`marketing_consent` are captured at order creation and stored on the order, so
+they are still there at dispatch. The exposure is purely the gap between click
+and dispatch. Worth watching the dispatch lag on anything that goes out of
+stock; a book that ships in ten days is a sale we report and Meta discards.
+
+Our own seven-day guard is measured from `occurred_at`, so prompt reporting at
+dispatch is comfortably inside it. A report that arrives late — a retry after an
+outage, or a backfill — is quarantined as `expired_event` rather than sent, and
+appears in the console as **Needs review** rather than disappearing.
 
 ## Migrating a shop that already reports Purchase
 
