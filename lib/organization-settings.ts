@@ -1,5 +1,19 @@
 import { isSupportedCountry } from 'libphonenumber-js'
 
+/**
+ * Accepts what someone actually pastes — "example.com", "https://example.com/x"
+ * — and stores the bare hostname. Returns null for anything unparseable so the
+ * caller can tell "left blank" from "typed wrong".
+ */
+function normaliseDomain(value: string): string | null {
+  if (!value) return null
+  try {
+    return new URL(value.includes('://') ? value : `https://${value}`).hostname.toLowerCase()
+  } catch {
+    return null
+  }
+}
+
 export function organizationSettings(form: FormData) {
   const value = (key: string) => String(form.get(key) ?? '').trim()
   const client_type = value('client_type')
@@ -8,6 +22,8 @@ export function organizationSettings(form: FormData) {
   const default_phone_country = value('default_phone_country').toUpperCase()
   const currency = value('currency').toUpperCase()
   const timezone = value('timezone')
+  const rawDomain = value('domain')
+  const domain = normaliseDomain(rawDomain)
   const patient_email_from = value('patient_email_from')
   const patient_email_reply_to = value('patient_email_reply_to')
   if (!['lead_generation', 'ecommerce'].includes(client_type)) throw new Error('Choose a client type.')
@@ -17,6 +33,7 @@ export function organizationSettings(form: FormData) {
   if (!(Intl.supportedValuesOf('currency') as string[]).includes(currency)) throw new Error('Choose a valid ISO currency.')
   if (client_type === 'lead_generation' && new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits !== 2) throw new Error('Lead-generation sales currently support currencies with two decimal places. Ecommerce supports all configured currency precisions.')
   if (!timezone) throw new Error('Enter the client timezone.')
+  if (rawDomain && !domain) throw new Error('Enter a valid domain, without a path.')
   try { new Intl.DateTimeFormat('en', { timeZone: timezone }).format() } catch { throw new Error('Enter a valid IANA timezone.') }
   // Either a bare address or "Name <address>". Left empty, the client sends no
   // patient email at all, which is the correct state until their sending domain
@@ -32,6 +49,8 @@ export function organizationSettings(form: FormData) {
   }
   return {
     client_type, industry, locale, default_phone_country, currency, timezone,
+    // Nullable on purpose: a client can exist before its landing page does.
+    domain,
     patient_email_from: patient_email_from || null,
     patient_email_reply_to: patient_email_reply_to || null,
   }

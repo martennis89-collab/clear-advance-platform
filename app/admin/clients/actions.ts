@@ -42,15 +42,6 @@ function text(form: FormData, field: string): string {
   return String(form.get(field) ?? '').trim()
 }
 
-function normaliseDomain(value: string): string | null {
-  if (!value) return null
-  try {
-    return new URL(value.includes('://') ? value : `https://${value}`).hostname.toLowerCase()
-  } catch {
-    return null
-  }
-}
-
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
 
 /**
@@ -129,8 +120,6 @@ export async function createMetaClient(
 
   const name = text(formData, 'name')
   const slug = text(formData, 'slug').toLowerCase()
-  const rawDomain = text(formData, 'domain')
-  const domain = normaliseDomain(rawDomain)
   let settings
   try { settings = organizationSettings(formData) } catch (error) { return { error: error instanceof Error ? error.message : 'Invalid settings.' } }
   const { currency, timezone } = settings
@@ -142,7 +131,6 @@ export async function createMetaClient(
   if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(slug)) {
     return { error: 'The workspace ID must use lowercase letters, numbers, and hyphens.' }
   }
-  if (rawDomain && !domain) return { error: 'Enter a valid domain, without a path.' }
   if (!/^[A-Z]{3}$/.test(currency)) return { error: 'Currency must be a three-letter code.' }
   if (!timezone) return { error: 'Enter the client timezone.' }
   if (!/^\d{5,30}$/.test(pixelId)) return { error: 'Enter a valid Meta Pixel ID.' }
@@ -159,7 +147,7 @@ export async function createMetaClient(
   try {
     const { data: organization, error: organizationError } = await supabase
       .from('organizations')
-      .insert({ name, slug, domain, ...settings })
+      .insert({ name, slug, ...settings })
       .select('id')
       .single()
 
@@ -243,7 +231,6 @@ export async function createOrganization(formData: FormData) {
   const { error } = await supabase.from('organizations').insert({
     slug,
     name,
-    domain: text(formData, 'domain') || null,
     ...organizationSettings(formData),
   })
 

@@ -109,11 +109,6 @@ export function ClientOnboardingForm() {
           </label>
         </div>
 
-        <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Website domain <span className="font-normal text-[var(--color-muted)]">(optional for now)</span>
-          <input name="domain" inputMode="url" placeholder="example.com" className={INPUT} />
-        </label>
-
         <div className="border-t border-[var(--color-line)] pt-5">
           <h2 className="text-sm font-semibold">Meta connection</h2>
           <p className="mt-1 text-sm text-[var(--color-muted)]">

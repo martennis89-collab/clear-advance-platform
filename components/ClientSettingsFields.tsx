@@ -10,6 +10,14 @@ export function ClientSettingsFields({ org, onTypeChange }: { org?: Organization
     <label className="grid gap-1 text-sm">Default phone country<input name="default_phone_country" required minLength={2} maxLength={2} defaultValue={org?.default_phone_country} placeholder="BG, GB, US…" className={FIELD}/></label>
     <label className="grid gap-1 text-sm">Currency<input name="currency" required maxLength={3} defaultValue={org?.currency} placeholder="EUR, USD…" className={FIELD}/></label>
     <label className="grid gap-1 text-sm">Timezone<input name="timezone" required defaultValue={org?.timezone} placeholder="Europe/Sofia" className={FIELD}/></label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Landing page domain
+      <input name="domain" inputMode="url" defaultValue={org?.domain ?? ''} placeholder="invisalign.diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        The host their landing page is served from. Optional — a client can exist
+        before its page does — and editable here at any time, so moving a client to
+        a new domain never means a redeploy.
+      </span>
+    </label>
     <label className="grid gap-1 text-sm sm:col-span-2">Patient email sender
       <input name="patient_email_from" defaultValue={org?.patient_email_from ?? ''} placeholder="Diamond Clinic &lt;hello@send.diamondclinic.bg&gt;" className={FIELD}/>
       <span className="text-xs text-[var(--color-muted)]">
