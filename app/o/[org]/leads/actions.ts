@@ -1,10 +1,13 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { requireOrgOperator } from '@/lib/auth'
 import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
+import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { parseAmountToMinor } from '@/lib/money'
 import { isAppointmentStatus, isLeadStatus } from '@/lib/pipeline'
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
 /**
@@ -116,17 +119,44 @@ export async function recordSale(formData: FormData) {
 
   const supabase = await createSupabaseServerClient()
 
-  const { error } = await supabase.from('sales').insert({
-    organization_id: organization.id,
-    lead_id: leadId,
-    amount_minor: amountMinor,
-    currency: organization.currency,
-    occurred_at: occurredAt,
-    note,
-  })
+  const { data: sale, error } = await supabase
+    .from('sales')
+    .insert({
+      organization_id: organization.id,
+      lead_id: leadId,
+      amount_minor: amountMinor,
+      currency: organization.currency,
+      occurred_at: occurredAt,
+      note,
+    })
+    .select('id')
+    .single()
   if (error) throw new Error('sale_create_failed')
 
   // The database trigger moves the lead to Won in this same transaction.
+  // It also creates the immutable Purchase event and durable delivery row.
+  // Dispatch just that event immediately; the queue remains the source of
+  // truth and will retry it if Meta is temporarily unavailable.
+  after(async () => {
+    try {
+      const admin = createSupabaseAdminClient()
+      const { data: event, error: eventError } = await admin
+        .from('tracking_events')
+        .select('id')
+        .eq('organization_id', organization.id)
+        .eq('source_id', sale.id)
+        .eq('event_name', 'sale')
+        .maybeSingle()
+
+      if (eventError) throw eventError
+      if (event) await dispatchTrackingEvent(event.id, admin)
+    } catch (err) {
+      console.error(
+        '[sales] immediate delivery failed',
+        err instanceof Error ? err.message : err,
+      )
+    }
+  })
 
   refresh(orgSlug, leadId)
 }
