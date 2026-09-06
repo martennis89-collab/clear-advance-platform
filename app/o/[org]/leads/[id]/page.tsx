@@ -7,6 +7,7 @@ import { formatMoney, sumMinor } from '@/lib/money'
 import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, STATUS_EN, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Appointment, Lead, LeadStatusHistory, Sale } from '@/lib/types'
+import { LeadEraser } from '@/components/LeadEraser'
 import {
   createAppointment,
   recordSale,
@@ -262,6 +263,17 @@ export default async function LeadDetailPage({
           </div>
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+            {context.session.profile?.is_platform_admin ? (
+              <div className="mb-6">
+                <LeadEraser
+                  orgSlug={org}
+                  leadId={lead.id}
+                  leadName={lead.name}
+                  english={en}
+                />
+              </div>
+            ) : null}
+
             <h2 className="text-sm font-medium">{t('История', 'History')}</h2>
             <ol className="mt-3 flex flex-col gap-2 text-sm">
               {history.map((entry) => (

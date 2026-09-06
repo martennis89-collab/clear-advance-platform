@@ -2,15 +2,16 @@ import { NextResponse } from 'next/server'
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { decryptSecret } from '@/lib/crypto'
 import { stripeOrder, verifyStripeEvent } from '@/lib/commerce/stripe'
+import { directOrder, verifyDirectSignature } from '@/lib/commerce/direct'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 
 const MAX_BODY = 256 * 1024
 
-export async function receiveStripePurchase(request: Request, connection: string, admin: SupabaseClient, after: (work: () => Promise<void>) => void) {
+export async function receiveCommercePurchase(request: Request, connection: string, admin: SupabaseClient, after: (work: () => Promise<void>) => void) {
   if (!/^[0-9a-f-]{36}$/i.test(connection)) return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   const { data: source, error: sourceError } = await admin.from('commerce_connections')
-    .select('id, organization_id, signing_secret_encrypted, enabled, livemode, consent_notice_verified, organizations!inner(status)')
-    .eq('id', connection).eq('provider', 'stripe').maybeSingle()
+    .select('id, organization_id, provider, signing_secret_encrypted, enabled, livemode, consent_notice_verified, organizations!inner(status)')
+    .eq('id', connection).maybeSingle()
   if (sourceError) return NextResponse.json({ error: 'temporarily_unavailable' }, { status: 503 })
   const org = source?.organizations as unknown as { status: string } | undefined
   if (!source?.enabled || org?.status !== 'active') return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
@@ -27,15 +28,31 @@ export async function receiveStripePurchase(request: Request, connection: string
     }
     raw = Buffer.concat(chunks).toString('utf8')
   } catch { return NextResponse.json({ error: 'invalid_body' }, { status: 400 }) }
-  let event
-  try { event = verifyStripeEvent(raw, request.headers.get('stripe-signature') ?? '', decryptSecret(source.signing_secret_encrypted)) }
-  catch { return NextResponse.json({ error: 'invalid_signature' }, { status: 400 }) }
-  // This endpoint is for a client's own Stripe account, not Connect fan-out.
-  if (event.livemode !== source.livemode || event.account) return NextResponse.json({ error: 'source_mismatch' }, { status: 400 })
+  const secret = decryptSecret(source.signing_secret_encrypted)
   let fact
-  try { fact = stripeOrder(event, source.consent_notice_verified) }
-  catch { return NextResponse.json({ error: 'invalid_purchase' }, { status: 422 }) }
-  if (!fact) return NextResponse.json({ ok: true, ignored: true })
+  if (source.provider === 'direct') {
+    try { verifyDirectSignature(raw, request.headers.get('x-ca-signature') ?? '', secret) }
+    catch { return NextResponse.json({ error: 'invalid_signature' }, { status: 400 }) }
+    try { fact = directOrder(JSON.parse(raw), source.consent_notice_verified, source.livemode) }
+    catch (err) {
+      // The reason is returned because the caller is the client's own backend,
+      // not a stranger: "unhashed_em" is the difference between a five-minute
+      // fix and an afternoon of guessing.
+      return NextResponse.json(
+        { error: 'invalid_purchase', reason: err instanceof Error ? err.message : 'invalid' },
+        { status: 422 },
+      )
+    }
+  } else {
+    let event
+    try { event = verifyStripeEvent(raw, request.headers.get('stripe-signature') ?? '', secret) }
+    catch { return NextResponse.json({ error: 'invalid_signature' }, { status: 400 }) }
+    // This endpoint is for a client's own Stripe account, not Connect fan-out.
+    if (event.livemode !== source.livemode || event.account) return NextResponse.json({ error: 'source_mismatch' }, { status: 400 })
+    try { fact = stripeOrder(event, source.consent_notice_verified) }
+    catch { return NextResponse.json({ error: 'invalid_purchase' }, { status: 422 }) }
+    if (!fact) return NextResponse.json({ ok: true, ignored: true })
+  }
   const row = { ...fact, organization_id: source.organization_id, connection_id: source.id, source_url: '' }
   const { data: inserted, error } = await admin.from('commerce_orders').insert(row).select('id, quarantine_reason').single()
   let order = inserted

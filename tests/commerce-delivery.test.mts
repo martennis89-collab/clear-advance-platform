@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createHmac } from 'node:crypto'
 import { createServer } from 'node:http'
 import { commerceDatabase, databaseClient } from './commerce-test-db.mts'
-import { receiveStripePurchase } from '../lib/commerce/receive.ts'
+import { receiveCommercePurchase } from '../lib/commerce/receive.ts'
 import { encryptSecret } from '../lib/crypto.ts'
 import { dispatchDueEvents } from '../lib/delivery/dispatch.ts'
 
@@ -31,7 +31,7 @@ test('signed HTTP purchase → PostgreSQL trigger → Meta receipt, duplicate pr
       const raw = JSON.stringify({ id:`evt_${suffix}`,created:now,type:'checkout.session.completed',livemode:false, organization_id:'attacker',meta_pixel_id:'654321',data:{object:{object:'checkout.session',mode:'payment',payment_status:'paid',payment_intent:`pi_${suffix}`,amount_total:1299,currency:'eur',consent:{promotions:'opt_in'},customer_details:{email:'buyer@example.test'}}},...overrides })
       const signature = `t=${now},v1=${createHmac('sha256',key).update(`${now}.${raw}`).digest('hex')}`
       const deferred: (()=>Promise<void>)[] = []
-      const response = await receiveStripePurchase(new Request('http://local/api',{method:'POST',body:raw,headers:{'stripe-signature':signature}}),connection.id,client,work=>deferred.push(work))
+      const response = await receiveCommercePurchase(new Request('http://local/api',{method:'POST',body:raw,headers:{'stripe-signature':signature}}),connection.id,client,work=>deferred.push(work))
       for (const work of deferred) await work()
       return response
     }

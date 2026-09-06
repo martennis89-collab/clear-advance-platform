@@ -503,8 +503,8 @@ export async function eraseLead(
   if (!data) return { error: 'No such lead in this organisation.' }
 
   revalidatePath(`/admin/clients/${slug}`)
-  return {
-    message:
-      'Erased. Conversions already accepted by Meta are not retracted by this — ask Meta separately if that is needed.',
-  }
+  revalidatePath(`/o/${slug}/leads`)
+  // The record no longer exists, so staying on its page would show a stale copy
+  // of the person we were just asked to forget.
+  redirect(`/o/${slug}/leads?erased=1`)
 }
