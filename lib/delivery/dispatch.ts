@@ -4,7 +4,6 @@ import {
   buildMetaBody,
   metaAcceptedEvents,
   metaEndpoint,
-  metaError,
 } from '@/lib/delivery/meta'
 import { decryptSecret } from '@/lib/crypto'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
@@ -108,13 +107,13 @@ async function deliverOne(
     admin
       .from('integrations')
       .select(
-        'provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
+        'id, provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
       )
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
     admin
       .from('tracking_events')
-      .select('event_name, event_id, occurred_at, value_minor, currency, lead_id')
+      .select('event_name, event_id, occurred_at, value_minor, currency, lead_id, commerce_order_id')
       .eq('id', delivery.tracking_event_id)
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
@@ -131,6 +130,40 @@ async function deliverOne(
     return 'skipped'
   }
 
+  let payload: DeliveryPayload
+  if (event.commerce_order_id) {
+    const [{ data: order }, { data: organization }, { data: voids }] = await Promise.all([
+      admin.from('commerce_orders').select('*').eq('id', event.commerce_order_id).eq('organization_id', delivery.organization_id).maybeSingle(),
+      admin.from('organizations').select('slug, status').eq('id', delivery.organization_id).maybeSingle(),
+      admin.from('commerce_order_voids').select('id').eq('order_id', event.commerce_order_id).eq('organization_id', delivery.organization_id),
+    ])
+    const { data: connection } = order ? await admin.from('commerce_connections').select('integration_id, enabled, consent_notice_verified')
+      .eq('id', order.connection_id).eq('organization_id', delivery.organization_id).maybeSingle() : { data: null }
+    if (!order || !organization || !connection || !voids || connection.integration_id !== integration.id || integration.provider !== 'meta_capi') {
+      await failure(admin, delivery.id, delivery.attempts + 1, 'commerce source or destination unavailable', false)
+      return 'failed'
+    }
+    if (!connection.enabled || organization.status !== 'active') {
+      await mark(admin, delivery.id, { status: 'skipped_no_integration' }); return 'skipped'
+    }
+    if (!order.consent_marketing || !connection.consent_notice_verified) {
+      await mark(admin, delivery.id, { status: 'skipped_no_consent' }); return 'skipped'
+    }
+    const age = Date.now() - new Date(order.occurred_at).getTime()
+    if (voids.length || order.quarantine_reason || age < 0 || age >= 7 * 86400_000 || (!order.livemode && !integration.test_mode)) {
+      await failure(admin, delivery.id, delivery.attempts + 1,
+        voids.length ? 'order voided; cannot replay' : !order.livemode && !integration.test_mode ? 'Stripe test payment requires Meta test mode' : 'event outside accepted time window', true)
+      return 'failed'
+    }
+    payload = {
+      client: organization.slug, event_name: 'sale', event_id: event.event_id,
+      event_time: Math.floor(new Date(order.occurred_at).getTime() / 1000), event_time_iso: order.occurred_at,
+      action_source: 'website', test_mode: integration.test_mode === true,
+      value: Number(order.amount_minor) / 10 ** order.currency_exponent, currency: order.currency,
+      user_data: order.match_data, attribution: { landing_page: order.source_url },
+      lead_reference: '', order_id: order.provider_order_id,
+    }
+  } else {
   const [{ data: lead }, { data: organization }] = await Promise.all([
     admin
       .from('leads')
@@ -157,12 +190,13 @@ async function deliverOne(
     return 'skipped'
   }
 
-  const payload = buildPayload({
+  payload = buildPayload({
     event,
     lead,
     organizationSlug: organization.slug,
     testMode: integration.test_mode === true,
   })
+  }
 
   const attempts = delivery.attempts + 1
 
@@ -182,16 +216,15 @@ async function deliverOne(
       return 'delivered'
     }
 
-    await failure(admin, delivery.id, attempts, outcome.error)
+    await failure(admin, delivery.id, attempts, outcome.error, outcome.permanent ?? false)
     return 'failed'
   } catch (err) {
-    const reason = err instanceof Error ? err.message : 'request failed'
-    await failure(admin, delivery.id, attempts, scrub(reason))
+    await failure(admin, delivery.id, attempts, 'Delivery request failed; retry scheduled.')
     return 'failed'
   }
 }
 
-type SendResult = { ok: true } | { ok: false; error: string }
+type SendResult = { ok: true } | { ok: false; error: string; permanent?: boolean }
 
 /** Belt and braces: nothing token-shaped is ever written to last_error. */
 function scrub(message: string): string {
@@ -257,7 +290,11 @@ async function sendToMeta(
     if (metaAcceptedEvents(responseBody) !== null) return { ok: true }
     return { ok: false, error: 'Meta returned no accepted-event receipt' }
   }
-  return { ok: false, error: metaError(response.status, responseBody) }
+  let transient = response.status === 429 || response.status >= 500
+  let code: number | undefined
+  try { const detail = JSON.parse(responseBody)?.error; transient ||= detail?.is_transient === true; code = detail?.code } catch { /* status is sufficient */ }
+  // Provider messages can echo customer fields or credentials. Store a safe code.
+  return { ok: false, error: `Meta rejected event (HTTP ${response.status}${typeof code === 'number' ? `, code ${code}` : ''}). Check destination credentials and payload in Test Events.`, permanent: !transient }
 }
 
 async function failure(
@@ -265,9 +302,11 @@ async function failure(
   id: string,
   attempts: number,
   reason: string,
+  permanent = false,
 ): Promise<void> {
   await mark(admin, id, {
     status: 'failed',
+    permanent_failure: permanent,
     attempts,
     last_error: reason.slice(0, 500),
     next_attempt_at: new Date(Date.now() + backoffMs(attempts)).toISOString(),

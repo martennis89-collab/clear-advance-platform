@@ -56,6 +56,7 @@ export interface DeliveryPayload {
   user_data: Record<string, string>
   attribution: Record<string, string>
   lead_reference: string
+  order_id?: string
 }
 
 export function buildPayload(args: {

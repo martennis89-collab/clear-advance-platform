@@ -37,6 +37,9 @@ export interface ResolvedKey {
     slug: string
     name: string
     timezone: string
+    locale: 'bg' | 'en'
+    default_phone_country: string
+    client_type: string
     notification_email: string | null
   }
 }
@@ -55,7 +58,7 @@ export async function resolveApiKey(
 
   const { data, error } = await admin
     .from('api_keys')
-    .select('id, organization_id, key_hash, revoked_at, organizations!inner(slug, name, timezone, notification_email)')
+    .select('id, organization_id, key_hash, revoked_at, organizations!inner(slug, name, timezone, locale, default_phone_country, client_type, notification_email)')
     .eq('key_hash', hash)
     .is('revoked_at', null)
     .maybeSingle()
@@ -69,7 +72,7 @@ export async function resolveApiKey(
   if (presented.length !== stored.length || !timingSafeEqual(presented, stored)) return null
 
   const organization = data.organizations as unknown as ResolvedKey['organization'] | null
-  if (!organization) return null
+  if (!organization || organization.client_type === 'ecommerce') return null
 
   return {
     apiKeyId: String(data.id),

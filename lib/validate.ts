@@ -1,3 +1,4 @@
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js'
 /**
  * Inbound lead validation.
  *
@@ -122,12 +123,15 @@ export type ValidationSuccess = { ok: true; lead: ValidLead }
 
 export function validateLeadPayload(
   body: LeadPayload,
+  defaultPhoneCountry = 'BG',
 ): ValidationSuccess | ValidationFailure {
+  if (!body || typeof body !== 'object') return { ok: false, error: 'invalid_input', field: 'body' }
   const name = str(body.name, 120)
   if (!name || name.length < 2) return { ok: false, error: 'invalid_input', field: 'name' }
 
   const phoneRaw = typeof body.phone === 'string' ? body.phone : ''
-  const phone_e164 = normaliseBgPhone(phoneRaw)
+  const parsed = parsePhoneNumberFromString(phoneRaw.startsWith('00') ? '+' + phoneRaw.slice(2) : phoneRaw, defaultPhoneCountry as CountryCode)
+  const phone_e164 = parsed?.isValid() ? parsed.number : null
   if (!phone_e164) return { ok: false, error: 'invalid_input', field: 'phone' }
 
   const email = str(body.email, 254)

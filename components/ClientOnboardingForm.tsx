@@ -1,6 +1,7 @@
 'use client'
 
 import { useActionState, useState } from 'react'
+import { ClientSettingsFields } from './ClientSettingsFields'
 import Link from 'next/link'
 import {
   createMetaClient,
@@ -15,6 +16,8 @@ const initialState: CreateMetaClientState | null = null
 export function ClientOnboardingForm() {
   const [state, action, pending] = useActionState(createMetaClient, initialState)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
+
+  if (state?.ecommerce && state.slug) return <div className="mt-6 space-y-3"><h2 className="font-medium">{state.clientName} is ready for its order source</h2><p className="text-sm">Meta is configured in test mode. Connect Stripe from the client workspace; no landing-page key is needed.</p><Link className="underline" href={`/admin/clients/${state.slug}`}>Connect Stripe and verify purchases</Link></div>
 
   if (state?.key && state.slug) {
     const envBlock = `CLEAR_ADVANCE_API_URL=${state.apiUrl ?? ''}\nCLEAR_ADVANCE_API_KEY=${state.key}`
@@ -83,13 +86,13 @@ export function ClientOnboardingForm() {
       <fieldset disabled={pending} className="space-y-5 disabled:opacity-70">
         <legend className="text-sm font-semibold">Client</legend>
         <p className="mt-1 text-sm text-[var(--color-muted)]">
-          The workspace owns its leads, destination, and landing-page key.
+          The workspace owns its conversion records, source connections, and Meta destination.
         </p>
 
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Client name
-            <input name="name" required placeholder="Dr Kamborlieva" className={INPUT} />
+            <input name="name" required placeholder="Client business name" className={INPUT} />
           </label>
           <label className="flex flex-col gap-1.5 text-sm font-medium">
             Workspace ID
@@ -97,7 +100,7 @@ export function ClientOnboardingForm() {
               name="slug"
               required
               pattern="[a-z0-9][a-z0-9\-]{0,46}[a-z0-9]"
-              placeholder="kamborlieva"
+              placeholder="client-workspace"
               className={INPUT}
             />
             <span className="text-xs font-normal text-[var(--color-muted)]">
@@ -107,8 +110,8 @@ export function ClientOnboardingForm() {
         </div>
 
         <label className="flex flex-col gap-1.5 text-sm font-medium">
-          Landing-page domain <span className="font-normal text-[var(--color-muted)]">(optional for now)</span>
-          <input name="domain" inputMode="url" placeholder="diamondclinic.bg" className={INPUT} />
+          Website domain <span className="font-normal text-[var(--color-muted)]">(optional for now)</span>
+          <input name="domain" inputMode="url" placeholder="example.com" className={INPUT} />
         </label>
 
         <div className="border-t border-[var(--color-line)] pt-5">
@@ -160,21 +163,7 @@ export function ClientOnboardingForm() {
           </span>
         </label>
 
-        <details className="border-t border-[var(--color-line)] pt-4 text-sm">
-          <summary className="cursor-pointer font-medium text-[var(--color-muted)] hover:text-[var(--color-ink)]">
-            Regional settings
-          </summary>
-          <div className="mt-3 grid gap-4 sm:grid-cols-2">
-            <label className="flex flex-col gap-1.5 font-medium">
-              Currency
-              <input name="currency" defaultValue="EUR" maxLength={3} className={INPUT} />
-            </label>
-            <label className="flex flex-col gap-1.5 font-medium">
-              Timezone
-              <input name="timezone" defaultValue="Europe/Sofia" className={INPUT} />
-            </label>
-          </div>
-        </details>
+        <ClientSettingsFields />
       </fieldset>
 
       {state?.error ? (

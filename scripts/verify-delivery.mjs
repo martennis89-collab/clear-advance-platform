@@ -137,7 +137,7 @@ async function waitFor(predicate, timeoutMs = 3000) {
 async function makeOrg(label, endpointUrl, secret = containerSecret) {
   const { data: org, error } = await admin
     .from('organizations')
-    .insert({ slug: `deliver-${label}-${stamp}`, name: `Deliver ${label}`, currency: 'EUR' })
+    .insert({ client_type: 'lead_generation', locale: 'bg', default_phone_country: 'BG', timezone: 'Europe/Sofia', industry: 'dental', currency: 'EUR', slug: `deliver-${label}-${stamp}`, name: `Deliver ${label}`, currency: 'EUR' })
     .select('id')
     .single()
   if (error) throw new Error(`org ${label}: ${error.message}`)
@@ -384,7 +384,7 @@ try {
   // ------------------------------------ a Meta destination reaches Meta
   const { data: metaOrg } = await admin
     .from('organizations')
-    .insert({ slug: `deliver-meta-${stamp}`, name: 'Deliver Meta', currency: 'EUR' })
+    .insert({ client_type: 'lead_generation', locale: 'bg', default_phone_country: 'BG', timezone: 'Europe/Sofia', industry: 'dental', currency: 'EUR', slug: `deliver-meta-${stamp}`, name: 'Deliver Meta', currency: 'EUR' })
     .select('id')
     .single()
   created.orgs.push(metaOrg.id)
@@ -475,7 +475,7 @@ try {
 
   const { data: secondMetaOrg } = await admin
     .from('organizations')
-    .insert({ slug: `deliver-meta-second-${stamp}`, name: 'Deliver Meta Second', currency: 'EUR' })
+    .insert({ client_type: 'lead_generation', locale: 'bg', default_phone_country: 'BG', timezone: 'Europe/Sofia', industry: 'dental', currency: 'EUR', slug: `deliver-meta-second-${stamp}`, name: 'Deliver Meta Second', currency: 'EUR' })
     .select('id')
     .single()
   created.orgs.push(secondMetaOrg.id)

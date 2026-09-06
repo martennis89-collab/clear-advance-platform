@@ -2,9 +2,9 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
 import { canManageOrg, requireOrgMember } from '@/lib/auth'
-import { formatBg, utcIsoToZonedLocalInput } from '@/lib/datetime'
+import { utcIsoToZonedLocalInput } from '@/lib/datetime'
 import { formatMoney, sumMinor } from '@/lib/money'
-import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, nextStage } from '@/lib/pipeline'
+import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, STATUS_EN, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Appointment, Lead, LeadStatusHistory, Sale } from '@/lib/types'
 import {
@@ -24,6 +24,11 @@ export default async function LeadDetailPage({
   const { org, id } = await params
   const context = await requireOrgMember(org)
   const { organization } = context
+  const en = organization.locale === 'en'
+  const t = (bg: string, english: string) => en ? english : bg
+  const statuses = en ? STATUS_EN : STATUS_BG
+  const appointmentStatuses = en ? { scheduled: 'Scheduled', attended: 'Attended', no_show: 'No show', cancelled: 'Cancelled' } : APPOINTMENT_STATUS_BG
+  const date = (iso: string, zone: string) => new Intl.DateTimeFormat(organization.locale, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
   const canManage = canManageOrg(context)
   const supabase = await createSupabaseServerClient()
 
@@ -71,44 +76,44 @@ export default async function LeadDetailPage({
           href={`/o/${org}/leads`}
           className="text-xs text-[var(--color-muted)] underline underline-offset-4"
         >
-          Всички запитвания
+          {t('Всички запитвания', 'All enquiries')}
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-lg font-medium tracking-tight">{lead.name}</h1>
-          <StatusBadge status={lead.status} />
+          <StatusBadge status={lead.status} locale={organization.locale} />
         </div>
         <p className="mt-1 text-sm text-[var(--color-muted)]">
-          Получено {formatBg(lead.created_at, tz)}
+          {t('Получено', 'Received')} {date(lead.created_at, tz)}
         </p>
       </div>
 
       <div className="grid gap-8 md:grid-cols-[1fr_20rem]">
         <div className="flex flex-col gap-8">
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
-            <h2 className="text-sm font-medium">Контакт</h2>
+            <h2 className="text-sm font-medium">{t('Контакт', 'Contact')}</h2>
             <dl className="mt-3 grid grid-cols-[9rem_1fr] gap-y-2 text-sm">
-              <dt className="text-[var(--color-muted)]">Телефон</dt>
+              <dt className="text-[var(--color-muted)]">{t('Телефон', 'Phone')}</dt>
               <dd>
                 <a href={`tel:${lead.phone_e164}`} className="underline underline-offset-4">
                   {lead.phone_e164}
                 </a>
               </dd>
-              <dt className="text-[var(--color-muted)]">Имейл</dt>
+              <dt className="text-[var(--color-muted)]">{t('Имейл', 'Email')}</dt>
               <dd className="break-all">{lead.email ?? '—'}</dd>
-              <dt className="text-[var(--color-muted)]">Кампания</dt>
+              <dt className="text-[var(--color-muted)]">{t('Кампания', 'Campaign')}</dt>
               <dd>{campaign || '—'}</dd>
-              <dt className="text-[var(--color-muted)]">Страница</dt>
+              <dt className="text-[var(--color-muted)]">{t('Страница', 'Page')}</dt>
               <dd className="break-all">{lead.landing_page ?? '—'}</dd>
-              <dt className="text-[var(--color-muted)]">Маркетинг съгласие</dt>
-              <dd>{lead.consent_marketing ? 'Да' : 'Не'}</dd>
+              <dt className="text-[var(--color-muted)]">{t('Маркетинг съгласие', 'Marketing consent')}</dt>
+              <dd>{lead.consent_marketing ? t('Да', 'Yes') : t('Не', 'No')}</dd>
             </dl>
           </div>
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
-            <h2 className="text-sm font-medium">Часове</h2>
+            <h2 className="text-sm font-medium">{t('Часове', 'Appointments')}</h2>
 
             {appointments.length === 0 ? (
-              <p className="mt-2 text-sm text-[var(--color-muted)]">Няма насрочен час.</p>
+              <p className="mt-2 text-sm text-[var(--color-muted)]">{t('Няма насрочен час.', 'No appointments scheduled.')}</p>
             ) : (
               <ul className="mt-3 flex flex-col gap-3">
                 {appointments.map((appointment) => (
@@ -117,9 +122,9 @@ export default async function LeadDetailPage({
                     className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-line)] pb-3 last:border-0 last:pb-0"
                   >
                     <div className="text-sm">
-                      <p>{formatBg(appointment.scheduled_at, tz)}</p>
+                      <p>{date(appointment.scheduled_at, tz)}</p>
                       <p className="text-xs text-[var(--color-muted)]">
-                        {APPOINTMENT_STATUS_BG[appointment.status]}
+                        {appointmentStatuses[appointment.status]}
                         {appointment.note ? ` · ${appointment.note}` : ''}
                       </p>
                     </div>
@@ -135,7 +140,7 @@ export default async function LeadDetailPage({
                               type="submit"
                               className="rounded border border-[var(--color-line)] px-2 py-1 text-xs"
                             >
-                              {APPOINTMENT_STATUS_BG[next]}
+                              {appointmentStatuses[next]}
                             </button>
                           </form>
                         ))}
@@ -151,7 +156,7 @@ export default async function LeadDetailPage({
                 <input type="hidden" name="org" value={org} />
                 <input type="hidden" name="lead_id" value={lead.id} />
                 <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
-                  Дата и час
+                  {t('Дата и час', 'Date and time')}
                   <input
                     type="datetime-local"
                     name="scheduled_at"
@@ -160,7 +165,7 @@ export default async function LeadDetailPage({
                   />
                 </label>
                 <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
-                  Бележка
+                  {t('Бележка', 'Note')}
                   <input
                     type="text"
                     name="note"
@@ -171,7 +176,7 @@ export default async function LeadDetailPage({
                   type="submit"
                   className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
                 >
-                  Насрочи час
+                  {t('Насрочи час', 'Schedule appointment')}
                 </button>
               </form>
             ) : null}
@@ -179,17 +184,17 @@ export default async function LeadDetailPage({
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-medium">Приход</h2>
+              <h2 className="text-sm font-medium">{t('Приход', 'Revenue')}</h2>
               {revenueMinor > 0 ? (
                 <p className="text-lg font-medium tabular-nums">
-                  {formatMoney(revenueMinor, organization.currency)}
+                  {formatMoney(revenueMinor, organization.currency, organization.locale)}
                 </p>
               ) : null}
             </div>
 
             {sales.length === 0 ? (
               <p className="mt-2 text-sm text-[var(--color-muted)]">
-                Няма записана продажба.
+                {t('Няма записана продажба.', 'No sales recorded.')}
               </p>
             ) : (
               <ul className="mt-3 flex flex-col gap-2 text-sm">
@@ -199,11 +204,11 @@ export default async function LeadDetailPage({
                     className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-line)] pb-2 last:border-0 last:pb-0"
                   >
                     <span className="text-[var(--color-muted)]">
-                      {formatBg(sale.occurred_at, tz)}
+                      {date(sale.occurred_at, tz)}
                       {sale.note ? ` · ${sale.note}` : ''}
                     </span>
                     <span className="tabular-nums">
-                      {formatMoney(sale.amount_minor, sale.currency)}
+                      {formatMoney(sale.amount_minor, sale.currency, organization.locale)}
                     </span>
                   </li>
                 ))}
@@ -215,7 +220,7 @@ export default async function LeadDetailPage({
                 <input type="hidden" name="org" value={org} />
                 <input type="hidden" name="lead_id" value={lead.id} />
                 <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
-                  Стойност ({organization.currency})
+                  {t('Стойност', 'Value')} ({organization.currency})
                   <input
                     type="text"
                     name="amount"
@@ -226,7 +231,7 @@ export default async function LeadDetailPage({
                   />
                 </label>
                 <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
-                  Дата на продажбата
+                  {t('Дата на продажбата', 'Sale date')}
                   <input
                     type="datetime-local"
                     name="occurred_at"
@@ -235,11 +240,11 @@ export default async function LeadDetailPage({
                     className="rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
                   />
                   <span id="sale-date-help" className="max-w-56 leading-relaxed">
-                    Оставете празно за текущия момент. Бъдещи дати не са позволени.
+                    {t('Оставете празно за текущия момент. Бъдещи дати не са позволени.', 'Leave blank for now. Future dates are not allowed.')}
                   </span>
                 </label>
                 <label className="flex flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
-                  Бележка
+                  {t('Бележка', 'Note')}
                   <input
                     type="text"
                     name="note"
@@ -250,24 +255,24 @@ export default async function LeadDetailPage({
                   type="submit"
                   className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
                 >
-                  Запиши продажба
+                  {t('Запиши продажба', 'Record sale')}
                 </button>
               </form>
             ) : null}
           </div>
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
-            <h2 className="text-sm font-medium">История</h2>
+            <h2 className="text-sm font-medium">{t('История', 'History')}</h2>
             <ol className="mt-3 flex flex-col gap-2 text-sm">
               {history.map((entry) => (
                 <li key={entry.id} className="flex flex-wrap items-center gap-2">
                   <span className="text-xs tabular-nums text-[var(--color-muted)]">
-                    {formatBg(entry.created_at, tz)}
+                    {date(entry.created_at, tz)}
                   </span>
                   <span>
                     {entry.from_status
-                      ? `${STATUS_BG[entry.from_status]} → ${STATUS_BG[entry.to_status]}`
-                      : `Създадено · ${STATUS_BG[entry.to_status]}`}
+                      ? `${statuses[entry.from_status]} → ${statuses[entry.to_status]}`
+                      : `${t('Създадено', 'Created')} · ${statuses[entry.to_status]}`}
                   </span>
                 </li>
               ))}
@@ -276,11 +281,11 @@ export default async function LeadDetailPage({
         </div>
 
         <aside className="flex h-fit flex-col gap-4 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
-          <h2 className="text-sm font-medium">Етап</h2>
+          <h2 className="text-sm font-medium">{t('Етап', 'Stage')}</h2>
 
           {!canManage ? (
             <p className="text-sm text-[var(--color-muted)]">
-              Имате достъп само за преглед.
+              {t('Имате достъп само за преглед.', 'You have read-only access.')}
             </p>
           ) : suggested ? (
             <form action={updateLeadStatus}>
@@ -291,7 +296,7 @@ export default async function LeadDetailPage({
                 type="submit"
                 className="w-full rounded bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-white"
               >
-                Премести в „{STATUS_BG[suggested]}“
+                {t('Премести в', 'Move to')} {statuses[suggested]}
               </button>
             </form>
           ) : null}
@@ -301,7 +306,7 @@ export default async function LeadDetailPage({
               <input type="hidden" name="org" value={org} />
               <input type="hidden" name="lead_id" value={lead.id} />
               <label className="text-xs text-[var(--color-muted)]">
-                Или изберете етап
+                {t('Или изберете етап', 'Or choose a stage')}
                 <select
                   name="status"
                   defaultValue={lead.status}
@@ -309,7 +314,7 @@ export default async function LeadDetailPage({
                 >
                   {ALL_STATUSES.map((status) => (
                     <option key={status} value={status}>
-                      {STATUS_BG[status]}
+                      {statuses[status]}
                     </option>
                   ))}
                 </select>
@@ -318,7 +323,7 @@ export default async function LeadDetailPage({
                 type="submit"
                 className="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm"
               >
-                Запази
+                {t('Запази', 'Save')}
               </button>
             </form>
           ) : null}

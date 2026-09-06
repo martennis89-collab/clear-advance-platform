@@ -14,11 +14,11 @@ export default async function OrgLayout({
   const { session, organization } = await requireOrgMember(org)
 
   return (
-    <div lang="bg">
+    <div lang={organization.locale}>
       <TopBar
         title={organization.name}
         subtitle="Clear Advance"
-        signOutLabel="Изход"
+        signOutLabel={organization.locale === 'en' ? 'Sign out' : 'Изход'}
         href={`/o/${organization.slug}`}
         email={session.email}
       />

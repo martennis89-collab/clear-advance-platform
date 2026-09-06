@@ -15,9 +15,9 @@ export default function NewClientPage() {
 
       <h1 className="mt-4 text-xl font-semibold tracking-tight">Connect a client</h1>
       <p className="mt-1 max-w-2xl text-sm leading-6 text-[var(--color-muted)]">
-        Create the workspace, secure the client&apos;s Meta connection, and receive the
-        landing-page configuration in one step. No Meta credential goes into the
-        landing-page repository.
+        Choose the client’s business type and regional settings, then secure their
+        Meta destination. Ecommerce clients connect a verified payment source;
+        lead-generation clients receive a landing-page credential.
       </p>
       <ClientOnboardingForm />
     </div>

@@ -1,5 +1,6 @@
 'use server'
 
+import { organizationSettings } from '@/lib/organization-settings'
 import { createHash, randomBytes } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
@@ -24,6 +25,7 @@ const KEY_PREFIX = 'ca_sk_'
 
 export interface CreateMetaClientState {
   error?: string
+  ecommerce?: boolean
   key?: string
   slug?: string
   clientName?: string
@@ -129,8 +131,9 @@ export async function createMetaClient(
   const slug = text(formData, 'slug').toLowerCase()
   const rawDomain = text(formData, 'domain')
   const domain = normaliseDomain(rawDomain)
-  const currency = text(formData, 'currency').toUpperCase() || 'EUR'
-  const timezone = text(formData, 'timezone') || 'Europe/Sofia'
+  let settings
+  try { settings = organizationSettings(formData) } catch (error) { return { error: error instanceof Error ? error.message : 'Invalid settings.' } }
+  const { currency, timezone } = settings
   const pixelId = text(formData, 'meta_pixel_id')
   const token = text(formData, 'meta_capi_token')
   const testEventCode = text(formData, 'meta_test_event_code')
@@ -156,7 +159,7 @@ export async function createMetaClient(
   try {
     const { data: organization, error: organizationError } = await supabase
       .from('organizations')
-      .insert({ name, slug, domain, currency, timezone })
+      .insert({ name, slug, domain, ...settings })
       .select('id')
       .single()
 
@@ -181,6 +184,11 @@ export async function createMetaClient(
       test_mode: true,
     })
     if (integrationError) throw new Error('integration_failed')
+
+    if (settings.client_type === 'ecommerce') {
+      revalidatePath('/admin')
+      return { ecommerce: true, slug, clientName: name }
+    }
 
     // api_keys intentionally has no signed-in policies. The service role is
     // used only after the platform-admin guard above and stores only the hash.
@@ -236,8 +244,7 @@ export async function createOrganization(formData: FormData) {
     slug,
     name,
     domain: text(formData, 'domain') || null,
-    currency: text(formData, 'currency') || 'EUR',
-    timezone: text(formData, 'timezone') || 'Europe/Sofia',
+    ...organizationSettings(formData),
   })
 
   if (error) {
@@ -337,10 +344,11 @@ export async function mintApiKey(
   const supabase = await createSupabaseServerClient()
   const { data: org } = await supabase
     .from('organizations')
-    .select('id')
+    .select('id, client_type')
     .eq('slug', slug)
     .maybeSingle()
   if (!org) return { error: 'Unknown organisation.' }
+  if (org.client_type === 'ecommerce') return { error: 'Ecommerce uses verified source connections, not landing-page keys.' }
 
   const key = KEY_PREFIX + randomBytes(32).toString('base64url')
   const keyHash = createHash('sha256').update(key).digest('hex')
@@ -379,7 +387,7 @@ export async function retryFailedDeliveries(formData: FormData) {
     .update({ next_attempt_at: new Date().toISOString() })
     .eq('organization_id', org.id)
     .eq('status', 'failed')
-    .lt('attempts', 8)
+    .eq('permanent_failure', false)
     .select('tracking_event_id')
   if (error) throw new Error('retry_failed')
 

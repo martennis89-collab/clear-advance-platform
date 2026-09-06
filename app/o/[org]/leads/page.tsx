@@ -26,11 +26,11 @@ export default async function OrgLeadsPage({
 
   return (
     <section className="flex flex-col gap-6">
-      <h1 className="text-lg font-medium tracking-tight">Запитвания</h1>
+      <h1 className="text-lg font-medium tracking-tight">{organization.locale === 'en' ? 'Enquiries' : 'Запитвания'}</h1>
       <LeadsTable
         leads={(leads ?? []) as Lead[]}
         timezone={organization.timezone}
-        locale="bg"
+        locale={organization.locale}
         orgSlug={organization.slug}
       />
     </section>

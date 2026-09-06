@@ -24,7 +24,7 @@ function escapeHtml(value: string): string {
 }
 
 export async function notifyNewLead(args: {
-  organization: Pick<Organization, 'slug' | 'name' | 'notification_email' | 'timezone'>
+  organization: Pick<Organization, 'slug' | 'name' | 'notification_email' | 'timezone' | 'locale'>
   lead: Pick<Lead, 'id' | 'name' | 'phone_e164' | 'email' | 'utm_source' | 'utm_campaign'>
 }): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY
@@ -44,12 +44,13 @@ export async function notifyNewLead(args: {
   const link = `${base}/o/${args.organization.slug}/leads/${args.lead.id}`
   const campaign = [args.lead.utm_source, args.lead.utm_campaign].filter(Boolean).join(' · ')
 
-  // Bulgarian: this is read by the clinic's reception, not by us.
+  const en = args.organization.locale === 'en'
+  const t = (bg: string, english: string) => en ? english : bg
   const rows = [
-    ['Име', args.lead.name],
-    ['Телефон', args.lead.phone_e164],
-    ['Имейл', args.lead.email ?? '—'],
-    ['Кампания', campaign || '—'],
+    [t('Име', 'Name'), args.lead.name],
+    [t('Телефон', 'Phone'), args.lead.phone_e164],
+    [t('Имейл', 'Email'), args.lead.email ?? '—'],
+    [t('Кампания', 'Campaign'), campaign || '—'],
   ]
     .map(
       ([label, value]) =>
@@ -60,11 +61,11 @@ export async function notifyNewLead(args: {
 
   const html =
     `<div style="font-family:system-ui,sans-serif;font-size:14px;color:#1b1c1a">` +
-    `<p>Ново запитване за ${escapeHtml(args.organization.name)}.</p>` +
+    `<p>${t('Ново запитване за', 'New enquiry for')} ${escapeHtml(args.organization.name)}.</p>` +
     `<table style="border-collapse:collapse">${rows}</table>` +
-    `<p style="margin-top:16px"><a href="${link}">Отворете запитването</a></p>` +
-    `<p style="color:#6b6d68;font-size:12px">Обадете се възможно най-скоро — ` +
-    `шансът за записан час пада рязко след първия час.</p>` +
+    `<p style="margin-top:16px"><a href="${link}">${t('Отворете запитването', 'Open enquiry')}</a></p>` +
+    `<p style="color:#6b6d68;font-size:12px">${t('Свържете се с клиента възможно най-скоро.', 'Contact the customer as soon as possible.')}` +
+    `</p>` +
     `</div>`
 
   try {
@@ -77,7 +78,7 @@ export async function notifyNewLead(args: {
       body: JSON.stringify({
         from,
         to: [to],
-        subject: `Ново запитване: ${args.lead.name}`,
+        subject: `${t('Ново запитване', 'New enquiry')}: ${args.lead.name}`,
         html,
       }),
       signal: AbortSignal.timeout(8000),

@@ -33,7 +33,7 @@ async function makeTenant(label) {
   const slug = `verify-${label}-${stamp}`
   const { data: org, error: orgError } = await admin
     .from('organizations')
-    .insert({ slug, name: `Verify ${label}`, industry: 'dental' })
+    .insert({ client_type: 'lead_generation', locale: 'bg', default_phone_country: 'BG', timezone: 'Europe/Sofia', industry: 'dental', currency: 'EUR', slug, name: `Verify ${label}`, industry: 'dental' })
     .select('id')
     .single()
   if (orgError) throw new Error(`org ${label}: ${orgError.message}`)

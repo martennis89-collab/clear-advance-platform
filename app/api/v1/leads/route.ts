@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'invalid_json' }, { status: 400 })
   }
 
-  const validated = validateLeadPayload(body)
+  const validated = validateLeadPayload(body, key.organization.default_phone_country)
   if (!validated.ok) {
     return NextResponse.json(
       { ok: false, error: validated.error, field: validated.field },

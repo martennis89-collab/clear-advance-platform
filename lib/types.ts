@@ -18,6 +18,9 @@ export interface Organization {
   slug: string
   name: string
   domain: string | null
+  client_type: 'lead_generation' | 'ecommerce'
+  locale: 'bg' | 'en'
+  default_phone_country: string
   industry: string
   currency: string
   timezone: string
