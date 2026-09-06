@@ -18,11 +18,17 @@ export interface Organization {
   slug: string
   name: string
   domain: string | null
+  client_type: 'lead_generation' | 'ecommerce'
+  locale: 'bg' | 'en'
+  default_phone_country: string
   industry: string
   currency: string
   timezone: string
   status: 'active' | 'paused' | 'archived'
   notification_email: string | null
+  /** From header for mail to patients. Null disables patient email entirely. */
+  patient_email_from: string | null
+  patient_email_reply_to: string | null
   created_at: string
 }
 

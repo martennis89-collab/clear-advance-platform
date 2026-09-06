@@ -14,25 +14,30 @@
     "verify:isolation": "node scripts/verify-isolation.mjs",
     "verify:ingestion": "node scripts/verify-ingestion.mjs",
     "attribution:purge": "node scripts/purge-attribution.mjs",
-    "test": "node --experimental-strip-types --test tests/*.test.mts",
+    "test": "tsx --test tests/*.test.mts",
     "dispatch": "node scripts/dispatch.mjs",
     "integration:set": "node --experimental-strip-types scripts/set-integration.mjs",
-    "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs"
+    "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs",
+    "verify:commerce": "tsx --test tests/commerce*.test.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.8.0",
     "@supabase/supabase-js": "^2.60.0",
+    "libphonenumber-js": "^1.13.12",
     "next": "16.3.4",
     "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "react-dom": "19.2.8",
+    "stripe": "^22.6.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "babel-plugin-react-compiler": "1.0.0",
     "tailwindcss": "^4",
+    "tsx": "^4.23.13",
     "typescript": "^5"
   }
 }

@@ -74,16 +74,18 @@ container when its data client and Google tags are ready.
 
 ## What is blocking now
 
-**1. The DNS record.** `CNAME t.diamondclinic.bg -> eut.stape.net`, on
-`diamondclinic.bg`, which the clinic controls. Until it resolves, the container
-answers only on `horzjtow.eut.stape.net` — a third-party domain, where Safari
-caps the cookies and matching degrades. Everything is already configured to
-switch the moment the record appears; Stape connects the domain itself.
+**Nothing, for Meta.** Both items below are Google prerequisites, and neither
+blocks anything currently running.
 
-**2. A GTM server container**, for the Container Configuration string. Without
-it the container reads "Waiting for config" and has no tags to run.
+**1. The DNS record.** `CNAME t.diamondclinic.bg -> eut.stape.net`. Worth asking
+for at the same time as the landing page record, purely because going back to a
+domain administrator twice is the expensive part -- not because anything waits on
+it today.
 
-Neither blocks the landing page, which needs its own separate record:
+**2. A GTM server container**, for the Container Configuration string. Without it
+the container reads "Waiting for config" and has no tags to run.
+
+The record that actually matters is the landing page's:
 `CNAME invisalign -> cname.vercel-dns.com`.
 
 ## Order of work
@@ -126,19 +128,33 @@ sales, and **all six click identifiers** -- `fbclid`, `fbp`, `fbc`, `gclid`,
 `gbraid`, `wbraid`. Offline events queue with status `skipped_no_integration`.
 Nothing is lost and nothing is being thrown away while we wait.
 
-### Phase 2 — when Meta should optimise on patients, not enquiries
+### Phase 2 — Meta optimising on patients, not enquiries. Still no Stape.
 
-This is the step that needs the GTM server container and the Stape container,
-and the point of the whole design: `appointment_attended` and `sale` have no
-browser behind them, so no pixel and no gateway can carry them. Set the
-integration, the queue drains, and Meta starts learning from who actually turned
-up and paid rather than who filled in a form.
+This was written as the step that needed the container. It no longer is, and the
+correction matters because it removes the only near-term reason to have one.
 
-### Phase 3 — Google Ads
+The `meta_capi` destination sends **every** event in the stream straight to
+Meta's Conversions API -- `lead_created`, `lead_qualified`, `appointment_booked`,
+`appointment_attended` and `sale`, mapped to `Lead`, `QualifiedLead`, `Schedule`,
+`AppointmentAttended` and `Purchase`. The dispatcher applies no filter by event
+type. So the offline half of the funnel, which is the entire point of the
+platform, reaches Meta with no container, no Tag Manager and no tracking DNS
+record.
 
-One additional tag in the same container, reading the same events already
-arriving. No DNS change, no landing page change, no platform change, and no
-re-verification of the pipeline.
+What a container would still add for Meta is first-party cookie lifetime for the
+*browser* pixel. That is a real but marginal gain for one landing page, and it
+is not worth a dependency on someone else's DNS.
+
+### Phase 3 — Google Ads and GA4. This is the one that needs Stape.
+
+Google is the reason the container exists. We do not call the Google Ads API
+from this codebase -- a refresh token can read and spend, so it stays out of this
+database -- which means Google conversions go through a container that holds
+those credentials itself.
+
+That is when `t.diamondclinic.bg`, the GTM server container and the Container
+Configuration all become necessary. Until then the container sits dormant on the
+free plan, costing nothing.
 
 **The one thing that constrains the wait.** Advertising identifiers are purged
 after 90 days, so Google conversions cannot be backfilled further than that.

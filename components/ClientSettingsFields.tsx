@@ -1,0 +1,36 @@
+import type { Organization } from '@/lib/types'
+export const FIELD = 'w-full rounded border border-[var(--color-line)] bg-white px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[var(--color-accent)]'
+export function ClientSettingsFields({ org, onTypeChange }: { org?: Organization; onTypeChange?: (type: string) => void }) {
+  return <div className="grid gap-4 sm:grid-cols-2">
+    <label className="grid gap-1 text-sm">Client type<select name="client_type" required defaultValue={org?.client_type ?? ''} onChange={e => onTypeChange?.(e.target.value)} className={FIELD}>
+      <option value="" disabled>Choose client type</option><option value="lead_generation">Lead generation</option><option value="ecommerce">Ecommerce</option>
+    </select></label>
+    <label className="grid gap-1 text-sm">Industry<input name="industry" required minLength={2} maxLength={80} defaultValue={org?.industry} placeholder="For example, apparel or dental" className={FIELD}/></label>
+    <label className="grid gap-1 text-sm">Client language<select name="locale" required defaultValue={org?.locale ?? ''} className={FIELD}><option value="" disabled>Choose language</option><option value="bg">Български</option><option value="en">English</option></select></label>
+    <label className="grid gap-1 text-sm">Default phone country<input name="default_phone_country" required minLength={2} maxLength={2} defaultValue={org?.default_phone_country} placeholder="BG, GB, US…" className={FIELD}/></label>
+    <label className="grid gap-1 text-sm">Currency<input name="currency" required maxLength={3} defaultValue={org?.currency} placeholder="EUR, USD…" className={FIELD}/></label>
+    <label className="grid gap-1 text-sm">Timezone<input name="timezone" required defaultValue={org?.timezone} placeholder="Europe/Sofia" className={FIELD}/></label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Landing page domain
+      <input name="domain" inputMode="url" defaultValue={org?.domain ?? ''} placeholder="invisalign.diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        The host their landing page is served from. Optional — a client can exist
+        before its page does — and editable here at any time, so moving a client to
+        a new domain never means a redeploy.
+      </span>
+    </label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Patient email sender
+      <input name="patient_email_from" defaultValue={org?.patient_email_from ?? ''} placeholder="Diamond Clinic &lt;hello@send.diamondclinic.bg&gt;" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        Must be a domain verified in Resend, and it should be the client&apos;s own — a patient
+        gave their details to the clinic, not to us. Leave empty to send no patient email at all.
+      </span>
+    </label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Patient reply-to
+      <input name="patient_email_reply_to" defaultValue={org?.patient_email_reply_to ?? ''} placeholder="reception@diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        Where a patient&apos;s reply lands. Usually a mailbox the clinic actually reads, which is
+        rarely the address the sender is verified for.
+      </span>
+    </label>
+  </div>
+}

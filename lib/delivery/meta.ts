@@ -28,7 +28,7 @@ const EVENT_NAMES: Record<string, string> = {
 }
 
 /** Fields Meta expects as arrays of hashes; everything else goes as a string. */
-const HASHED_FIELDS = new Set(['em', 'ph', 'fn', 'ln', 'ct', 'st', 'zp', 'country', 'db', 'ge'])
+const HASHED_FIELDS = new Set(['em', 'ph', 'fn', 'ln', 'ct', 'st', 'zp', 'country', 'db', 'ge', 'external_id'])
 
 export function metaEventName(internal: string): string {
   return EVENT_NAMES[internal] ?? internal
@@ -61,7 +61,7 @@ export function buildMetaBody(
   }
 
   if (payload.value !== undefined) {
-    event.custom_data = { value: payload.value, currency: payload.currency ?? 'EUR' }
+    event.custom_data = { value: payload.value, currency: payload.currency, ...(payload.order_id ? { order_id: payload.order_id } : {}) }
   }
 
   return {

@@ -90,6 +90,7 @@ export default async function AdminPage() {
                     className="underline underline-offset-4"
                   >
                     {org.name}
+                    {org.client_type === 'ecommerce' ? <span className="ml-2 text-xs text-[var(--color-muted)]">Ecommerce</span> : null}
                   </Link>
                 </td>
                 <td className="px-4 py-3 text-[var(--color-muted)]">{org.domain ?? '—'}</td>
@@ -112,11 +113,11 @@ export default async function AdminPage() {
                     return <span className="text-emerald-700">Container live</span>
                   })()}
                 </td>
-                <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.leads ?? 0}</td>
-                <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.booked ?? 0}</td>
-                <td className="px-4 py-3 tabular-nums">{counts.get(org.id)?.won ?? 0}</td>
+                <td className="px-4 py-3 tabular-nums">{org.client_type === 'ecommerce' ? '—' : counts.get(org.id)?.leads ?? 0}</td>
+                <td className="px-4 py-3 tabular-nums">{org.client_type === 'ecommerce' ? '—' : counts.get(org.id)?.booked ?? 0}</td>
+                <td className="px-4 py-3 tabular-nums">{org.client_type === 'ecommerce' ? '—' : counts.get(org.id)?.won ?? 0}</td>
                 <td className="px-4 py-3 tabular-nums">
-                  {formatMoney(revenue.get(org.id) ?? 0, org.currency, 'en-GB')}
+                  {org.client_type === 'ecommerce' ? <Link className="underline" href={`/admin/clients/${org.slug}`}>View purchases</Link> : formatMoney(revenue.get(org.id) ?? 0, org.currency, 'en-GB')}
                 </td>
               </tr>
             ))}

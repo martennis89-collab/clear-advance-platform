@@ -100,3 +100,31 @@ only when its response reports at least one accepted event.
 ### Later — LOCKED
 Ad-spend ingestion, ROAS, Google/GA4 container tags, automated Stape provisioning,
 workflow builders, AI, billing, and self-serve onboarding.
+
+### V0.8 — Erasure — DONE
+
+Two deletions, deliberately narrow, because the schema is otherwise built to make
+deleting hard and that is worth preserving.
+
+**Test data.** `leads.is_test` is recorded at ingestion from the destination's test
+mode and never revisited — deriving it later would make a real patient deletable the
+moment someone toggled a setting. Purging removes those leads and Stripe payments that
+were not livemode, and cannot reach anything else. Everything derived goes with them by
+cascade: appointments, status history, sales, conversion events, delivery rows.
+
+**Erasure.** One lead and their entire trail, for a person exercising their right to be
+forgotten. `commerce_orders.match_data` holds hashed identifiers, and a hash of a known
+individual is pseudonymised rather than anonymous — still personal data. Commerce
+history was previously immutable against update *and* delete, which made an erasure
+request impossible to honour. It now distinguishes the two: a financial fact can still
+never be altered, but it can be removed entirely inside the erasure path, which
+announces itself with a session flag no ordinary caller sets.
+
+Authorisation asks whether a person is doing this rather than which role they hold: a
+browser call always carries a JWT subject, so a signed-in user must be a platform admin,
+while server-side code with no user proceeds. Proven by four tests, including that a
+real lead and a live payment survive a purge, that erasure cannot cross tenants, and
+that a signed-in non-admin is refused.
+
+What it does not do is retract a conversion Meta has already accepted. The console says
+so at the point of erasure rather than leaving the operator to assume otherwise.

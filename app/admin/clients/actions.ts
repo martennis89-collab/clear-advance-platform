@@ -1,5 +1,6 @@
 'use server'
 
+import { organizationSettings } from '@/lib/organization-settings'
 import { createHash, randomBytes } from 'node:crypto'
 import { revalidatePath } from 'next/cache'
 import { headers } from 'next/headers'
@@ -24,6 +25,7 @@ const KEY_PREFIX = 'ca_sk_'
 
 export interface CreateMetaClientState {
   error?: string
+  ecommerce?: boolean
   key?: string
   slug?: string
   clientName?: string
@@ -38,15 +40,6 @@ export interface CreateClientLoginState {
 
 function text(form: FormData, field: string): string {
   return String(form.get(field) ?? '').trim()
-}
-
-function normaliseDomain(value: string): string | null {
-  if (!value) return null
-  try {
-    return new URL(value.includes('://') ? value : `https://${value}`).hostname.toLowerCase()
-  } catch {
-    return null
-  }
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/
@@ -127,10 +120,9 @@ export async function createMetaClient(
 
   const name = text(formData, 'name')
   const slug = text(formData, 'slug').toLowerCase()
-  const rawDomain = text(formData, 'domain')
-  const domain = normaliseDomain(rawDomain)
-  const currency = text(formData, 'currency').toUpperCase() || 'EUR'
-  const timezone = text(formData, 'timezone') || 'Europe/Sofia'
+  let settings
+  try { settings = organizationSettings(formData) } catch (error) { return { error: error instanceof Error ? error.message : 'Invalid settings.' } }
+  const { currency, timezone } = settings
   const pixelId = text(formData, 'meta_pixel_id')
   const token = text(formData, 'meta_capi_token')
   const testEventCode = text(formData, 'meta_test_event_code')
@@ -139,7 +131,6 @@ export async function createMetaClient(
   if (!/^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(slug)) {
     return { error: 'The workspace ID must use lowercase letters, numbers, and hyphens.' }
   }
-  if (rawDomain && !domain) return { error: 'Enter a valid domain, without a path.' }
   if (!/^[A-Z]{3}$/.test(currency)) return { error: 'Currency must be a three-letter code.' }
   if (!timezone) return { error: 'Enter the client timezone.' }
   if (!/^\d{5,30}$/.test(pixelId)) return { error: 'Enter a valid Meta Pixel ID.' }
@@ -156,7 +147,7 @@ export async function createMetaClient(
   try {
     const { data: organization, error: organizationError } = await supabase
       .from('organizations')
-      .insert({ name, slug, domain, currency, timezone })
+      .insert({ name, slug, ...settings })
       .select('id')
       .single()
 
@@ -181,6 +172,11 @@ export async function createMetaClient(
       test_mode: true,
     })
     if (integrationError) throw new Error('integration_failed')
+
+    if (settings.client_type === 'ecommerce') {
+      revalidatePath('/admin')
+      return { ecommerce: true, slug, clientName: name }
+    }
 
     // api_keys intentionally has no signed-in policies. The service role is
     // used only after the platform-admin guard above and stores only the hash.
@@ -235,9 +231,7 @@ export async function createOrganization(formData: FormData) {
   const { error } = await supabase.from('organizations').insert({
     slug,
     name,
-    domain: text(formData, 'domain') || null,
-    currency: text(formData, 'currency') || 'EUR',
-    timezone: text(formData, 'timezone') || 'Europe/Sofia',
+    ...organizationSettings(formData),
   })
 
   if (error) {
@@ -337,10 +331,11 @@ export async function mintApiKey(
   const supabase = await createSupabaseServerClient()
   const { data: org } = await supabase
     .from('organizations')
-    .select('id')
+    .select('id, client_type')
     .eq('slug', slug)
     .maybeSingle()
   if (!org) return { error: 'Unknown organisation.' }
+  if (org.client_type === 'ecommerce') return { error: 'Ecommerce uses verified source connections, not landing-page keys.' }
 
   const key = KEY_PREFIX + randomBytes(32).toString('base64url')
   const keyHash = createHash('sha256').update(key).digest('hex')
@@ -379,7 +374,7 @@ export async function retryFailedDeliveries(formData: FormData) {
     .update({ next_attempt_at: new Date().toISOString() })
     .eq('organization_id', org.id)
     .eq('status', 'failed')
-    .lt('attempts', 8)
+    .eq('permanent_failure', false)
     .select('tracking_event_id')
   if (error) throw new Error('retry_failed')
 
@@ -418,4 +413,85 @@ export async function dispatchPendingDeliveries(formData: FormData) {
   }
 
   revalidatePath(`/admin/clients/${slug}`)
+}
+
+/**
+ * Delete a client's test data.
+ *
+ * Only rows that recorded themselves as test when they arrived - `leads.is_test`
+ * and Stripe payments that were not livemode. There is no way to reach a real
+ * lead or a live payment from here, which is the point: the destructive action
+ * is the one that cannot be aimed at anything that matters.
+ *
+ * The confirmation is the client's slug rather than a yes/no, because this is
+ * irreversible and the muscle memory for dismissing a dialog is very short.
+ */
+export async function purgeTestData(
+  _previous: { message?: string; error?: string } | null,
+  formData: FormData,
+): Promise<{ message?: string; error?: string }> {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  if (text(formData, 'confirm') !== slug) {
+    return { error: `Type ${slug} to confirm.` }
+  }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) return { error: 'Unknown organisation.' }
+
+  const { data, error } = await supabase.rpc('purge_test_data', { p_org: org.id })
+  if (error) return { error: error.message }
+
+  const row = Array.isArray(data) ? data[0] : data
+  revalidatePath(`/admin/clients/${slug}`)
+  revalidatePath('/admin')
+  return {
+    message: `Deleted ${row?.leads_deleted ?? 0} test lead(s) and ${row?.orders_deleted ?? 0} test order(s).`,
+  }
+}
+
+/**
+ * Erase one lead entirely, for someone exercising their right to be forgotten.
+ *
+ * Everything derived from them goes with it: appointments, status history,
+ * sales, conversion events and their delivery rows. What it cannot do is
+ * retract a conversion already accepted by Meta - that is a separate request to
+ * Meta, and the caller is told so rather than left to assume.
+ */
+export async function eraseLead(
+  _previous: { message?: string; error?: string } | null,
+  formData: FormData,
+): Promise<{ message?: string; error?: string }> {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const leadId = text(formData, 'lead_id')
+  if (text(formData, 'confirm') !== 'ERASE') return { error: 'Type ERASE to confirm.' }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) return { error: 'Unknown organisation.' }
+
+  const { data, error } = await supabase.rpc('erase_lead', {
+    p_lead: leadId,
+    p_org: org.id,
+  })
+  if (error) return { error: error.message }
+  if (!data) return { error: 'No such lead in this organisation.' }
+
+  revalidatePath(`/admin/clients/${slug}`)
+  revalidatePath(`/o/${slug}/leads`)
+  // The record no longer exists, so staying on its page would show a stale copy
+  // of the person we were just asked to forget.
+  redirect(`/o/${slug}/leads?erased=1`)
 }

@@ -3,6 +3,7 @@ import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { bearerToken, resolveApiKey, touchApiKey } from '@/lib/ingest/apiKeys'
 import { clientIp, rateLimit } from '@/lib/ingest/rateLimit'
 import { notifyNewLead } from '@/lib/notify'
+import { sendLeadConfirmation } from '@/lib/patient-email'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { validateLeadPayload, type LeadPayload, type Touch } from '@/lib/validate'
 
@@ -71,7 +72,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'invalid_json' }, { status: 400 })
   }
 
-  const validated = validateLeadPayload(body)
+  const validated = validateLeadPayload(body, key.organization.default_phone_country)
   if (!validated.ok) {
     return NextResponse.json(
       { ok: false, error: validated.error, field: validated.field },
@@ -81,8 +82,18 @@ export async function POST(req: NextRequest) {
   const lead = validated.lead
   const last = lead.last_touch
 
+  // Recorded now, from the destination's own setting, and never revisited. If
+  // this were derived later a real patient would become deletable the moment
+  // someone toggled test mode, which is exactly the mistake worth designing out.
+  const { data: destination } = await admin
+    .from('integrations')
+    .select('test_mode')
+    .eq('organization_id', key.organizationId)
+    .maybeSingle()
+
   const row = {
     organization_id: key.organizationId,
+    is_test: destination?.test_mode === true,
     name: lead.name,
     phone_e164: lead.phone_e164,
     email: lead.email,
@@ -143,6 +154,14 @@ export async function POST(req: NextRequest) {
   // Awaited, not fire-and-forget: a serverless instance can be frozen the moment
   // the response is returned, and a notification nobody sent is worse than a
   // slightly slower 201. notifyNewLead never throws.
+  // The patient's confirmation and the clinic's alert are independent: neither
+  // throws, and one failing must not stop the other. Awaited for the same reason
+  // the notification is - a serverless instance can be frozen on response.
+  await sendLeadConfirmation({
+    organization: key.organization,
+    lead: { name: lead.name, email: lead.email, phone_e164: lead.phone_e164 },
+  })
+
   await notifyNewLead({
     organization: key.organization,
     lead: {
