@@ -6,6 +6,7 @@ import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { encryptSecret, secretHint } from '@/lib/crypto'
+import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
@@ -357,4 +358,34 @@ export async function mintApiKey(
   revalidatePath(`/admin/clients/${slug}`)
   // Returned once, to be shown once. Only the hash is kept.
   return { key }
+}
+
+/** Re-send this client's failed conversions now, without waiting for cron. */
+export async function retryFailedDeliveries(formData: FormData) {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) throw new Error('unknown_organization')
+
+  const admin = createSupabaseAdminClient()
+  const { data: failed, error } = await admin
+    .from('event_deliveries')
+    .update({ next_attempt_at: new Date().toISOString() })
+    .eq('organization_id', org.id)
+    .eq('status', 'failed')
+    .lt('attempts', 8)
+    .select('tracking_event_id')
+  if (error) throw new Error('retry_failed')
+
+  for (const delivery of failed ?? []) {
+    await dispatchTrackingEvent(delivery.tracking_event_id, admin)
+  }
+
+  revalidatePath(`/admin/clients/${slug}`)
 }

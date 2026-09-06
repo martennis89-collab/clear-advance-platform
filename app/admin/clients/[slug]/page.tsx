@@ -8,6 +8,7 @@ import type { Lead, Organization, TrackingEvent } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 import { ClientLoginCreator } from '@/components/ClientLoginCreator'
+import { retryFailedDeliveries } from '@/app/admin/clients/actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -204,7 +205,18 @@ export default async function AdminClientPage({
               </dd>
             </dl>
             {lastError ? (
-              <p className="mt-3 text-xs text-red-700">Last error: {lastError}</p>
+              <div className="mt-3">
+                <p className="text-xs text-red-700">Last error: {lastError}</p>
+                <form action={retryFailedDeliveries} className="mt-3">
+                  <input type="hidden" name="org" value={org.slug} />
+                  <button
+                    type="submit"
+                    className="rounded border border-red-200 bg-white px-3 py-2 text-sm font-medium text-red-800 hover:bg-red-50"
+                  >
+                    Retry failed deliveries now
+                  </button>
+                </form>
+              </div>
             ) : null}
           </>
         )}
