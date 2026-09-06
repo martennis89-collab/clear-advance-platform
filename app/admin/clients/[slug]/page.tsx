@@ -11,6 +11,7 @@ import type { Lead, Organization, TrackingEvent } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 import { ClientLoginCreator } from '@/components/ClientLoginCreator'
+import { TestDataPanel } from '@/components/TestDataPanel'
 import {
   dispatchPendingDeliveries,
   retryFailedDeliveries,
@@ -46,8 +47,14 @@ export default async function AdminClientPage({
     : { data: [] }
   const profilesById = new Map((memberProfiles ?? []).map((profile) => [profile.id, profile]))
 
-  const [{ data: leads }, { data: eventRows }, { data: deliveryRows }, { data: integration }] =
-    await Promise.all([
+  const [
+    { data: leads },
+    { data: eventRows },
+    { data: deliveryRows },
+    { count: testLeadCount },
+    { count: testOrderCount },
+    { data: integration },
+  ] = await Promise.all([
     supabase
       .from('leads')
       .select('*')
@@ -62,6 +69,16 @@ export default async function AdminClientPage({
       .from('event_deliveries')
       .select('status, delivered_at, last_error')
       .eq('organization_id', org.id),
+    supabase
+      .from('leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', org.id)
+      .eq('is_test', true),
+    supabase
+      .from('commerce_orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', org.id)
+      .eq('livemode', false),
     supabase
       .from('integrations')
       .select(
@@ -173,6 +190,12 @@ export default async function AdminClientPage({
         )}
         <ClientLoginCreator orgSlug={org.slug} />
       </div>
+
+      <TestDataPanel
+        orgSlug={org.slug}
+        testLeads={testLeadCount ?? 0}
+        testOrders={testOrderCount ?? 0}
+      />
 
       <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
         <h2 className="text-sm font-medium">Tracking health</h2>

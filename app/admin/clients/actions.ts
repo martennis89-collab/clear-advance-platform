@@ -427,3 +427,84 @@ export async function dispatchPendingDeliveries(formData: FormData) {
 
   revalidatePath(`/admin/clients/${slug}`)
 }
+
+/**
+ * Delete a client's test data.
+ *
+ * Only rows that recorded themselves as test when they arrived - `leads.is_test`
+ * and Stripe payments that were not livemode. There is no way to reach a real
+ * lead or a live payment from here, which is the point: the destructive action
+ * is the one that cannot be aimed at anything that matters.
+ *
+ * The confirmation is the client's slug rather than a yes/no, because this is
+ * irreversible and the muscle memory for dismissing a dialog is very short.
+ */
+export async function purgeTestData(
+  _previous: { message?: string; error?: string } | null,
+  formData: FormData,
+): Promise<{ message?: string; error?: string }> {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  if (text(formData, 'confirm') !== slug) {
+    return { error: `Type ${slug} to confirm.` }
+  }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) return { error: 'Unknown organisation.' }
+
+  const { data, error } = await supabase.rpc('purge_test_data', { p_org: org.id })
+  if (error) return { error: error.message }
+
+  const row = Array.isArray(data) ? data[0] : data
+  revalidatePath(`/admin/clients/${slug}`)
+  revalidatePath('/admin')
+  return {
+    message: `Deleted ${row?.leads_deleted ?? 0} test lead(s) and ${row?.orders_deleted ?? 0} test order(s).`,
+  }
+}
+
+/**
+ * Erase one lead entirely, for someone exercising their right to be forgotten.
+ *
+ * Everything derived from them goes with it: appointments, status history,
+ * sales, conversion events and their delivery rows. What it cannot do is
+ * retract a conversion already accepted by Meta - that is a separate request to
+ * Meta, and the caller is told so rather than left to assume.
+ */
+export async function eraseLead(
+  _previous: { message?: string; error?: string } | null,
+  formData: FormData,
+): Promise<{ message?: string; error?: string }> {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const leadId = text(formData, 'lead_id')
+  if (text(formData, 'confirm') !== 'ERASE') return { error: 'Type ERASE to confirm.' }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) return { error: 'Unknown organisation.' }
+
+  const { data, error } = await supabase.rpc('erase_lead', {
+    p_lead: leadId,
+    p_org: org.id,
+  })
+  if (error) return { error: error.message }
+  if (!data) return { error: 'No such lead in this organisation.' }
+
+  revalidatePath(`/admin/clients/${slug}`)
+  return {
+    message:
+      'Erased. Conversions already accepted by Meta are not retracted by this — ask Meta separately if that is needed.',
+  }
+}

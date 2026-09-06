@@ -81,8 +81,18 @@ export async function POST(req: NextRequest) {
   const lead = validated.lead
   const last = lead.last_touch
 
+  // Recorded now, from the destination's own setting, and never revisited. If
+  // this were derived later a real patient would become deletable the moment
+  // someone toggled test mode, which is exactly the mistake worth designing out.
+  const { data: destination } = await admin
+    .from('integrations')
+    .select('test_mode')
+    .eq('organization_id', key.organizationId)
+    .maybeSingle()
+
   const row = {
     organization_id: key.organizationId,
+    is_test: destination?.test_mode === true,
     name: lead.name,
     phone_e164: lead.phone_e164,
     email: lead.email,

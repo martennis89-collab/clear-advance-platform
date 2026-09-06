@@ -8,7 +8,7 @@ export async function commerceDatabase() {
     create schema auth; create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     grant usage on schema auth to authenticated, service_role; grant execute on function auth.uid() to authenticated, service_role;`)
-  for (const file of (await readdir('supabase/migrations')).filter(f => f.endsWith('.sql') && f < '0017').sort()) {
+  for (const file of (await readdir('supabase/migrations')).filter(f => f.endsWith('.sql') && !f.includes('cron')).sort()) {
     await db.exec((await readFile(`supabase/migrations/${file}`, 'utf8')).replace('create extension if not exists pgcrypto;', ''))
   }
   return db
