@@ -59,3 +59,42 @@ ignored.
 The same bearer key authorises `GET /api/v1/config`, which returns only public
 browser configuration such as the enabled Meta pixel id. Ad-platform tokens remain
 encrypted in Clear Advance and are never returned to a landing page.
+
+## Order delivery retries (per environment)
+
+Until this is configured no commerce connection can be switched to real
+payments, and `/admin` says so. Migration 0017 creates the `clear-advance-delivery`
+cron job, so only two Vault secrets are missing. They are deliberately not in a
+migration: they are per-environment secrets, and a migration is replayable
+history that everyone can read.
+
+| Vault secret | Value |
+|---|---|
+| `clear_advance_dispatch_url` | `https://<deployment>/api/v1/dispatch` |
+| `clear_advance_dispatch_secret` | the same value as **`DISPATCH_SECRET`** |
+
+**Use `DISPATCH_SECRET`, not `CRON_SECRET`.** The route has two handlers: `GET`
+is for Vercel Cron and checks `CRON_SECRET`, `POST` is what the database calls
+through `net.http_post` and checks `DISPATCH_SECRET`. Using the wrong one fails
+silently on every retry, which is why `.env.example` asks for them to be
+distinct.
+
+Add them in the Supabase dashboard under Vault, or in SQL — note the value comes
+first:
+
+```sql
+select vault.create_secret('https://<deployment>/api/v1/dispatch', 'clear_advance_dispatch_url');
+select vault.create_secret('<DISPATCH_SECRET>', 'clear_advance_dispatch_secret');
+```
+
+Locally the URL must be reachable from inside the database container, so use
+`http://host.docker.internal:3000/api/v1/dispatch` — `app.dispatch_from_cron()`
+allows that host specifically and otherwise insists on HTTPS.
+
+Check it took:
+
+```sql
+select exists(select 1 from cron.job where jobname='clear-advance-delivery' and active),
+       exists(select 1 from vault.secrets where name='clear_advance_dispatch_url'),
+       exists(select 1 from vault.secrets where name='clear_advance_dispatch_secret');
+```
