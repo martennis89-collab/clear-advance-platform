@@ -119,3 +119,42 @@ test('the conversion event Meta receives is keyed on the shop order id', async (
     await db.close()
   }
 })
+
+test('an order carrying Meta cookies is accepted, and one smuggling data in them is not', async () => {
+  const db = await commerceDatabase()
+  try {
+    const query = async (sql: string) => (await db.query<Record<string, any>>(sql)).rows
+    const [org] = await query(`insert into organizations(slug,name,industry,currency,timezone,client_type,locale,default_phone_country)
+      values ('cookies','Cookies','retail','EUR','Europe/Sofia','ecommerce','bg','BG') returning id`)
+    const [destination] = await query(`insert into integrations(organization_id,provider,meta_pixel_id,meta_capi_token_encrypted,enabled,test_mode)
+      values ('${org.id}','meta_capi','123456','encrypted',true,false) returning id`)
+    const [connection] = await query(`insert into commerce_connections(organization_id,integration_id,provider,name,signing_secret_encrypted,enabled,livemode,source_url,consent_notice_verified)
+      values ('${org.id}','${destination.id}','direct','Shop','encrypted',true,true,'https://shop.example',true) returning id`)
+
+    const insert = (suffix: string, match: string) =>
+      `insert into commerce_orders(organization_id,connection_id,provider_event_id,provider_order_id,amount_minor,currency,currency_exponent,occurred_at,consent_marketing,match_data,source_url,livemode)
+       values ('${org.id}','${connection.id}','${suffix}','${suffix}',2990,'EUR',2,now(),true,'${match}','https://shop.example',true) returning id`
+
+    // The regression: every order from someone who actually clicked an ad
+    // carries these, and they were being rejected outright.
+    const [order] = await query(
+      insert('ORD-1', `{"em":"${HASH}","fbp":"fb.1.1700000000.1234567890","fbc":"fb.1.1700000000.IwAR-test"}`),
+    )
+    const [stored] = await query(`select match_data from commerce_orders where id='${order.id}'`)
+    assert.equal(stored.match_data.fbp, 'fb.1.1700000000.1234567890')
+    assert.equal(stored.match_data.em, HASH)
+
+    // Shape is checked as well as name, so a raw email cannot ride in as "fbp"
+    // and end up stored in the clear.
+    await assert.rejects(
+      db.exec(insert('ORD-2', '{"fbp":"reader@example.bg"}')),
+      /normalized hashes/,
+    )
+    await assert.rejects(
+      db.exec(insert('ORD-3', '{"em":"reader@example.bg"}')),
+      /normalized hashes/,
+    )
+  } finally {
+    await db.close()
+  }
+})
