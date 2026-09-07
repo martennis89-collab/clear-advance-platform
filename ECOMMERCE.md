@@ -135,6 +135,76 @@ appears in the console as **Needs review** rather than disappearing.
    own it. Nothing breaks if you never do — but leaving it means Google Ads and
    GA4 later need wiring twice.
 
+## What we add to an order, and what we do not
+
+Worth being exact, because "enrich" is the wrong word for what happens to a
+commerce order.
+
+For a **lead**, the platform genuinely enriches: click identity is captured when
+the form is submitted, stored, and still there weeks later when the appointment
+is attended, so an offline event carries the attribution of a click nobody has a
+browser record of any more.
+
+For an **order**, there is no such history to join to. The buyer did not fill in
+a form weeks earlier; they bought. So we relay rather than enrich:
+
+```
+user_data:   exactly the match_data the shop sent
+attribution: { landing_page: <the connection's store URL> }
+value:       amount_minor / 10^exponent, in the order's own currency
+event_id:    the shop's own order id
+```
+
+Everything Meta matches on therefore comes from the shop. If the shop does not
+capture `fbp` and `fbc` at checkout and send them, the sale reaches Meta with
+hashed contact details only, and match quality is whatever that yields. That is
+the single biggest lever on attribution quality for an ecommerce client, and it
+lives in their checkout, not here.
+
+**Google is absent from this path entirely.** The order payload has no `gclid`,
+`gbraid` or `wbraid` field, so a shop's sales cannot currently be uploaded as
+Google Ads offline conversions however the container is configured. Adding it
+means extending the contract and the shop capturing those ids at checkout the
+same way it captures Meta's. Nothing about the current design prevents it; it
+simply is not built.
+
+## A shop on Shopify
+
+The `direct` connector assumes the shop can run code. A Shopify merchant usually
+cannot -- there is no server to add a reporting module to -- so Shopify needs its
+own provider. `commerce_connections.provider` is a checked column precisely so
+this is an addition rather than a redesign.
+
+The shape is the Stripe one: subscribe to `orders/paid`, verify Shopify's
+`X-Shopify-Hmac-Sha256` (base64 HMAC over the raw body, keyed with the app's
+shared secret -- a different scheme from ours, so a separate verifier), map their
+order payload, and let everything downstream stay as it is. Deduplication,
+quarantine, the seven-day window, delivery and retry are all provider-agnostic
+already.
+
+Two things about it matter more than the plumbing.
+
+**Shopify sends raw personal data.** Their webhook carries plain email, phone and
+name. The `direct` contract refuses anything unhashed so that raw customer detail
+never crosses into this database and its absence is provable by inspection. A
+Shopify provider must hash at ingest, as the Stripe one already does. That is a
+real weakening and should be stated rather than discovered: the guarantee holds
+for `direct`, not for connectors that receive raw payloads.
+
+**Double counting is a worse risk there than it was for Iliana.** She was safe
+because her backend and ours both key on her order id, so Meta collapses the two
+reports into one sale. Shopify's own Facebook and Instagram channel sends
+Purchase with *Shopify's* event ids, which we cannot predict or match. A merchant
+running both would report every sale twice and Meta would bid on doubled revenue.
+
+So for a Shopify client the rule is: **either their Meta channel or ours, never
+both.** Turn off Shopify's Facebook and Instagram sales channel before
+connecting, and confirm it in Events Manager rather than assuming.
+
+One thing is easier there. Shopify's `orders/paid` fires for every gateway,
+including cash on delivery and manual payments, so the gap that made a
+Stripe-only connector wrong for a Bulgarian bookshop does not exist.
+
 ## What this does not do
 
 It does not retract anything Meta has already accepted, and it does not reach
