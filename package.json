@@ -18,7 +18,8 @@
     "dispatch": "node scripts/dispatch.mjs",
     "integration:set": "node --experimental-strip-types scripts/set-integration.mjs",
     "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs",
-    "verify:commerce": "tsx --test tests/commerce*.test.mts"
+    "verify:commerce": "tsx --test tests/commerce*.test.mts",
+    "verify:outcomes": "node --experimental-strip-types scripts/verify-outcomes.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.8.0",

@@ -23,6 +23,9 @@ import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 
 const REQUEST_TIMEOUT_MS = 10_000
 
+/** Meta accepts an event_time no older than this, and never a future one. */
+const SEVEN_DAYS_MS = 7 * 86400_000
+
 /** 1m, 2m, 4m ... capped at 6h. Long enough to ride out an outage. */
 function backoffMs(attempts: number): number {
   return Math.min(2 ** attempts * 60_000, 6 * 60 * 60 * 1000)
@@ -150,7 +153,7 @@ async function deliverOne(
       await mark(admin, delivery.id, { status: 'skipped_no_consent' }); return 'skipped'
     }
     const age = Date.now() - new Date(order.occurred_at).getTime()
-    if (voids.length || order.quarantine_reason || age < 0 || age >= 7 * 86400_000 || (!order.livemode && !integration.test_mode)) {
+    if (voids.length || order.quarantine_reason || age < 0 || age >= SEVEN_DAYS_MS || (!order.livemode && !integration.test_mode)) {
       await failure(admin, delivery.id, delivery.attempts + 1,
         voids.length ? 'order voided; cannot replay' : !order.livemode && !integration.test_mode ? 'Stripe test payment requires Meta test mode' : 'event outside accepted time window', true)
       return 'failed'
@@ -188,6 +191,36 @@ async function deliverOne(
   if (!lead.consent_marketing) {
     await mark(admin, delivery.id, { status: 'skipped_no_consent' })
     return 'skipped'
+  }
+
+  // Meta refuses an event_time in the future, or older than the seven days it
+  // accepts, and answers with an opaque code 100. The commerce path has guarded
+  // this since it was written; the lead path never did, which is how a sale
+  // mistyped with next week's date reached Meta, failed, and parked itself in
+  // Tracking health behind an error naming no field.
+  //
+  // Caught here it says what to do instead, and it is permanent because no
+  // number of retries makes a wrong date right.
+  const age = Date.now() - new Date(event.occurred_at).getTime()
+  if (age < 0) {
+    await failure(
+      admin,
+      delivery.id,
+      delivery.attempts + 1,
+      'The recorded date is in the future. Correct it on the sale or appointment, then retry.',
+      true,
+    )
+    return 'failed'
+  }
+  if (age >= SEVEN_DAYS_MS) {
+    await failure(
+      admin,
+      delivery.id,
+      delivery.attempts + 1,
+      'Older than the seven days Meta accepts, so it can no longer be reported.',
+      true,
+    )
+    return 'failed'
   }
 
   payload = buildPayload({
