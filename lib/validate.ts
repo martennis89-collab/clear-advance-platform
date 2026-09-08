@@ -58,6 +58,9 @@ export interface Touch {
 }
 
 export interface LeadPayload {
+  /** Set when another system owns this enquiry, so outcomes can find it later. */
+  source_system?: string
+  source_lead_id?: string
   name?: unknown
   phone?: unknown
   email?: unknown

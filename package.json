@@ -14,11 +14,11 @@
     "verify:isolation": "node scripts/verify-isolation.mjs",
     "verify:ingestion": "node scripts/verify-ingestion.mjs",
     "attribution:purge": "node scripts/purge-attribution.mjs",
-    "test": "tsx --test tests/*.test.mts",
+    "test": "tsx --test --test-concurrency=1 tests/*.test.mts",
     "dispatch": "node scripts/dispatch.mjs",
     "integration:set": "node --experimental-strip-types scripts/set-integration.mjs",
     "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs",
-    "verify:commerce": "tsx --test tests/commerce*.test.mts",
+    "verify:commerce": "tsx --test --test-concurrency=1 tests/commerce*.test.mts",
     "verify:outcomes": "node --experimental-strip-types scripts/verify-outcomes.mjs"
   },
   "dependencies": {

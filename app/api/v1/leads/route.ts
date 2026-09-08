@@ -91,9 +91,28 @@ export async function POST(req: NextRequest) {
     .eq('organization_id', key.organizationId)
     .maybeSingle()
 
+  // Where this enquiry came from, if another system owns it. Storing the pair is
+  // what lets a later outcome find the lead by the id the CRM knows, and what
+  // makes a re-forwarded enquiry link to the one patient instead of splitting
+  // them in two. Dropped silently before, which made the reverse lookup dead
+  // code that nobody would notice until an outcome went missing.
+  const sourceSystem =
+    typeof body?.source_system === 'string' && /^[a-z0-9_-]{1,32}$/.test(body.source_system)
+      ? body.source_system
+      : null
+  const sourceLeadId =
+    sourceSystem &&
+    typeof body?.source_lead_id === 'string' &&
+    body.source_lead_id.trim().length > 0 &&
+    body.source_lead_id.length <= 200
+      ? body.source_lead_id.trim()
+      : null
+
   const row = {
     organization_id: key.organizationId,
     is_test: destination?.test_mode === true,
+    source_system: sourceLeadId ? sourceSystem : null,
+    source_lead_id: sourceLeadId,
     name: lead.name,
     phone_e164: lead.phone_e164,
     email: lead.email,

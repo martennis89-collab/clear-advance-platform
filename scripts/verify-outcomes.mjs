@@ -198,6 +198,62 @@ try {
     `HTTP ${future.status} ${futureBody.error ?? ''}`,
   )
 
+  // ------------------------------- the CRM path: their id, not ours
+  const crmLeadRes = await post('/api/v1/leads', clinic.key, {
+    name: 'Иван Тестов',
+    phone: '+359888445566',
+    email: 'ivan@example.bg',
+    consent_privacy: true,
+    consent_marketing: true,
+    event_id: `crm-lead-${stamp}`,
+    source_system: 'zubite',
+    source_lead_id: `zub-${stamp}`,
+  })
+  const crmLead = await crmLeadRes.json()
+  check('an enquiry forwarded by a CRM is accepted', crmLeadRes.ok, `HTTP ${crmLeadRes.status}`)
+
+  const { data: linked } = await admin
+    .from('leads')
+    .select('source_system, source_lead_id')
+    .eq('id', crmLead.lead_id)
+    .single()
+  check(
+    'and it remembers whose lead it was',
+    linked?.source_system === 'zubite' && linked?.source_lead_id === `zub-${stamp}`,
+    `${linked?.source_system}/${linked?.source_lead_id}`,
+  )
+
+  // The outcome arrives knowing only the CRM's own id.
+  const bySource = await post('/api/v1/outcomes', clinic.key, {
+    source_system: 'zubite',
+    source_event_id: `crm-visit-${stamp}`,
+    outcome: 'appointment_attended',
+    source_lead_id: `zub-${stamp}`,
+    occurred_at: new Date().toISOString(),
+  })
+  check("an outcome can address the lead by the CRM's own id", bySource.ok, `HTTP ${bySource.status}`)
+
+  const { data: crmStatus } = await admin.from('leads').select('status').eq('id', crmLead.lead_id).single()
+  check('and it lands on the right patient', crmStatus?.status === 'attended', String(crmStatus?.status))
+
+  // A CRM re-forwarding the same enquiry must link, not split the patient in two.
+  await post('/api/v1/leads', clinic.key, {
+    name: 'Иван Тестов',
+    phone: '+359888445566',
+    email: 'ivan@example.bg',
+    consent_privacy: true,
+    consent_marketing: true,
+    event_id: `crm-lead-again-${stamp}`,
+    source_system: 'zubite',
+    source_lead_id: `zub-${stamp}`,
+  })
+  const { count: crmLeads } = await admin
+    .from('leads')
+    .select('id', { count: 'exact', head: true })
+    .eq('organization_id', clinic.orgId)
+    .eq('source_lead_id', `zub-${stamp}`)
+  check('a re-forwarded enquiry does not become a second patient', crmLeads === 1, `count=${crmLeads}`)
+
   const unauthorised = await fetch(`${baseUrl}/api/v1/outcomes`, { method: 'POST' })
   check('the endpoint rejects an unauthenticated call', unauthorised.status === 401)
 } catch (err) {
