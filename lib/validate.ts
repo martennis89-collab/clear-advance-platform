@@ -73,6 +73,7 @@ export interface LeadPayload {
   last_touch?: unknown
   fbp?: unknown
   fbc?: unknown
+  qualification?: unknown
 }
 
 export interface ValidLead {
@@ -88,6 +89,7 @@ export interface ValidLead {
   last_touch: Touch
   fbp: string | null
   fbc: string | null
+  qualification: Record<string, string> | null
 }
 
 const ADVERTISING_IDENTIFIER_KEYS = new Set([
@@ -119,6 +121,35 @@ function touch(value: unknown, includeAdvertisingIdentifiers: boolean): Touch {
     if (typeof raw === 'string' && raw.length > 0) out[cleanKey] = raw.slice(0, 300)
   }
   return out
+}
+
+/** Enough for a long questionnaire, few enough that the row stays a lead row. */
+const QUALIFICATION_MAX_KEYS = 24
+
+/**
+ * Landing-page quiz answers: a flat map of question id -> chosen value.
+ *
+ * Sanitised like `touch` and for the same reason - a page we do not control
+ * must not be able to push nested JSON or a megabyte of prose into the row.
+ * Keys are reduced to identifier characters so they stay safe to render and to
+ * query by.
+ *
+ * Values stay opaque strings deliberately. The platform does not model any one
+ * client's questionnaire; it stores what that client's page asked and lets the
+ * page own the meaning. Nothing here is read by lib/delivery - these answers
+ * never reach an ad platform.
+ */
+function qualification(value: unknown): Record<string, string> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const out: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (Object.keys(out).length >= QUALIFICATION_MAX_KEYS) break
+    if (typeof raw !== 'string' || raw.length === 0) continue
+    const cleanKey = key.slice(0, 64).replace(/[^A-Za-z0-9_]/g, '')
+    if (!cleanKey) continue
+    out[cleanKey] = raw.slice(0, 300)
+  }
+  return Object.keys(out).length > 0 ? out : null
 }
 
 export type ValidationFailure = { ok: false; error: 'invalid_input'; field: string }
@@ -167,6 +198,12 @@ export function validateLeadPayload(
       last_touch,
       fbp: consent_marketing ? str(body.fbp, 100) : null,
       fbc: consent_marketing ? str(body.fbc, 300) : null,
+      // Not gated on marketing consent: these are the clinic's own intake
+      // answers, given directly to the clinic, and they are never sent onward
+      // to an ad platform. Marketing consent governs advertising identifiers,
+      // which is a different question from whether the clinic may keep what a
+      // patient told it about their own enquiry.
+      qualification: qualification(body.qualification),
     },
   }
 }

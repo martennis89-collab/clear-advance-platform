@@ -140,6 +140,7 @@ export async function POST(req: NextRequest) {
     gbraid: lead.consent_marketing ? pick(last, 'gbraid') : null,
     fbp: lead.consent_marketing ? lead.fbp : null,
     fbc: lead.consent_marketing ? lead.fbc : null,
+    qualification: lead.qualification,
   }
 
   const { data, error } = await admin.from('leads').insert(row).select('id').single()
@@ -150,12 +151,34 @@ export async function POST(req: NextRequest) {
     if (error.code === UNIQUE_VIOLATION && lead.event_id) {
       const { data: existing } = await admin
         .from('leads')
-        .select('id')
+        .select('id, qualification')
         .eq('organization_id', key.organizationId)
         .eq('event_id', lead.event_id)
         .maybeSingle()
 
       if (existing) {
+        // A repeat post is not always a retry. A landing page may ask some of
+        // its questions after the enquiry is already saved - answers a patient
+        // would abandon if made to give them before leaving a phone number - and
+        // re-post with the same event_id to attach them. Merging here is what
+        // stops the idempotency check, which exists to protect the row, from
+        // silently discarding them.
+        //
+        // Read-then-write rather than a jsonb || update, because the client
+        // cannot express one. Two submissions racing could drop an answer; one
+        // person filling one form in sequence cannot, and that is the only
+        // caller this path has.
+        if (lead.qualification) {
+          const merged = {
+            ...((existing.qualification as Record<string, string> | null) ?? {}),
+            ...lead.qualification,
+          }
+          await admin
+            .from('leads')
+            .update({ qualification: merged })
+            .eq('id', existing.id)
+            .eq('organization_id', key.organizationId)
+        }
         return NextResponse.json({ ok: true, lead_id: existing.id, deduplicated: true })
       }
     }

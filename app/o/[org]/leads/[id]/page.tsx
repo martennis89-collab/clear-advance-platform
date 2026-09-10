@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
@@ -70,6 +71,24 @@ export default async function LeadDetailPage({
   const saleDateMax = utcIsoToZonedLocalInput(new Date().toISOString(), tz) ?? undefined
   const campaign = [lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ')
 
+  /*
+   * Answers the landing page collected, if it collected any.
+   *
+   * Rendered generically on purpose. The platform does not model any one
+   * client's questionnaire, so the key is humanised rather than translated and
+   * the value is shown as the page stored it - which is why the landing page
+   * stores the label a visitor read rather than an option code.
+   *
+   * `quiz_score` is dropped: it is a routing number for `priority`, and showing
+   * a bare figure next to a patient invites it being read as an assessment of
+   * them.
+   */
+  const qualification = Object.entries(
+    (lead.qualification ?? {}) as Record<string, string>,
+  ).filter(([key]) => key !== 'quiz_score' && key !== 'quiz_source')
+  const humanise = (key: string) =>
+    key.replace(/_/g, ' ').replace(/^./, (character) => character.toUpperCase())
+
   return (
     <section className="flex flex-col gap-8">
       <div>
@@ -109,6 +128,26 @@ export default async function LeadDetailPage({
               <dd>{lead.consent_marketing ? t('Да', 'Yes') : t('Не', 'No')}</dd>
             </dl>
           </div>
+
+          {qualification.length > 0 && (
+            <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+              <h2 className="text-sm font-medium">{t('Отговори от формата', 'Form answers')}</h2>
+              <dl className="mt-3 grid grid-cols-[12rem_1fr] gap-y-2 text-sm">
+                {qualification.map(([key, value]) => (
+                  <Fragment key={key}>
+                    <dt className="text-[var(--color-muted)]">{humanise(key)}</dt>
+                    <dd className="break-words">{value}</dd>
+                  </Fragment>
+                ))}
+              </dl>
+              <p className="mt-3 text-xs text-[var(--color-muted)]">
+                {t(
+                  'Дадени доброволно от пациента. Не се изпращат към рекламни платформи.',
+                  'Given voluntarily by the patient. Never sent to ad platforms.',
+                )}
+              </p>
+            </div>
+          )}
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
             <h2 className="text-sm font-medium">{t('Часове', 'Appointments')}</h2>

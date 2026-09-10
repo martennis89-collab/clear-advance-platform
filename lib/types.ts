@@ -69,6 +69,8 @@ export interface Lead {
   gbraid: string | null
   fbp: string | null
   fbc: string | null
+  /** Landing-page quiz answers. Clinic context only - never sent onward. */
+  qualification: Record<string, string> | null
 }
 
 export interface LeadStatusHistory {
