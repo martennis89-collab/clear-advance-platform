@@ -89,7 +89,7 @@ send back.
 ## Commands
 
 ```bash
-npm run dev            # Next dev server on :3000
+npm run dev            # Next dev server on :3100
 npx supabase start     # local Postgres + Auth (Docker)
 npm run db:reset       # re-apply migrations + seed to the local database
 npm run user:create    # create a user (see scripts/create-user.mjs)

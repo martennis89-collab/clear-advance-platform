@@ -47,7 +47,7 @@ authenticated. Raw client IP and user agent are not stored.
 ## Sending a lead
 
 ```bash
-curl -X POST http://localhost:3000/api/v1/leads \
+curl -X POST http://localhost:3100/api/v1/leads \
   -H "Authorization: Bearer ca_sk_..." \
   -H "Content-Type: application/json" \
   -d '{"name":"Maria","phone":"0888123456","consent_privacy":true,"event_id":"ld-1"}'
@@ -88,7 +88,7 @@ select vault.create_secret('<DISPATCH_SECRET>', 'clear_advance_dispatch_secret')
 ```
 
 Locally the URL must be reachable from inside the database container, so use
-`http://host.docker.internal:3000/api/v1/dispatch` — `app.dispatch_from_cron()`
+`http://host.docker.internal:3100/api/v1/dispatch` — `app.dispatch_from_cron()`
 allows that host specifically and otherwise insists on HTTPS.
 
 Check it took:
