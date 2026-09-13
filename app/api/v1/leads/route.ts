@@ -1,6 +1,12 @@
 import { after, NextResponse, type NextRequest } from 'next/server'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { bearerToken, resolveApiKey, touchApiKey } from '@/lib/ingest/apiKeys'
+import {
+  decodeLeadFeedCursor,
+  encodeLeadFeedCursor,
+  leadFeedLimit,
+  validFeedSince,
+} from '@/lib/ingest/leadFeed'
 import { clientIp, rateLimit } from '@/lib/ingest/rateLimit'
 import { notifyNewLead } from '@/lib/notify'
 import { sendLeadConfirmation } from '@/lib/patient-email'
@@ -30,9 +36,95 @@ const PER_KEY_LIMIT = 120
 /** Postgres unique_violation - our (organization_id, event_id) index. */
 const UNIQUE_VIOLATION = '23505'
 
+const FEED_COLUMNS = [
+  'id', 'created_at', 'name', 'phone_e164', 'email',
+  'consent_privacy', 'consent_marketing', 'source', 'status', 'is_test',
+  'source_system', 'source_lead_id', 'landing_page', 'referrer',
+  'first_touch', 'last_touch', 'utm_source', 'utm_medium', 'utm_campaign',
+  'utm_content', 'utm_term', 'campaign_id', 'adset_id', 'ad_id', 'qualification',
+].join(',')
+
 function pick(touch: Touch, key: string): string | null {
   const value = touch[key]
   return typeof value === 'string' && value.length > 0 ? value.slice(0, 300) : null
+}
+
+/**
+ * Tenant-scoped, read-only lead feed for a connected clinic system.
+ *
+ * The same API key used to report Zubite leads resolves the organisation here;
+ * the caller cannot select a tenant. Raw click/match identifiers deliberately
+ * stay in Clear Advance. Zubite gets the human-useful attribution needed for
+ * its lead workspace, while Clear Advance remains the advertising boundary.
+ */
+export async function GET(req: NextRequest) {
+  const ip = clientIp(req.headers)
+  const ipLimit = rateLimit(`lead-feed-ip:${ip}`, 120, WINDOW_SECONDS)
+  if (!ipLimit.allowed) {
+    return NextResponse.json(
+      { ok: false, error: 'rate_limited' },
+      { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSeconds) } },
+    )
+  }
+
+  const token = bearerToken(req.headers.get('authorization'))
+  if (!token) return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+
+  const admin = createSupabaseAdminClient()
+  const key = await resolveApiKey(admin, token)
+  if (!key) return NextResponse.json({ ok: false, error: 'unauthorized' }, { status: 401 })
+
+  const url = new URL(req.url)
+  const rawCursor = url.searchParams.get('cursor')
+  const cursor = decodeLeadFeedCursor(rawCursor)
+  if (rawCursor && !cursor) {
+    return NextResponse.json({ ok: false, error: 'invalid_cursor' }, { status: 400 })
+  }
+  const rawSince = url.searchParams.get('since')
+  const since = validFeedSince(rawSince)
+  if (rawSince && !since) {
+    return NextResponse.json({ ok: false, error: 'invalid_since' }, { status: 400 })
+  }
+
+  const limit = leadFeedLimit(url.searchParams.get('limit'))
+  let query = admin
+    .from('leads')
+    .select(FEED_COLUMNS)
+    .eq('organization_id', key.organizationId)
+    .order('created_at', { ascending: true })
+    .order('id', { ascending: true })
+    .limit(limit + 1)
+
+  if (cursor) {
+    query = query.or(
+      `created_at.gt.${cursor.createdAt},and(created_at.eq.${cursor.createdAt},id.gt.${cursor.id})`,
+    )
+  } else if (since) {
+    query = query.gte('created_at', since)
+  }
+
+  const { data, error } = await query
+  if (error) {
+    console.error('[lead-feed] query failed', {
+      organization: key.organization.slug,
+      code: error.code,
+    })
+    return NextResponse.json({ ok: false, error: 'server_error' }, { status: 500 })
+  }
+
+  const rows = (data ?? []) as unknown as Array<Record<string, unknown> & {
+    id: string
+    created_at: string
+  }>
+  const hasMore = rows.length > limit
+  const leads = rows.slice(0, limit)
+  const last = leads.at(-1)
+  const nextCursor = last
+    ? encodeLeadFeedCursor({ createdAt: last.created_at as string, id: last.id as string })
+    : rawCursor
+
+  await touchApiKey(admin, key.apiKeyId)
+  return NextResponse.json({ ok: true, leads, next_cursor: nextCursor, has_more: hasMore })
 }
 
 export async function POST(req: NextRequest) {
