@@ -11,6 +11,7 @@
     "db:reset": "npx supabase db reset",
     "user:create": "node scripts/create-user.mjs",
     "key:create": "node scripts/create-api-key.mjs",
+    "partner:key": "node scripts/create-partner-key.mjs",
     "verify:isolation": "node scripts/verify-isolation.mjs",
     "verify:ingestion": "node scripts/verify-ingestion.mjs",
     "attribution:purge": "node scripts/purge-attribution.mjs",
