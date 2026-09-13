@@ -62,8 +62,9 @@ here automatically through `POST /api/v1/partner/organizations`. This is a narro
 exception to "self-serve signup" and "client onboarding wizard", not a repeal of
 them. Keep it that narrow:
 
-- Only a partner key (`ca_pk_`, table `partner_keys`) can create an organisation,
-  and it is minted by a platform operator with `npm run partner:key`.
+- Only a partner key (`ca_pk_`, table `partner_keys`) can create an organisation.
+  A platform operator mints it from the console (Partner key, on `/admin`), which
+  revokes the partner's previous keys, or with `npm run partner:key`.
 - A partner reaches only organisations it created, found by its own
   `external_ref`. It can never address an organisation by slug or id, and it can
   never revoke a key an administrator minted by hand.
