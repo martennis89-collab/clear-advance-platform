@@ -1,5 +1,7 @@
 import Link from 'next/link'
+import { PartnerKeyMinter } from '@/components/PartnerKeyMinter'
 import { formatMoney } from '@/lib/money'
+import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Organization } from '@/lib/types'
 
@@ -23,6 +25,16 @@ export default async function AdminPage() {
   // connection anywhere can go live, and the operator should learn that here
   // rather than from a blocked button on someone's client page.
   const { data: retryReady } = await supabase.rpc('commerce_retry_health')
+
+  // partner_keys has no policies, so only the service role can read it. This page
+  // is behind the platform-admin layout, and it shows which partner keys are live
+  // and when each was last used - never the key itself. "Last used" is how an
+  // operator confirms a partner has actually installed the key.
+  const { data: partnerKeys } = await createSupabaseAdminClient()
+    .from('partner_keys')
+    .select('key_prefix, last_used_at, partners!inner(name)')
+    .is('revoked_at', null)
+    .order('created_at', { ascending: false })
 
   // One row per lead, tallied in memory. Honest at one clinic's volume; when it
   // stops being honest this becomes a grouped count in Postgres.
@@ -135,6 +147,33 @@ export default async function AdminPage() {
             ))}
           </tbody>
         </table>
+      </div>
+
+      <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
+        <h2 className="text-sm font-medium">Partner key</h2>
+        <p className="mt-1 text-sm text-[var(--color-muted)]">
+          Lets a partner enrol the clinics it manages automatically. Zubite uses it to create an
+          organisation here for every new clinic. It creates tenants, so it belongs in exactly one
+          place: the partner&apos;s server environment.
+        </p>
+        {partnerKeys && partnerKeys.length > 0 ? (
+          <ul className="mt-3 flex flex-col gap-1 text-sm text-[var(--color-muted)]">
+            {partnerKeys.map((partnerKey) => (
+              <li key={partnerKey.key_prefix}>
+                <code>{partnerKey.key_prefix}…</code>
+                {' · '}
+                {(partnerKey.partners as unknown as { name: string } | null)?.name ?? 'Unknown partner'}
+                {' · '}
+                {partnerKey.last_used_at
+                  ? `last used ${new Date(partnerKey.last_used_at).toLocaleString('en-GB')}`
+                  : 'not used yet'}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-sm text-[var(--color-muted)]">No active partner key.</p>
+        )}
+        <PartnerKeyMinter />
       </div>
     </section>
   )
