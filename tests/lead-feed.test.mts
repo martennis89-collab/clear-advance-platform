@@ -4,6 +4,7 @@ import {
   decodeLeadFeedCursor,
   encodeLeadFeedCursor,
   leadFeedLimit,
+  safeLeadFeedTouch,
   validFeedSince,
 } from '../lib/ingest/leadFeed.ts'
 
@@ -33,4 +34,15 @@ test('lead feed limits remain bounded', () => {
 test('lead feed validates the initial lower bound', () => {
   assert.equal(validFeedSince('2026-09-13T00:00:00+00:00'), '2026-09-13T00:00:00+00:00')
   assert.equal(validFeedSince('yesterday'), null)
+})
+
+test('lead feed returns campaign context but strips advertising identifiers', () => {
+  assert.deepEqual(safeLeadFeedTouch({
+    utm_source: 'google', utm_medium: 'cpc', campaign_id: 'campaign-1',
+    landing_page: '/implants', gclid: 'secret-click', fbclid: 'secret-meta',
+    nested: { unsafe: true },
+  }), {
+    utm_source: 'google', utm_medium: 'cpc', campaign_id: 'campaign-1',
+    landing_page: '/implants',
+  })
 })

@@ -5,6 +5,7 @@ import {
   decodeLeadFeedCursor,
   encodeLeadFeedCursor,
   leadFeedLimit,
+  safeLeadFeedTouch,
   validFeedSince,
 } from '@/lib/ingest/leadFeed'
 import { clientIp, rateLimit } from '@/lib/ingest/rateLimit'
@@ -117,11 +118,17 @@ export async function GET(req: NextRequest) {
     created_at: string
   }>
   const hasMore = rows.length > limit
-  const leads = rows.slice(0, limit)
-  const last = leads.at(-1)
+  const selected = rows.slice(0, limit)
+  const last = selected.at(-1)
   const nextCursor = last
     ? encodeLeadFeedCursor({ createdAt: last.created_at as string, id: last.id as string })
     : rawCursor
+
+  const leads = selected.map((lead) => ({
+    ...lead,
+    first_touch: safeLeadFeedTouch(lead.first_touch),
+    last_touch: safeLeadFeedTouch(lead.last_touch),
+  }))
 
   await touchApiKey(admin, key.apiKeyId)
   return NextResponse.json({ ok: true, leads, next_cursor: nextCursor, has_more: hasMore })
@@ -240,13 +247,31 @@ export async function POST(req: NextRequest) {
   if (error) {
     // The landing page retries on timeout. A retry carries the same event_id, so
     // the second attempt lands here and must return the first lead, not a new one.
-    if (error.code === UNIQUE_VIOLATION && lead.event_id) {
-      const { data: existing } = await admin
-        .from('leads')
-        .select('id, qualification')
-        .eq('organization_id', key.organizationId)
-        .eq('event_id', lead.event_id)
-        .maybeSingle()
+    if (error.code === UNIQUE_VIOLATION) {
+      type ExistingLead = { id: string; qualification: Record<string, string> | null }
+      let existing: ExistingLead | null = null
+      if (lead.event_id) {
+        const result = await admin
+          .from('leads')
+          .select('id, qualification')
+          .eq('organization_id', key.organizationId)
+          .eq('event_id', lead.event_id)
+          .maybeSingle()
+        existing = result.data as ExistingLead | null
+      }
+      // Older Zubite rows predate event_id but already carry this stable
+      // external identity. A retry after a lost response must still recover
+      // their Clear Advance id instead of failing forever on the unique index.
+      if (!existing && sourceSystem && sourceLeadId) {
+        const result = await admin
+          .from('leads')
+          .select('id, qualification')
+          .eq('organization_id', key.organizationId)
+          .eq('source_system', sourceSystem)
+          .eq('source_lead_id', sourceLeadId)
+          .maybeSingle()
+        existing = result.data as ExistingLead | null
+      }
 
       if (existing) {
         // A repeat post is not always a retry. A landing page may ask some of

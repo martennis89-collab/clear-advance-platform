@@ -3,6 +3,22 @@ export type LeadFeedCursor = {
   id: string
 }
 
+const SAFE_TOUCH_KEYS = new Set([
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+  'campaign_id', 'adset_id', 'ad_id', 'landing_page', 'referrer', 'seen_at',
+])
+
+export function safeLeadFeedTouch(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const safe: Record<string, string> = {}
+  for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+    if (SAFE_TOUCH_KEYS.has(key) && typeof raw === 'string' && raw.length > 0) {
+      safe[key] = raw.slice(0, 300)
+    }
+  }
+  return safe
+}
+
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export function encodeLeadFeedCursor(cursor: LeadFeedCursor): string {
