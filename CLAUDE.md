@@ -56,6 +56,22 @@ If a task appears to require something on this list, **stop and ask** rather tha
 building a small version of it. A stub is not a compromise — it is the first 200 lines of
 the thing we said we would not build yet.
 
+**Unlocked 2026-09-13 by Martin: partner provisioning.** Zubite is a Clear Advance
+customer that brings its own clinics, so every clinic created on Zubite is enrolled
+here automatically through `POST /api/v1/partner/organizations`. This is a narrow
+exception to "self-serve signup" and "client onboarding wizard", not a repeal of
+them. Keep it that narrow:
+
+- Only a partner key (`ca_pk_`, table `partner_keys`) can create an organisation,
+  and it is minted by a platform operator with `npm run partner:key`.
+- A partner reaches only organisations it created, found by its own
+  `external_ref`. It can never address an organisation by slug or id, and it can
+  never revoke a key an administrator minted by hand.
+- Organisations are created with fixed settings and no advertising destination.
+  Connecting a Meta pixel or container remains a deliberate act in the console.
+- A partner may not choose any organisation setting, read leads, or manage users.
+  If a partner seems to need more than `external_ref` and `name`, stop and ask.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits
