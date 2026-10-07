@@ -330,6 +330,7 @@ export async function POST(req: NextRequest) {
       email: lead.email,
       utm_source: row.utm_source,
       utm_campaign: row.utm_campaign,
+      qualification: lead.qualification,
     },
   })
 

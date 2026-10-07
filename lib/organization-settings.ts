@@ -24,6 +24,7 @@ export function organizationSettings(form: FormData) {
   const timezone = value('timezone')
   const rawDomain = value('domain')
   const domain = normaliseDomain(rawDomain)
+  const notification_email = value('notification_email')
   const patient_email_from = value('patient_email_from')
   const patient_email_reply_to = value('patient_email_reply_to')
   if (!['lead_generation', 'ecommerce'].includes(client_type)) throw new Error('Choose a client type.')
@@ -47,10 +48,17 @@ export function organizationSettings(form: FormData) {
   if (patient_email_reply_to && !ADDRESS.test(patient_email_reply_to)) {
     throw new Error('Patient reply-to must be a plain email address.')
   }
+  // The column and the sender have existed since 0003; nothing could set it,
+  // so every client had it null and notifyNewLead logged and returned. A
+  // notification nobody receives is worse than none, because it looks like one.
+  if (notification_email && !ADDRESS.test(notification_email)) {
+    throw new Error('New-lead notification must be a plain email address.')
+  }
   return {
     client_type, industry, locale, default_phone_country, currency, timezone,
     // Nullable on purpose: a client can exist before its landing page does.
     domain,
+    notification_email: notification_email || null,
     patient_email_from: patient_email_from || null,
     patient_email_reply_to: patient_email_reply_to || null,
   }

@@ -18,6 +18,14 @@ export function ClientSettingsFields({ org, onTypeChange }: { org?: Organization
         a new domain never means a redeploy.
       </span>
     </label>
+    <label className="grid gap-1 text-sm sm:col-span-2">New-lead notification
+      <input name="notification_email" type="email" defaultValue={org?.notification_email ?? ''} placeholder="reception@diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        Where &quot;you have a new lead&quot; is sent, every time one arrives. Leave empty and no
+        alert is sent at all — which is how a lead sits unrung for a day. Usually a mailbox
+        somebody checks hourly, not the practice&apos;s formal address.
+      </span>
+    </label>
     <label className="grid gap-1 text-sm sm:col-span-2">Patient email sender
       <input name="patient_email_from" defaultValue={org?.patient_email_from ?? ''} placeholder="Diamond Clinic &lt;hello@send.diamondclinic.bg&gt;" className={FIELD}/>
       <span className="text-xs text-[var(--color-muted)]">

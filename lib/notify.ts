@@ -25,7 +25,7 @@ export function escapeHtml(value: string): string {
 
 export async function notifyNewLead(args: {
   organization: Pick<Organization, 'slug' | 'name' | 'notification_email' | 'timezone' | 'locale'>
-  lead: Pick<Lead, 'id' | 'name' | 'phone_e164' | 'email' | 'utm_source' | 'utm_campaign'>
+  lead: Pick<Lead, 'id' | 'name' | 'phone_e164' | 'email' | 'utm_source' | 'utm_campaign' | 'qualification'>
 }): Promise<void> {
   const apiKey = process.env.RESEND_API_KEY
   const from = process.env.NOTIFICATION_FROM_EMAIL
@@ -59,10 +59,41 @@ export async function notifyNewLead(args: {
     )
     .join('')
 
+  /*
+   * Whatever the page asked them, in the alert itself.
+   *
+   * Reception rings from this email; making them open the console first to see
+   * that someone is ready to start in three months defeats the point of
+   * sending it. Keys are humanised rather than translated - the platform does
+   * not model any one client's questionnaire - and the landing page stores the
+   * label the visitor read, so the values arrive readable.
+   *
+   * quiz_score is dropped: it routes priority, and a bare number beside a
+   * patient's name invites being read as a judgement of them.
+   */
+  const answers = Object.entries(
+    (args.lead.qualification ?? {}) as Record<string, string>,
+  ).filter(([key]) => key !== 'quiz_score' && key !== 'quiz_source')
+
+  const answerRows = answers
+    .map(
+      ([key, value]) =>
+        `<tr><td style="padding:4px 12px 4px 0;color:#6b6d68">` +
+        `${escapeHtml(key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase()))}</td>` +
+        `<td style="padding:4px 0"><strong>${escapeHtml(value)}</strong></td></tr>`,
+    )
+    .join('')
+
+  const answerBlock = answers.length
+    ? `<p style="margin-top:16px;font-weight:600">${t('Отговори от формата', 'Form answers')}</p>` +
+      `<table style="border-collapse:collapse">${answerRows}</table>`
+    : ''
+
   const html =
     `<div style="font-family:system-ui,sans-serif;font-size:14px;color:#1b1c1a">` +
     `<p>${t('Ново запитване за', 'New enquiry for')} ${escapeHtml(args.organization.name)}.</p>` +
     `<table style="border-collapse:collapse">${rows}</table>` +
+    answerBlock +
     `<p style="margin-top:16px"><a href="${link}">${t('Отворете запитването', 'Open enquiry')}</a></p>` +
     `<p style="color:#6b6d68;font-size:12px">${t('Свържете се с клиента възможно най-скоро.', 'Contact the customer as soon as possible.')}` +
     `</p>` +
