@@ -552,6 +552,7 @@ migration `0017_commerce_cron.sql`.*
 | `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` | RLS-enforced client | Public. |
 | `SUPABASE_SERVICE_ROLE_KEY` | Bypasses RLS | **Server-only.** Never `NEXT_PUBLIC_`, never imported outside `lib/supabase/admin.ts` (app runtime) or `scripts/env.mjs`. |
 | `RESEND_API_KEY` / `NOTIFICATION_FROM_EMAIL` | Lead/patient email | Empty ⇒ log and carry on. Recipient is `organizations.notification_email`. |
+| `NOTIFICATION_RESEND_API_KEY` | Key owning the platform sender's domain | Optional. A Resend key authorises only its own account's domains, and our sender lives apart from the client domains. Empty ⇒ `RESEND_API_KEY`. |
 | `APP_BASE_URL` | Deep links into a lead | e.g. `https://app.clearadvance.bg`. |
 | `DISPATCH_SECRET` | `POST /api/v1/dispatch` (DB cron, scripts) | Keep **distinct** from `CRON_SECRET`. |
 | `CRON_SECRET` | Vercel Cron `GET` requests | Vercel sends it automatically as `Authorization: Bearer …`. |
@@ -710,8 +711,14 @@ edits and the more advanced Stape path live. Users are added by invitation only.
   being applied to production and had to be run by hand. There is no
   `supabase db push` step in the pipeline yet — check for other un-applied
   migrations and add a pre-deploy check.
-- **`RESEND_API_KEY` is not configured platform-wide**, so every org currently
-  logs `[notify] email not configured` and no lead/patient emails send.
+- **No email sends yet, though the key is now configured.** `RESEND_API_KEY` and
+  `NOTIFICATION_FROM_EMAIL` are set in production, but a Resend key may only send
+  from a domain verified in its own account, and neither sender clears that bar:
+  `diamondclinic.bg` is still `pending` (its `send` CNAME is blocked by a
+  leftover `MX` at the same name, which must be deleted first), and
+  `clearadvance.eu` was registered in a different Resend account - hence
+  `NOTIFICATION_RESEND_API_KEY`. Both senders fail closed, logging and leaving
+  lead capture untouched, so the symptom is silence rather than an error.
 - Per-client landing pages have their own gaps tracked in their own repos (e.g.
   `anton-petev-dental-center/work/MIGRATION.md`).
 
