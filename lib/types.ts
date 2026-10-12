@@ -26,6 +26,8 @@ export interface Organization {
   timezone: string
   status: 'active' | 'paused' | 'archived'
   notification_email: string | null
+  /** Clinic address for the one-off "confirmed lead, call to book" email. Null disables it. */
+  booking_alert_email: string | null
   /** From header for mail to patients. Null disables patient email entirely. */
   patient_email_from: string | null
   patient_email_reply_to: string | null
@@ -71,6 +73,10 @@ export interface Lead {
   fbc: string | null
   /** Landing-page quiz answers. Clinic context only - never sent onward. */
   qualification: Record<string, string> | null
+  /** Note from the qualifying call, shown to the clinic. */
+  booking_note: string | null
+  /** When the clinic was alerted that this lead is ready to book. */
+  clinic_alerted_at: string | null
 }
 
 export interface LeadStatusHistory {

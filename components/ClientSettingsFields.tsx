@@ -26,6 +26,15 @@ export function ClientSettingsFields({ org, onTypeChange }: { org?: Organization
         somebody checks hourly, not the practice&apos;s formal address.
       </span>
     </label>
+    <label className="grid gap-1 text-sm sm:col-span-2">Ready-to-book alert
+      <input name="booking_alert_email" type="email" defaultValue={org?.booking_alert_email ?? ''} placeholder="reception@diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        The clinic&apos;s address. When a lead is first moved to Qualified, this mailbox gets one
+        &quot;confirmed lead, call to book&quot; email. Meant for agencies that ring new leads before the
+        clinic does: the new-lead notification above goes to whoever rings first, this goes to the
+        clinic only once a person has confirmed the patient wants an appointment. Leave empty to send nothing.
+      </span>
+    </label>
     <label className="grid gap-1 text-sm sm:col-span-2">Patient email sender
       <input name="patient_email_from" defaultValue={org?.patient_email_from ?? ''} placeholder="Diamond Clinic &lt;hello@send.diamondclinic.bg&gt;" className={FIELD}/>
       <span className="text-xs text-[var(--color-muted)]">

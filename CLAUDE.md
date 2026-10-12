@@ -73,6 +73,20 @@ them. Keep it that narrow:
 - A partner may not choose any organisation setting, read leads, or manage users.
   If a partner seems to need more than `external_ref` and `name`, stop and ask.
 
+**Unlocked 2026-10-13 by Martin: the "ready to book" clinic alert.** A client may use
+an agency that rings new leads before the clinic does. When a lead is first moved to
+Qualified, the clinic gets one "confirmed lead, call to book" email
+(`lib/booking-alert.ts`). This is a second automation beyond the new-lead email, and it
+is as narrow as that one. Keep it that narrow:
+
+- One fixed trigger (the stage becomes Qualified), one fixed recipient column
+  (`organizations.booking_alert_email`), one fixed email. No other stage, event or
+  recipient, nothing configurable per client, no rules, templates or workflow builder.
+- Sent once per lead (`leads.clinic_alerted_at`). A failed send releases the claim so
+  saving the stage again retries; it never blocks the stage change itself.
+- If a client asks for anything beyond that (another stage, SMS, reminders, a second
+  recipient, per-client wording), **stop and ask** rather than extending it.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits
