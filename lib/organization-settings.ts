@@ -25,6 +25,7 @@ export function organizationSettings(form: FormData) {
   const rawDomain = value('domain')
   const domain = normaliseDomain(rawDomain)
   const notification_email = value('notification_email')
+  const booking_alert_email = value('booking_alert_email')
   const patient_email_from = value('patient_email_from')
   const patient_email_reply_to = value('patient_email_reply_to')
   if (!['lead_generation', 'ecommerce'].includes(client_type)) throw new Error('Choose a client type.')
@@ -54,11 +55,17 @@ export function organizationSettings(form: FormData) {
   if (notification_email && !ADDRESS.test(notification_email)) {
     throw new Error('New-lead notification must be a plain email address.')
   }
+  // The clinic's address for "confirmed lead, call to book". Empty is valid and
+  // means the stage change simply does not email anyone.
+  if (booking_alert_email && !ADDRESS.test(booking_alert_email)) {
+    throw new Error('Ready-to-book alert must be a plain email address.')
+  }
   return {
     client_type, industry, locale, default_phone_country, currency, timezone,
     // Nullable on purpose: a client can exist before its landing page does.
     domain,
     notification_email: notification_email || null,
+    booking_alert_email: booking_alert_email || null,
     patient_email_from: patient_email_from || null,
     patient_email_reply_to: patient_email_reply_to || null,
   }

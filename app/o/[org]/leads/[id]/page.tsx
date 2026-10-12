@@ -126,6 +126,18 @@ export default async function LeadDetailPage({
               <dd className="break-all">{lead.landing_page ?? '—'}</dd>
               <dt className="text-[var(--color-muted)]">{t('Маркетинг съгласие', 'Marketing consent')}</dt>
               <dd>{lead.consent_marketing ? t('Да', 'Yes') : t('Не', 'No')}</dd>
+              {lead.booking_note ? (
+                <>
+                  <dt className="text-[var(--color-muted)]">{t('Бележка от обаждането', 'Note from the call')}</dt>
+                  <dd className="whitespace-pre-wrap break-words">{lead.booking_note}</dd>
+                </>
+              ) : null}
+              {lead.clinic_alerted_at ? (
+                <>
+                  <dt className="text-[var(--color-muted)]">{t('Клиниката е уведомена', 'Clinic alerted')}</dt>
+                  <dd>{date(lead.clinic_alerted_at, tz)}</dd>
+                </>
+              ) : null}
             </dl>
           </div>
 
@@ -343,6 +355,17 @@ export default async function LeadDetailPage({
               <input type="hidden" name="org" value={org} />
               <input type="hidden" name="lead_id" value={lead.id} />
               <input type="hidden" name="status" value={suggested} />
+              {suggested === 'qualified' ? (
+                <label className="mb-2 block text-xs text-[var(--color-muted)]">
+                  {t('Бележка от обаждането (влиза в имейла към клиниката)', 'Note from the call (included in the clinic email)')}
+                  <textarea
+                    name="booking_note"
+                    rows={3}
+                    maxLength={1000}
+                    className="mt-1 w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                  />
+                </label>
+              ) : null}
               <button
                 type="submit"
                 className="w-full rounded bg-[var(--color-accent)] px-3 py-2 text-sm font-medium text-white"
@@ -369,6 +392,15 @@ export default async function LeadDetailPage({
                     </option>
                   ))}
                 </select>
+              </label>
+              <label className="text-xs text-[var(--color-muted)]">
+                {t('Бележка от обаждането — използва се при „Квалифициран“', 'Note from the call — used when the stage is Qualified')}
+                <textarea
+                  name="booking_note"
+                  rows={2}
+                  maxLength={1000}
+                  className="mt-1 w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                />
               </label>
               <button
                 type="submit"

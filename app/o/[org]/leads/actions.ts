@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { requireOrgOperator } from '@/lib/auth'
+import { alertClinicIfReady, type AlertStore } from '@/lib/booking-alert'
 import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { parseAmountToMinor } from '@/lib/money'
@@ -26,10 +27,51 @@ function refresh(orgSlug: string, leadId?: string) {
   if (leadId) revalidatePath(`/o/${orgSlug}/leads/${leadId}`)
 }
 
+/**
+ * The "ready to book" alert's storage, on the service-role client.
+ *
+ * Service role because the claim must not depend on the caller: whoever moves the
+ * lead, the marker is set once, and a clinic user cannot clear it to be mailed
+ * again. Every query is still scoped to the organisation the guard resolved.
+ */
+function alertStore(): AlertStore {
+  const admin = createSupabaseAdminClient()
+  return {
+    async claim(leadId, organizationId) {
+      // Atomic first-one-wins: matches only while the lead is still Qualified and
+      // has never been alerted, so two quick saves cannot both send.
+      const { data, error } = await admin
+        .from('leads')
+        .update({ clinic_alerted_at: new Date().toISOString() })
+        .eq('id', leadId)
+        .eq('organization_id', organizationId)
+        .eq('status', 'qualified')
+        .is('clinic_alerted_at', null)
+        .select('id, name, phone_e164, email, qualification')
+        .maybeSingle()
+      if (error) {
+        // Also what a database without migration 0029 returns: no alert, no crash.
+        console.error('[booking-alert] claim failed', { lead: leadId, code: error.code })
+        return null
+      }
+      return data
+    },
+    async release(leadId, organizationId) {
+      const { error } = await admin
+        .from('leads')
+        .update({ clinic_alerted_at: null })
+        .eq('id', leadId)
+        .eq('organization_id', organizationId)
+      if (error) console.error('[booking-alert] release failed', { lead: leadId })
+    },
+  }
+}
+
 export async function updateLeadStatus(formData: FormData) {
   const orgSlug = String(formData.get('org') ?? '')
   const leadId = String(formData.get('lead_id') ?? '')
   const status = formData.get('status')
+  const note = String(formData.get('booking_note') ?? '').trim().slice(0, 1000) || null
 
   if (!isLeadStatus(status)) throw new Error('invalid_status')
 
@@ -43,6 +85,30 @@ export async function updateLeadStatus(formData: FormData) {
     .eq('organization_id', organization.id)
 
   if (error) throw new Error('status_update_failed')
+
+  if (status === 'qualified') {
+    // A separate write from the stage change, so a problem saving the note can
+    // never undo or block the stage itself.
+    if (note) {
+      const { error: noteError } = await supabase
+        .from('leads')
+        .update({ booking_note: note })
+        .eq('id', leadId)
+        .eq('organization_id', organization.id)
+      if (noteError) console.error('[booking-alert] note not saved', { lead: leadId })
+    }
+
+    // Confirmed by a person: tell the clinic, once. After the response, so a slow
+    // mail provider never makes saving a stage feel slow.
+    after(async () => {
+      try {
+        await alertClinicIfReady({ store: alertStore(), organization, leadId, note })
+      } catch (err) {
+        console.error('[booking-alert] failed', { lead: leadId }, err)
+      }
+    })
+  }
+
   refresh(orgSlug, leadId)
 }
 
