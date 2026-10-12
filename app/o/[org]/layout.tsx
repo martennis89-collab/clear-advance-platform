@@ -19,6 +19,7 @@ export default async function OrgLayout({
         title={organization.name}
         subtitle="Clear Advance"
         signOutLabel={organization.locale === 'en' ? 'Sign out' : 'Изход'}
+        passwordLabel={organization.locale === 'en' ? 'Password' : 'Парола'}
         href={`/o/${organization.slug}`}
         email={session.email}
       />

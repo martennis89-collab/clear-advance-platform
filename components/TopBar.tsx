@@ -8,12 +8,14 @@ export function TopBar({
   href,
   email,
   signOutLabel = 'Sign out',
+  passwordLabel = 'Password',
 }: {
   title: string
   subtitle?: string
   href: string
   email: string | null
   signOutLabel?: string
+  passwordLabel?: string
 }) {
   return (
     <header className="border-b border-[var(--color-line)] bg-[var(--color-panel)]">
@@ -30,6 +32,9 @@ export function TopBar({
           {email ? (
             <span className="text-xs text-[var(--color-muted)]">{email}</span>
           ) : null}
+          <Link href="/account/password" className="text-xs underline underline-offset-4">
+            {passwordLabel}
+          </Link>
           <form action={signOut}>
             <button type="submit" className="text-xs underline underline-offset-4">
               {signOutLabel}
