@@ -79,6 +79,10 @@ export async function createClientLogin(
     password,
     email_confirm: true,
     user_metadata: { full_name: fullName },
+    // The password above is one we generated and a person has just been sent it, so
+    // the first sign-in must replace it. In app_metadata so the person cannot clear
+    // the flag themselves (see lib/password.ts).
+    app_metadata: { must_change_password: true },
   })
 
   if (createError || !created.user) {

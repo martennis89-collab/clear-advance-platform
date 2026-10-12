@@ -21,7 +21,7 @@ export function ClientLoginCreator({ orgSlug }: { orgSlug: string }) {
 
     async function copyCredentials() {
       try {
-        const credentials = `Clear Advance\n${window.location.origin}/login\nEmail: ${email}\nPassword: ${password}`
+        const credentials = `Clear Advance\n${window.location.origin}/login\nEmail: ${email}\nPassword: ${password}\n\nПри първия вход ще те помолим да избереш своя парола.\nYou will be asked to choose your own password when you first sign in.`
         await navigator.clipboard.writeText(credentials)
         setCopyState('copied')
         window.setTimeout(() => setCopyState('idle'), 2000)
@@ -35,6 +35,7 @@ export function ClientLoginCreator({ orgSlug }: { orgSlug: string }) {
         <p className="text-sm font-medium">Client login created</p>
         <p className="mt-1 text-xs text-emerald-900">
           Shown once. Share these details privately; Clear Advance does not retain the password.
+          This is a temporary password: the client is asked to choose their own at first sign-in.
         </p>
         <dl className="mt-3 grid gap-1 text-sm">
           <div className="grid grid-cols-[5rem_1fr] gap-2">

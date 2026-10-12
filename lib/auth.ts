@@ -1,4 +1,5 @@
 import { notFound, redirect } from 'next/navigation'
+import { needsPasswordChange } from '@/lib/password'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Organization, OrgRole, Profile } from '@/lib/types'
 
@@ -14,6 +15,20 @@ export interface SessionUser {
   id: string
   email: string | null
   profile: Profile | null
+  /** A login we generated whose first-use password has not been replaced yet. */
+  mustChangePassword: boolean
+}
+
+/** Where a login still on its generated password is sent before it can do anything else. */
+export const CHANGE_PASSWORD_PATH = '/account/password?required=1'
+
+/**
+ * Part of the route guards, so the same UX-not-isolation caveat applies: this
+ * stops a person wandering the dashboard on a password we generated, it is not
+ * what protects the data.
+ */
+function requirePasswordChosen(session: SessionUser): void {
+  if (session.mustChangePassword) redirect(CHANGE_PASSWORD_PATH)
 }
 
 export async function getSessionUser(): Promise<SessionUser | null> {
@@ -30,12 +45,18 @@ export async function getSessionUser(): Promise<SessionUser | null> {
     .eq('id', user.id)
     .maybeSingle()
 
-  return { id: user.id, email: user.email ?? null, profile: (profile as Profile) ?? null }
+  return {
+    id: user.id,
+    email: user.email ?? null,
+    profile: (profile as Profile) ?? null,
+    mustChangePassword: needsPasswordChange(user.app_metadata),
+  }
 }
 
 export async function requirePlatformAdmin(): Promise<SessionUser> {
   const session = await getSessionUser()
   if (!session) redirect('/login?next=/admin')
+  requirePasswordChosen(session)
   // A clinic user asking for /admin gets a 404, not a "forbidden" - there is no
   // reason to confirm that a platform console exists.
   if (!session.profile?.is_platform_admin) notFound()
@@ -64,6 +85,7 @@ export function canManageOrg({
 export async function requireOrgMember(slug: string): Promise<OrgContext> {
   const session = await getSessionUser()
   if (!session) redirect(`/login?next=/o/${encodeURIComponent(slug)}`)
+  requirePasswordChosen(session)
 
   const supabase = await createSupabaseServerClient()
 
@@ -110,4 +132,17 @@ export async function landingPathFor(session: SessionUser): Promise<string> {
 
   const slug = data?.[0]?.slug
   return slug ? `/o/${slug}` : '/no-access'
+}
+
+/**
+ * Language for pages that sit outside any one organisation (the account page).
+ * Platform operators use the English console; a client sees their own clinic's
+ * language, which RLS already limits to organisations they belong to.
+ */
+export async function localeFor(session: SessionUser): Promise<'bg' | 'en'> {
+  if (session.profile?.is_platform_admin) return 'en'
+
+  const supabase = await createSupabaseServerClient()
+  const { data } = await supabase.from('organizations').select('locale').order('name').limit(1)
+  return data?.[0]?.locale === 'en' ? 'en' : 'bg'
 }
