@@ -4,6 +4,7 @@ import {
   buildMetaBody,
   metaAcceptedEvents,
   metaEndpoint,
+  metaError,
 } from '@/lib/delivery/meta'
 import { decryptSecret } from '@/lib/crypto'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
@@ -326,6 +327,18 @@ async function sendToMeta(
   let transient = response.status === 429 || response.status >= 500
   let code: number | undefined
   try { const detail = JSON.parse(responseBody)?.error; transient ||= detail?.is_transient === true; code = detail?.code } catch { /* status is sufficient */ }
+  // Logged, not stored. Meta's own text names the field it rejected, which is
+  // the difference between "check your payload" and "event_source_url is a
+  // domain Meta has blocked" -- a question that otherwise costs an hour in
+  // Events Manager. It stays out of last_error because that is readable by
+  // anyone who can see the client's workspace and the message can echo customer
+  // fields; the server log is access-controlled and short-lived. Scrubbed and
+  // bounded for the same reason.
+  console.error('[dispatch] Meta rejected event', {
+    pixel: integration.meta_pixel_id,
+    status: response.status,
+    detail: scrub(metaError(response.status, responseBody)).slice(0, 300),
+  })
   // Provider messages can echo customer fields or credentials. Store a safe code.
   return { ok: false, error: `Meta rejected event (HTTP ${response.status}${typeof code === 'number' ? `, code ${code}` : ''}). Check destination credentials and payload in Test Events.`, permanent: !transient }
 }
