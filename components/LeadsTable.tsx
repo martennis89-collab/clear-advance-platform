@@ -12,6 +12,7 @@ const COPY = {
     phone: 'Телефон',
     email: 'Имейл',
     campaign: 'Кампания',
+    direct: 'Директно',
     stage: 'Етап',
     intlLocale: 'bg-BG',
   },
@@ -22,6 +23,7 @@ const COPY = {
     phone: 'Phone',
     email: 'Email',
     campaign: 'Campaign',
+    direct: 'Direct',
     stage: 'Stage',
     intlLocale: 'en-GB',
   },
@@ -93,7 +95,7 @@ export function LeadsTable({
               </td>
               <td className="px-4 py-3">{lead.email ?? '—'}</td>
               <td className="px-4 py-3 text-[var(--color-muted)]">
-                {[lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ') || '—'}
+                {[lead.utm_source, lead.utm_campaign].filter(Boolean).join(' · ') || copy.direct}
               </td>
               <td className="px-4 py-3">
                 <StatusBadge status={lead.status} locale={locale} />

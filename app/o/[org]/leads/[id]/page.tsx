@@ -121,7 +121,7 @@ export default async function LeadDetailPage({
               <dt className="text-[var(--color-muted)]">{t('Имейл', 'Email')}</dt>
               <dd className="break-all">{lead.email ?? '—'}</dd>
               <dt className="text-[var(--color-muted)]">{t('Кампания', 'Campaign')}</dt>
-              <dd>{campaign || '—'}</dd>
+              <dd>{campaign || t('Директно', 'Direct')}</dd>
               <dt className="text-[var(--color-muted)]">{t('Страница', 'Page')}</dt>
               <dd className="break-all">{lead.landing_page ?? '—'}</dd>
               <dt className="text-[var(--color-muted)]">{t('Маркетинг съгласие', 'Marketing consent')}</dt>
