@@ -4,6 +4,7 @@ import { ClientSettingsForm, CommerceConnectionForm, type CommerceConnectionView
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { LeadsTable } from '@/components/LeadsTable'
+import { summariseDeliveries } from '@/lib/delivery/health'
 import { EVENT_LABEL_EN, EVENT_SEQUENCE } from '@/lib/events'
 import { formatMoney } from '@/lib/money'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -67,7 +68,7 @@ export default async function AdminClientPage({
       .eq('organization_id', org.id),
     supabase
       .from('event_deliveries')
-      .select('status, delivered_at, last_error')
+      .select('status, delivered_at, last_error, permanent_failure')
       .eq('organization_id', org.id),
     supabase
       .from('leads')
@@ -92,21 +93,8 @@ export default async function AdminClientPage({
   // not charts - this is a readiness check, not reporting.
   // Tracking health, from our own delivery record rather than a vendor's status
   // page: how much of what we recorded actually reached the client's container.
-  const delivery = { delivered: 0, pending: 0, failed: 0, skipped: 0 }
-  let lastDeliveredAt: string | null = null
-  let lastError: string | null = null
-  for (const row of deliveryRows ?? []) {
-    if (row.status === 'delivered') {
-      delivery.delivered += 1
-      if (!lastDeliveredAt || (row.delivered_at ?? '') > lastDeliveredAt) {
-        lastDeliveredAt = row.delivered_at
-      }
-    } else if (row.status === 'pending') delivery.pending += 1
-    else if (row.status === 'failed') {
-      delivery.failed += 1
-      lastError = row.last_error ?? lastError
-    } else delivery.skipped += 1
-  }
+  const delivery = summariseDeliveries(deliveryRows ?? [])
+  const { lastDeliveredAt, lastError, lastUnsendableError } = delivery
 
   const signal = new Map<string, { count: number; valueMinor: number }>()
   for (const event of (eventRows ?? []) as Pick<
@@ -235,6 +223,12 @@ export default async function AdminClientPage({
               <dd className="tabular-nums">{delivery.pending}</dd>
               <dt className="text-[var(--color-muted)]">Failed</dt>
               <dd className="tabular-nums">{delivery.failed}</dd>
+              {delivery.unsendable > 0 ? (
+                <>
+                  <dt className="text-[var(--color-muted)]">Can no longer be sent</dt>
+                  <dd className="tabular-nums">{delivery.unsendable}</dd>
+                </>
+              ) : null}
               <dt className="text-[var(--color-muted)]">Not sent (no consent)</dt>
               <dd className="tabular-nums">{delivery.skipped}</dd>
               <dt className="text-[var(--color-muted)]">Last delivered</dt>
@@ -262,6 +256,8 @@ export default async function AdminClientPage({
             {lastError ? (
               <div className="mt-3">
                 <p className="text-xs text-red-700">Last error: {lastError}</p>
+                {/* `retryFailedDeliveries` skips permanent failures, so offering
+                    the button for one is a button that does nothing. */}
                 <form action={retryFailedDeliveries} className="mt-3">
                   <input type="hidden" name="org" value={org.slug} />
                   <button
@@ -272,6 +268,13 @@ export default async function AdminClientPage({
                   </button>
                 </form>
               </div>
+            ) : null}
+            {lastUnsendableError ? (
+              <p className="mt-3 text-xs text-[var(--color-muted)]">
+                {delivery.unsendable === 1 ? 'One conversion was' : `${delivery.unsendable} conversions were`}{' '}
+                never accepted and can no longer be sent. Nothing retries them; the
+                revenue stays recorded here either way. Last error: {lastUnsendableError}
+              </p>
             ) : null}
           </>
         )}
