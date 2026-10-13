@@ -27,6 +27,25 @@ export interface BookingAlertMail {
 
 const humanise = (key: string) => key.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
 
+// The lead page humanises keys ("quiz_result" -> "Quiz result") because Clear Advance only
+// accepts ASCII keys. A Bulgarian-speaking clinic reading an email should not see
+// English labels, so the ones the Anton Petev landing page sends are translated here.
+const BG_LABELS: Record<string, string> = {
+  city: 'Град',
+  funnel: 'Откъде идва запитването',
+  audience: 'За кого',
+  form_page: 'Страница на формата',
+  quiz_result: 'Резултат от теста',
+  quiz_points: 'Точки от теста',
+}
+
+function answerLabel(key: string, en: boolean): string {
+  const question = /^question_(\d+)$/.exec(key)
+  if (question) return en ? `Question ${question[1]}` : `Въпрос ${question[1]}`
+  if (!en && BG_LABELS[key]) return BG_LABELS[key]
+  return humanise(key)
+}
+
 export function buildBookingAlert(args: {
   organization: Pick<Organization, 'slug' | 'name' | 'locale'>
   lead: LeadForAlert
@@ -46,13 +65,11 @@ export function buildBookingAlert(args: {
 
   // Same exclusions as the new-lead email: quiz_score routes priority and a bare
   // number beside a patient's name invites being read as a judgement of them.
-  const answers = Object.entries((lead.qualification ?? {}) as Record<string, string>).filter(
-    ([key]) => key !== 'quiz_score' && key !== 'quiz_source',
+  const answers: Array<[string, string]> = Object.entries(
+    (lead.qualification ?? {}) as Record<string, string>,
   )
-
-  const line = (label: string, value: string) =>
-    `<tr><td style="padding:4px 12px 4px 0;color:#6b6d68">${escapeHtml(label)}</td>` +
-    `<td style="padding:4px 0"><strong>${escapeHtml(value)}</strong></td></tr>`
+    .filter(([key]) => key !== 'quiz_score' && key !== 'quiz_source')
+    .map(([key, value]): [string, string] => [answerLabel(key, en), value])
 
   const heading = t('Потвърден лийд — готов да запази час', 'Confirmed lead — ready to book')
   const intro = t(
@@ -67,21 +84,32 @@ export function buildBookingAlert(args: {
     'Once the appointment is arranged, mark the lead “Booked” in Clear Advance.',
   )
 
+  // One "Label: value" line per field, with a literal colon and space between them.
+  // A table with padding-based gaps depends on the reader's mail client honouring
+  // that padding; when one does not, label and value run together ("ИмеMartin").
+  // Plain text separated by real characters reads correctly everywhere.
+  const e = escapeHtml
+  const lines = (items: Array<[string, string]>) =>
+    items
+      .map(([k, v]) => `<span style="color:#6b6d68">${e(k)}:</span> <strong>${e(v)}</strong>`)
+      .join('<br>')
+
+  const font = "font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.55;color:#1b1c1a"
   const html =
-    `<div style="font-family:system-ui,sans-serif;font-size:14px;color:#1b1c1a">` +
-    `<p style="font-size:16px;font-weight:600;margin:0 0 8px">${escapeHtml(heading)}</p>` +
-    `<p style="margin:0 0 12px">${escapeHtml(intro)}</p>` +
-    `<table style="border-collapse:collapse">${rows.map(([k, v]) => line(k, v)).join('')}</table>` +
+    `<div lang="${en ? 'en' : 'bg'}" style="${font};max-width:560px">` +
+    `<p style="font-size:17px;font-weight:bold;margin:0 0 10px">${e(heading)}</p>` +
+    `<p style="margin:0 0 14px">${e(intro)}</p>` +
+    `<p style="margin:0">${lines(rows)}</p>` +
     (note
-      ? `<p style="margin:16px 0 4px;font-weight:600">${escapeHtml(noteHeading)}</p>` +
-        `<p style="margin:0;white-space:pre-wrap">${escapeHtml(note)}</p>`
+      ? `<p style="margin:16px 0 4px;font-weight:bold">${e(noteHeading)}</p>` +
+        `<p style="margin:0;white-space:pre-wrap">${e(note)}</p>`
       : '') +
     (answers.length
-      ? `<p style="margin:16px 0 4px;font-weight:600">${escapeHtml(answersHeading)}</p>` +
-        `<table style="border-collapse:collapse">${answers.map(([k, v]) => line(humanise(k), v)).join('')}</table>`
+      ? `<p style="margin:16px 0 4px;font-weight:bold">${e(answersHeading)}</p>` +
+        `<p style="margin:0">${lines(answers)}</p>`
       : '') +
-    `<p style="margin-top:16px"><a href="${escapeHtml(link)}">${escapeHtml(openLabel)}</a></p>` +
-    `<p style="color:#6b6d68;font-size:12px">${escapeHtml(next)}</p>` +
+    `<p style="margin:16px 0 0"><a href="${e(link)}">${e(openLabel)}</a></p>` +
+    `<p style="margin:12px 0 0;color:#6b6d68;font-size:13px">${e(next)}</p>` +
     `</div>`
 
   const text = [
@@ -91,7 +119,7 @@ export function buildBookingAlert(args: {
     '',
     ...rows.map(([k, v]) => `${k}: ${v}`),
     ...(note ? ['', `${noteHeading}:`, note] : []),
-    ...(answers.length ? ['', `${answersHeading}:`, ...answers.map(([k, v]) => `${humanise(k)}: ${v}`)] : []),
+    ...(answers.length ? ['', `${answersHeading}:`, ...answers.map(([k, v]) => `${k}: ${v}`)] : []),
     '',
     `${openLabel}: ${link}`,
     '',
