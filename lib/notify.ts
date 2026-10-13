@@ -27,7 +27,21 @@ export async function notifyNewLead(args: {
   organization: Pick<Organization, 'slug' | 'name' | 'notification_email' | 'timezone' | 'locale'>
   lead: Pick<Lead, 'id' | 'name' | 'phone_e164' | 'email' | 'utm_source' | 'utm_campaign' | 'qualification'>
 }): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY
+  /*
+   * The platform's own sender, and deliberately its own credential.
+   *
+   * A Resend key authorises only the domains inside its own account, and the
+   * two senders here point at different ones: the clinic's confirmation to the
+   * patient goes from the clinic's domain, while this alert goes from ours.
+   * Holding both in one account means one domain slot per client plus one for
+   * us, which the plan does not stretch to - so `clearadvance.eu` lives apart
+   * from the client domains and needs the key that owns it.
+   *
+   * Falls back to the single key, so a one-account setup still works with
+   * nothing extra set, and `||` rather than `??` so an empty variable falls
+   * through instead of authorising nothing.
+   */
+  const apiKey = process.env.NOTIFICATION_RESEND_API_KEY || process.env.RESEND_API_KEY
   const from = process.env.NOTIFICATION_FROM_EMAIL
   const to = args.organization.notification_email
 
