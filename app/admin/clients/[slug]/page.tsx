@@ -120,6 +120,25 @@ export default async function AdminClientPage({
         <p className="text-sm text-[var(--color-muted)]">
           {org.domain ?? 'no domain set'} · {org.currency} · {org.timezone}
         </p>
+        {/*
+          The console configures a client; its leads live in the client's own
+          dashboard. Without this link the only way there is typing the address,
+          which left stages, call notes and appointments invisible from here.
+        */}
+        <div className="mt-3 flex flex-wrap gap-2 text-sm">
+          <Link
+            href={`/o/${org.slug}/leads`}
+            className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-1.5"
+          >
+            Leads: stage, call notes, appointments →
+          </Link>
+          <Link
+            href={`/o/${org.slug}`}
+            className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-1.5"
+          >
+            Client dashboard →
+          </Link>
+        </div>
       </div>
 
       <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5"><ClientSettingsForm org={org}/></div>

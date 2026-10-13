@@ -182,3 +182,30 @@ test('the ready-to-book address is optional and must be a plain address', () => 
   assert.throws(() => organizationSettings(settingsForm({ booking_alert_email: 'not-an-address' })))
   assert.throws(() => organizationSettings(settingsForm({ booking_alert_email: 'Name <a@b.bg>' })))
 })
+
+test('fields are plain "Label: value" lines, not a table that can lose its spacing', () => {
+  const mail = buildBookingAlert({ organization: org, lead, note: null, baseUrl: 'https://x.test' })
+  assert.ok(!mail.html.includes('<table'))
+  // A literal colon and space sit between every label and its value.
+  assert.match(mail.html, /Телефон:<\/span> <strong>\+359888123456<\/strong>/)
+  assert.match(mail.html, /Име:<\/span> <strong>Мария Иванова<\/strong>/)
+  assert.ok(mail.html.includes('<br>'))
+})
+
+test('a Bulgarian clinic sees Bulgarian labels for the form answers', () => {
+  const mail = buildBookingAlert({
+    organization: org,
+    lead: { ...lead, qualification: { city: 'Хасково', audience: 'За себе си', form_page: 'quiz.antonpetev.com/', funnel: 'Тест (въпросник)', quiz_result: 'B — среден риск', question_2: 'Кървят ли венците? → Понякога' } },
+    note: null,
+    baseUrl: 'https://x.test',
+  })
+  for (const label of ['Град:', 'За кого:', 'Страница на формата:', 'Откъде идва запитването:', 'Резултат от теста:', 'Въпрос 2:']) {
+    assert.ok(mail.text.includes(label), label)
+  }
+  assert.ok(!/City|Funnel|Audience/.test(mail.text))
+})
+
+test('an unknown answer key still gets a readable label', () => {
+  const mail = buildBookingAlert({ organization: org, lead: { ...lead, qualification: { preferred_time: 'Следобед' } }, note: null, baseUrl: 'https://x.test' })
+  assert.ok(mail.text.includes('Preferred time: Следобед'))
+})
