@@ -31,6 +31,9 @@ export interface Organization {
   /** From header for mail to patients. Null disables patient email entirely. */
   patient_email_from: string | null
   patient_email_reply_to: string | null
+  /** Set when a partner (Zubite) created this client and still holds its own key for it. */
+  managed_by_partner_id: string | null
+  external_ref: string | null
   created_at: string
 }
 

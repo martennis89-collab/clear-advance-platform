@@ -12,6 +12,7 @@ import type { Lead, Organization, TrackingEvent } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 import { ClientLoginCreator } from '@/components/ClientLoginCreator'
+import { DeleteClientPanel } from '@/components/DeleteClientPanel'
 import { TestDataPanel } from '@/components/TestDataPanel'
 import {
   dispatchPendingDeliveries,
@@ -55,6 +56,8 @@ export default async function AdminClientPage({
     { count: testLeadCount },
     { count: testOrderCount },
     { data: integration },
+    { count: leadCount },
+    { count: orderCount },
   ] = await Promise.all([
     supabase
       .from('leads')
@@ -87,6 +90,17 @@ export default async function AdminClientPage({
       )
       .eq('organization_id', org.id)
       .maybeSingle(),
+    // Whole-client totals for the delete panel. `leads` above is capped at 200
+    // for the table; a number that said "200 leads" for a client with 900 would
+    // understate exactly the thing someone is about to destroy.
+    supabase
+      .from('leads')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', org.id),
+    supabase
+      .from('commerce_orders')
+      .select('id', { count: 'exact', head: true })
+      .eq('organization_id', org.id),
   ])
 
   // What we will be able to send to Meta and Google once V0.6 exists. Counts,
@@ -333,6 +347,15 @@ export default async function AdminClientPage({
 
       <LeadsTable leads={(leads ?? []) as Lead[]} timezone={org.timezone} />
       </>}
+
+      <DeleteClientPanel
+        orgSlug={org.slug}
+        orgName={org.name}
+        leads={leadCount ?? 0}
+        orders={orderCount ?? 0}
+        ecommerce={org.client_type === 'ecommerce'}
+        managedByPartner={org.managed_by_partner_id !== null}
+      />
     </section>
   )
 }
