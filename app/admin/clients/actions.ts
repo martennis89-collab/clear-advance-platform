@@ -499,3 +499,67 @@ export async function eraseLead(
   // of the person we were just asked to forget.
   redirect(`/o/${slug}/leads?erased=1`)
 }
+
+/**
+ * Delete a client and everything it owns: leads, sales, appointments, conversion
+ * events and their deliveries, orders, connections, the advertising destination,
+ * API keys and logins. Irreversible.
+ *
+ * What it cannot do is reach outside this database. Conversions already accepted
+ * by Meta stay with Meta, and a landing page or shop still holding this client's
+ * key will start getting 401s. The panel says so before anyone confirms.
+ *
+ * The confirmation is the slug, as with test data, and the database checks it
+ * again against the organisation id, so a stale page cannot delete the wrong
+ * client. The delete itself is one transaction: it removes everything or nothing.
+ */
+export async function deleteClient(
+  _previous: { error?: string } | null,
+  formData: FormData,
+): Promise<{ error?: string }> {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  if (text(formData, 'confirm') !== slug) return { error: `Type ${slug} to confirm.` }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) return { error: 'Unknown organisation.' }
+
+  const { data, error } = await supabase.rpc('delete_client', { p_org: org.id, p_slug: slug })
+  if (error) {
+    // 23503 is a foreign key refusing the delete: a table was added that this
+    // function has not been taught about. Nothing was removed.
+    if (error.code === '23503') {
+      return {
+        error:
+          'This client has data the delete does not know how to remove yet. Nothing was deleted.',
+      }
+    }
+    return { error: error.message }
+  }
+
+  // The client is gone. The database has told us which logins existed only for
+  // it. One that cannot be removed now is not a reason to pretend otherwise, so
+  // count the failures and say so on the next page.
+  const row = Array.isArray(data) ? data[0] : data
+  const orphaned: string[] = row?.orphaned_user_ids ?? []
+  const admin = createSupabaseAdminClient()
+  let loginsKept = 0
+  for (const id of orphaned) {
+    const { error: deleteError } = await admin.auth.admin.deleteUser(id)
+    if (deleteError) loginsKept += 1
+  }
+
+  // Slug and counts only - never a name, email or lead.
+  console.info('[admin] deleted client', { slug, logins: orphaned.length, loginsKept })
+
+  revalidatePath('/admin')
+  const notice = new URLSearchParams({ deleted: slug })
+  if (loginsKept > 0) notice.set('logins_kept', String(loginsKept))
+  redirect(`/admin?${notice.toString()}`)
+}

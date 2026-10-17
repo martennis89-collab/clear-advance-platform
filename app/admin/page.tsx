@@ -13,7 +13,12 @@ export const dynamic = 'force-dynamic'
  * Spend, appointments, sales, revenue, ROAS and tracking health are columns in
  * ARCHITECTURE.md, not here. They arrive with the versions that own them.
  */
-export default async function AdminPage() {
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ deleted?: string; logins_kept?: string }>
+}) {
+  const { deleted, logins_kept } = await searchParams
   const supabase = await createSupabaseServerClient()
 
   const { data: organizations } = await supabase
@@ -68,8 +73,22 @@ export default async function AdminPage() {
     (integrationRows ?? []).map((integration) => [integration.organization_id, integration]),
   )
 
+  // Reflected from the URL, so only ever shown if it is shaped like a slug and
+  // the count is a plain number: this is a notice, not a place for arbitrary text.
+  const deletedSlug = deleted && /^[a-z0-9][a-z0-9-]{0,46}[a-z0-9]$/.test(deleted) ? deleted : null
+  const loginsKept = /^\d{1,3}$/.test(logins_kept ?? '') ? Number(logins_kept) : 0
+
   return (
     <section className="flex flex-col gap-6">
+      {deletedSlug ? (
+        <p className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-3 text-sm">
+          Deleted <code>{deletedSlug}</code>, with everything it owned. Conversions Meta had
+          already accepted are not retracted by this — that is a separate request to Meta.
+          {loginsKept > 0
+            ? ` ${loginsKept} login${loginsKept === 1 ? '' : 's'} for this client could not be removed and still exist; remove ${loginsKept === 1 ? 'it' : 'them'} in the Supabase dashboard.`
+            : ''}
+        </p>
+      ) : null}
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-lg font-medium tracking-tight">Clients</h1>
