@@ -7,10 +7,12 @@ import { utcIsoToZonedLocalInput } from '@/lib/datetime'
 import { formatMoney, sumMinor } from '@/lib/money'
 import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, STATUS_EN, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
-import type { Appointment, Lead, LeadStatusHistory, Sale } from '@/lib/types'
+import type { Appointment, Lead, LeadNote, LeadStatusHistory, Sale } from '@/lib/types'
 import { LeadEraser } from '@/components/LeadEraser'
 import {
+  addLeadNote,
   createAppointment,
+  deleteLeadNote,
   recordSale,
   updateAppointmentStatus,
   updateLeadStatus,
@@ -61,6 +63,28 @@ export default async function LeadDetailPage({
         .eq('lead_id', lead.id)
         .order('occurred_at', { ascending: false }),
     ])
+
+  // The agency's own working notes. Only a platform admin is shown them (RLS
+  // enforces it too), so for a clinic user this is never even queried.
+  const isAdmin = Boolean(context.session.profile?.is_platform_admin)
+  let notes: LeadNote[] = []
+  const authors = new Map<string, string>()
+  if (isAdmin) {
+    const { data: noteRows } = await supabase
+      .from('lead_notes')
+      .select('*')
+      .eq('lead_id', lead.id)
+      .order('created_at', { ascending: false })
+    notes = (noteRows ?? []) as LeadNote[]
+    const authorIds = [...new Set(notes.map((n) => n.created_by).filter((v): v is string => Boolean(v)))]
+    if (authorIds.length) {
+      const { data: people } = await supabase
+        .from('profiles')
+        .select('id, email, full_name')
+        .in('id', authorIds)
+      for (const person of people ?? []) authors.set(person.id, person.full_name || person.email || '')
+    }
+  }
 
   const history = (historyRows ?? []) as LeadStatusHistory[]
   const appointments = (appointmentRows ?? []) as Appointment[]
@@ -312,6 +336,66 @@ export default async function LeadDetailPage({
               </form>
             ) : null}
           </div>
+
+          {isAdmin ? (
+            <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5" data-testid="lead-notes">
+              <h2 className="text-sm font-medium">{t('Вътрешни бележки', 'Internal notes')}</h2>
+              <p className="mt-1 text-xs text-[var(--color-muted)]">
+                {t(
+                  'Само за екипа на Clear Advance. Не се виждат от клиниката и не се изпращат никъде.',
+                  'For the Clear Advance team only. The clinic cannot see these and nothing is sent anywhere.',
+                )}
+              </p>
+
+              <form action={addLeadNote} className="mt-4 flex flex-col gap-2">
+                <input type="hidden" name="org" value={org} />
+                <input type="hidden" name="lead_id" value={lead.id} />
+                <textarea
+                  name="body"
+                  rows={3}
+                  maxLength={2000}
+                  required
+                  placeholder={t('напр. Звънях, чакам обратно обаждане', 'e.g. Tried to call, waiting for a call back')}
+                  className="w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                />
+                <button
+                  type="submit"
+                  className="self-start rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
+                >
+                  {t('Добави бележка', 'Add note')}
+                </button>
+              </form>
+
+              {notes.length === 0 ? (
+                <p className="mt-4 text-sm text-[var(--color-muted)]">{t('Още няма бележки.', 'No notes yet.')}</p>
+              ) : (
+                <ul className="mt-4 flex flex-col gap-3">
+                  {notes.map((note) => (
+                    <li
+                      key={note.id}
+                      className="border-b border-[var(--color-line)] pb-3 text-sm last:border-0 last:pb-0"
+                    >
+                      <p className="whitespace-pre-wrap break-words">{note.body}</p>
+                      <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--color-muted)]">
+                        <span>
+                          {date(note.created_at, tz)}
+                          {note.created_by && authors.get(note.created_by) ? ` · ${authors.get(note.created_by)}` : ''}
+                        </span>
+                        <form action={deleteLeadNote}>
+                          <input type="hidden" name="org" value={org} />
+                          <input type="hidden" name="lead_id" value={lead.id} />
+                          <input type="hidden" name="note_id" value={note.id} />
+                          <button type="submit" className="underline underline-offset-4">
+                            {t('Изтрий', 'Delete')}
+                          </button>
+                        </form>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
 
           <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
             {context.session.profile?.is_platform_admin ? (
