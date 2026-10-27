@@ -93,6 +93,15 @@ export interface LeadStatusHistory {
   created_at: string
 }
 
+export interface LeadNote {
+  id: string
+  organization_id: string
+  lead_id: string
+  body: string
+  created_by: string | null
+  created_at: string
+}
+
 export interface Appointment {
   id: string
   organization_id: string

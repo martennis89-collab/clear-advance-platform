@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
-import { requireOrgOperator } from '@/lib/auth'
+import { requireOrgMember, requireOrgOperator } from '@/lib/auth'
 import { alertClinicIfReady, type AlertStore } from '@/lib/booking-alert'
 import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
@@ -223,6 +223,62 @@ export async function recordSale(formData: FormData) {
       )
     }
   })
+
+  refresh(orgSlug, leadId)
+}
+
+/**
+ * The agency's working notes on a lead ("tried to call, waiting for a call back").
+ *
+ * Platform admins only, which RLS enforces independently of this check (migration
+ * 0031). Deliberately not requireOrgOperator: a clinic user is an operator of their
+ * own organisation and must not be able to read or write these. The organisation is
+ * resolved through the signed-in user's own client, and the lead is tied to it by a
+ * composite foreign key, so a lead id from another organisation cannot be written to.
+ */
+async function requireNoteWriter(orgSlug: string) {
+  const context = await requireOrgMember(orgSlug)
+  if (!context.session.profile?.is_platform_admin) throw new Error('forbidden')
+  return context
+}
+
+export async function addLeadNote(formData: FormData) {
+  const orgSlug = String(formData.get('org') ?? '')
+  const leadId = String(formData.get('lead_id') ?? '')
+  const body = String(formData.get('body') ?? '').trim().slice(0, 2000)
+  if (!body) return
+
+  const { organization } = await requireNoteWriter(orgSlug)
+  const supabase = await createSupabaseServerClient()
+
+  const { error } = await supabase.from('lead_notes').insert({
+    organization_id: organization.id,
+    lead_id: leadId,
+    body,
+  })
+  // Never the note itself or the patient: the org and the lead id only.
+  if (error) {
+    console.error('[lead-notes] not saved', { org: orgSlug, lead: leadId, code: error.code })
+    throw new Error('note_save_failed')
+  }
+
+  refresh(orgSlug, leadId)
+}
+
+export async function deleteLeadNote(formData: FormData) {
+  const orgSlug = String(formData.get('org') ?? '')
+  const leadId = String(formData.get('lead_id') ?? '')
+  const noteId = String(formData.get('note_id') ?? '')
+
+  const { organization } = await requireNoteWriter(orgSlug)
+  const supabase = await createSupabaseServerClient()
+
+  const { error } = await supabase
+    .from('lead_notes')
+    .delete()
+    .eq('id', noteId)
+    .eq('organization_id', organization.id)
+  if (error) throw new Error('note_delete_failed')
 
   refresh(orgSlug, leadId)
 }
