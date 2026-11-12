@@ -87,6 +87,17 @@ is as narrow as that one. Keep it that narrow:
 - If a client asks for anything beyond that (another stage, SMS, reminders, a second
   recipient, per-client wording), **stop and ask** rather than extending it.
 
+**Unlocked 2026-11-12 by Martin: monthly outcome reporting.** Clear Advance reads each
+client's Meta campaign spend once a day with one read-only agency token
+(`META_ADS_READ_TOKEN`) and shows one monthly table per client: spend, leads, and how
+many of those leads reached qualified, booked, attended and won, with recorded
+revenue and cost per stage, by campaign (`REPORTING-PLAN.md`). One page
+(`/o/[org]/report`) and one fixed monthly email to one recipient
+(`organizations.report_email`). This is a narrow exception to "ad-spend ingestion",
+"ROAS" and "attribution reporting", not a repeal of them. No charts, filters,
+exports, other ad platforms, ad-level breakdowns, FX conversion or per-client
+wording. If a client asks for more, stop and ask.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits
