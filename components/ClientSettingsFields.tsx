@@ -49,5 +49,19 @@ export function ClientSettingsFields({ org, onTypeChange }: { org?: Organization
         rarely the address the sender is verified for.
       </span>
     </label>
+    <label className="grid gap-1 text-sm">Meta ad account
+      <input name="meta_ad_account_id" inputMode="numeric" defaultValue={org?.meta_ad_account_id ?? ''} placeholder="act_1427308582653753" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        Whose campaign spend feeds the monthly report. The agency system user must be assigned
+        to this account with &quot;View performance&quot;. Leave empty for no report.
+      </span>
+    </label>
+    <label className="grid gap-1 text-sm">Monthly report recipient
+      <input name="report_email" type="email" defaultValue={org?.report_email ?? ''} placeholder="owner@diamondclinic.bg" className={FIELD}/>
+      <span className="text-xs text-[var(--color-muted)]">
+        One address. Gets the report on the 9th of each month, the day before the invoice.
+        Leave empty and the report is on the client&apos;s dashboard only.
+      </span>
+    </label>
   </div>
 }

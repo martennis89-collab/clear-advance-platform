@@ -11,7 +11,7 @@ import type { DeliveryPayload } from './payload'
 // Keep aligned with Meta's maintained server-side GTM template. Pinning the
 // version makes a future API change deliberate instead of silently changing
 // the conversion contract underneath us.
-const META_API_VERSION = 'v25.0'
+export const META_API_VERSION = 'v25.0'
 
 /**
  * Meta matches on its own vocabulary. Three of ours map onto standard events;
@@ -81,7 +81,7 @@ export function buildMetaBody(
  * The override is ignored in production. A misplaced environment variable must
  * never be able to divert a client's conversions somewhere else.
  */
-function graphBase(): string {
+export function graphBase(): string {
   if (process.env.NODE_ENV !== 'production' && process.env.META_GRAPH_BASE) {
     return process.env.META_GRAPH_BASE.replace(/\/$/, '')
   }

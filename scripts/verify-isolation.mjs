@@ -371,9 +371,47 @@ try {
     viewerSaleInsertError?.code ?? '',
   )
 
+  // ------------------------------------------------ monthly reporting (0032)
+  const spendRow = (org, campaign) => ({
+    organization_id: org,
+    ad_account_id: 'act_100000',
+    spend_date: '2026-10-05',
+    campaign_id: campaign,
+    campaign_name: `Verify ${campaign}`,
+    spend_minor: 1000,
+    currency: 'EUR',
+  })
+  const { error: spendSeedError } = await admin.from('ad_spend_daily').insert([spendRow(a.orgId, 'a'), spendRow(b.orgId, 'b')])
+  if (spendSeedError) throw new Error(`spend seed: ${spendSeedError.message}`)
+  await admin.from('ad_spend_syncs').insert({ organization_id: b.orgId, ad_account_id: 'act_100000', status: 'ok' })
+  await admin.from('report_sends').insert({ organization_id: b.orgId, report_month: '2026-10-01', recipient: 'b@example.test' })
+
+  const { data: visibleSpend } = await asA.from('ad_spend_daily').select('organization_id')
+  check(
+    "member of A sees its own spend and none of B's",
+    (visibleSpend ?? []).length === 1 && visibleSpend[0].organization_id === a.orgId,
+    `saw ${visibleSpend?.length ?? 0} row(s)`,
+  )
+  const { data: visibleSyncs } = await asA.from('ad_spend_syncs').select('id').eq('organization_id', b.orgId)
+  check("member of A cannot see B's spend syncs", (visibleSyncs ?? []).length === 0)
+  const { data: visibleSends } = await asA.from('report_sends').select('organization_id').eq('organization_id', b.orgId)
+  check("member of A cannot see B's report sends", (visibleSends ?? []).length === 0)
+
+  const { data: bSpend } = await asA.rpc('report_month_spend', { p_org: b.orgId, p_month: '2026-10-01' })
+  check("member of A cannot read B's report spend through the function", (bSpend ?? []).length === 0)
+  const { data: bCohort } = await asA.rpc('report_month_cohort', { p_org: b.orgId, p_month: '2026-10-01' })
+  check("member of A cannot read B's report outcomes through the function", (bCohort ?? []).length === 0)
+
+  const { error: spendWriteError } = await asA.from('ad_spend_daily').insert({ ...spendRow(a.orgId, 'forged'), spend_date: '2026-10-06' })
+  check('a signed-in user cannot write spend', Boolean(spendWriteError), spendWriteError?.code ?? '')
+  const { data: spendEdited } = await asA.from('ad_spend_daily').update({ spend_minor: 0 }).eq('organization_id', a.orgId).select('campaign_id')
+  check('a signed-in user cannot edit spend', (spendEdited ?? []).length === 0)
+
   const anon = createClient(url, anonKey, { auth: { persistSession: false } })
   const { data: anonLeads } = await anon.from('leads').select('id')
   check('a signed-out visitor sees no leads', (anonLeads ?? []).length === 0)
+  const { data: anonSpend } = await anon.from('ad_spend_daily').select('campaign_id')
+  check('a signed-out visitor sees no spend', (anonSpend ?? []).length === 0)
 } catch (err) {
   check('setup', false, err.message)
 } finally {

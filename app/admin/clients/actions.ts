@@ -8,6 +8,9 @@ import { redirect } from 'next/navigation'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { encryptSecret, secretHint } from '@/lib/crypto'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
+import { metaAdsReadToken } from '@/lib/env'
+import { supabaseSpendStore, syncOrganizationSpend } from '@/lib/reporting/meta-spend'
+import { localDate, monthStart, previousMonth } from '@/lib/reporting/report'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
@@ -387,6 +390,39 @@ export async function retryFailedDeliveries(formData: FormData) {
   }
 
   revalidatePath(`/admin/clients/${slug}`)
+}
+
+/**
+ * Re-read this client's spend for last month and this month, now.
+ *
+ * Wider than the nightly week on purpose: it is what an operator presses after
+ * connecting an ad account, or before checking a report against Ads Manager.
+ * Spend has no write policy, so the write is the service role's, scoped here to
+ * the one organisation the signed-in admin could read.
+ */
+export async function syncSpendNow(formData: FormData) {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase
+    .from('organizations')
+    .select('id, slug, timezone, meta_ad_account_id')
+    .eq('slug', slug)
+    .maybeSingle()
+  if (!org) throw new Error('unknown_organization')
+
+  const now = new Date()
+  await syncOrganizationSpend({
+    store: supabaseSpendStore(createSupabaseAdminClient()),
+    organization: org,
+    since: monthStart(previousMonth(now, org.timezone)),
+    until: localDate(now, org.timezone),
+    token: metaAdsReadToken(),
+  })
+
+  revalidatePath(`/admin/clients/${slug}`)
+  revalidatePath(`/o/${slug}/report`)
 }
 
 /** Send this client's pending conversions now without draining another tenant's queue. */

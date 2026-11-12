@@ -67,12 +67,24 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
         ))}
       </div>
 
-      <Link
-        href={`/o/${organization.slug}/leads`}
-        className="w-fit text-sm underline underline-offset-4"
-      >
-        {t('Вижте всички запитвания', 'View all enquiries')}
-      </Link>
+      <div className="flex flex-wrap gap-5">
+        <Link
+          href={`/o/${organization.slug}/leads`}
+          className="w-fit text-sm underline underline-offset-4"
+        >
+          {t('Вижте всички запитвания', 'View all enquiries')}
+        </Link>
+        {/* Only once spend is connected: a report of enquiries with no cost is
+            just this page again. */}
+        {organization.meta_ad_account_id ? (
+          <Link
+            href={`/o/${organization.slug}/report`}
+            className="w-fit text-sm underline underline-offset-4"
+          >
+            {t('Месечен отчет по кампании', 'Monthly report by campaign')}
+          </Link>
+        ) : null}
+      </div>
     </section>
   )
 }

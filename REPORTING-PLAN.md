@@ -1,7 +1,8 @@
 # Outcome reporting — unlock brief
 
-Status: **APPROVED 12 November 2026 by Martin; unlocked in `CLAUDE.md`.** Not yet
-built. Written against commit `19f6bdf`.
+Status: **APPROVED 12 November 2026 by Martin; unlocked in `CLAUDE.md`. Built on
+branch `reporting-unlock`; awaiting the acceptance run in section 10.** Written against
+commit `19f6bdf`.
 
 Confirmed decisions: leads are counted by the calendar month they were created (cut-off
 the last day of the previous month); spend is read with one agency system-user token;
@@ -221,3 +222,34 @@ Rough size: 3–5 working days including tests and the production reconciliation
 > "ROAS" and "attribution reporting", not a repeal of them. No charts, filters,
 > exports, other ad platforms, ad-level breakdowns, FX conversion or per-client
 > wording. If a client asks for more, stop and ask.
+
+## 10. Handoff — what is built, what is left
+
+Built and green in the cloud workspace (typecheck, `next build`, `npm test` 190/190,
+including `tests/reporting.test.mts` and `tests/reporting-database.test.mts`):
+
+- `supabase/migrations/0032_ad_spend.sql` — columns, three tables, RLS, the two
+  security-invoker report functions.
+- `lib/reporting/meta-spend.ts` — Insights fetch and sync; `lib/reporting/report.ts` —
+  months and the report; `lib/reporting/labels.ts` — shared wording.
+- `lib/monthly-report.ts` — the email and its once-per-month claim.
+- Cron routes `/api/v1/maintenance/sync-spend` (03:37 UTC) and
+  `/api/v1/maintenance/monthly-report` (07:47 UTC, sends only on the 9th–15th).
+- `/o/[org]/report`, a link to it on the client dashboard, settings fields and a
+  "Monthly report" panel with "Sync now" in `/admin/clients/[slug]`.
+- `scripts/verify-isolation.mjs` extended with the reporting checks.
+
+Decision taken while building: a lead with no `campaign_id` but a purely numeric
+`utm_campaign` (Meta's `{{campaign.id}}`) is attributed to that id. A readable
+`utm_campaign` is never guessed into one.
+
+Left for Claude Code on Martin's machine, in this order:
+
+1. `git pull && git checkout reporting-unlock`, `npm ci`, `npm run db:reset`.
+2. `npm run typecheck && npm test && npm run verify:isolation` against local Supabase.
+3. Look at `/o/<slug>/report` and the admin panel in the browser, both locales.
+4. Apply `0032_ad_spend.sql` to production **by hand** and confirm it is recorded.
+5. Set `META_ADS_READ_TOKEN` in Vercel; set Kamborlieva's ad account
+   (`act_1427308582653753`) and report recipient in the console; press "Sync now".
+6. Reconcile October against Ads Manager to the cent, and against the lead list.
+7. Run `verify:isolation` against production, then merge and deploy.

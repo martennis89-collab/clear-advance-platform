@@ -34,6 +34,10 @@ export interface Organization {
   /** Set when a partner (Zubite) created this client and still holds its own key for it. */
   managed_by_partner_id: string | null
   external_ref: string | null
+  /** Meta ad account (act_...) whose spend feeds the monthly report. Null disables reporting. */
+  meta_ad_account_id: string | null
+  /** Single recipient of the monthly report email. Null = report page only. */
+  report_email: string | null
   created_at: string
 }
 

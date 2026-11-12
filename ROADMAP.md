@@ -97,8 +97,15 @@ reaches either destination. Delivery rows and events are bound to the same organ
 by a composite foreign key, including for service-role code. Meta success is recorded
 only when its response reports at least one accepted event.
 
+### Monthly outcome reporting — BUILT, PENDING ACCEPTANCE (unlocked 2026-11-12)
+Daily Meta campaign spend with one read-only agency token, joined to the outcome
+stream: one monthly table per client (spend → enquiries → qualified → booked →
+attended → won → revenue, cost per stage, by campaign), one page and one email on the
+9th. A narrow exception to the locked ad-spend and ROAS items below, not a repeal.
+See `REPORTING-PLAN.md`.
+
 ### Later — LOCKED
-Ad-spend ingestion, ROAS, Google/GA4 container tags, automated Stape provisioning,
+Ad-spend ingestion beyond the monthly report, ROAS dashboards, Google/GA4 container tags, automated Stape provisioning,
 workflow builders, AI, billing, and self-serve onboarding.
 
 ### V0.8 — Erasure — DONE

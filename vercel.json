@@ -11,6 +11,14 @@
     {
       "path": "/api/v1/maintenance/purge-attribution",
       "schedule": "17 2 * * *"
+    },
+    {
+      "path": "/api/v1/maintenance/sync-spend",
+      "schedule": "37 3 * * *"
+    },
+    {
+      "path": "/api/v1/maintenance/monthly-report",
+      "schedule": "47 7 * * *"
     }
   ]
 }

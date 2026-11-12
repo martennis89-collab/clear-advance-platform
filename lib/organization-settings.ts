@@ -28,6 +28,10 @@ export function organizationSettings(form: FormData) {
   const booking_alert_email = value('booking_alert_email')
   const patient_email_from = value('patient_email_from')
   const patient_email_reply_to = value('patient_email_reply_to')
+  // People paste the number from Ads Manager, with or without its prefix.
+  const rawAdAccount = value('meta_ad_account_id').replace(/\s/g, '')
+  const meta_ad_account_id = rawAdAccount ? (rawAdAccount.startsWith('act_') ? rawAdAccount : `act_${rawAdAccount}`) : ''
+  const report_email = value('report_email')
   if (!['lead_generation', 'ecommerce'].includes(client_type)) throw new Error('Choose a client type.')
   if (industry.length < 2 || industry.length > 80) throw new Error('Enter the client industry.')
   if (!['bg', 'en'].includes(locale)) throw new Error('Choose Bulgarian or English.')
@@ -60,6 +64,13 @@ export function organizationSettings(form: FormData) {
   if (booking_alert_email && !ADDRESS.test(booking_alert_email)) {
     throw new Error('Ready-to-book alert must be a plain email address.')
   }
+  if (meta_ad_account_id && !/^act_[0-9]{5,25}$/.test(meta_ad_account_id)) {
+    throw new Error('Meta ad account must be its number from Ads Manager, for example 1427308582653753 or act_1427308582653753.')
+  }
+  // One recipient, by design: the report is the clinic's, not a mailing list.
+  if (report_email && !ADDRESS.test(report_email)) {
+    throw new Error('Monthly report recipient must be a plain email address.')
+  }
   return {
     client_type, industry, locale, default_phone_country, currency, timezone,
     // Nullable on purpose: a client can exist before its landing page does.
@@ -68,5 +79,7 @@ export function organizationSettings(form: FormData) {
     booking_alert_email: booking_alert_email || null,
     patient_email_from: patient_email_from || null,
     patient_email_reply_to: patient_email_reply_to || null,
+    meta_ad_account_id: meta_ad_account_id || null,
+    report_email: report_email || null,
   }
 }
