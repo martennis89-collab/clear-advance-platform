@@ -318,6 +318,11 @@ Rules that make this stream trustworthy:
   pixel and the server-side copy **deduplicate into one conversion** at Meta.
 - **A `won` lead with no `sale` emits nothing.** A valueless conversion is
   exactly the signal we are trying to stop sending.
+- **One conversion per lead per stage** (`0032`). `lead_qualified`,
+  `appointment_booked` and `appointment_attended` use the event id
+  `<lead id>:<event name>` and are emitted only the first time a lead reaches
+  that stage; moving a lead back and forth is kept in `lead_status_history`
+  but sends nothing new. Every sale is still its own `Purchase`.
 
 ---
 
