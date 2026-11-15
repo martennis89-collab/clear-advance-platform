@@ -500,6 +500,16 @@ text ever leaves; `Cache-Control: no-store`.
 - **Claiming is atomic** (`SELECT … FOR UPDATE SKIP LOCKED`-style lease), so two
   workers never send the same event; delivery rows and events are bound to the
   same org by a composite FK even for service-role code.
+- **One run drains up to its batch.** `claim_event_deliveries` hands out 5 at a
+  time; `dispatchDueEvents` keeps claiming until the batch (≤200) is used, the
+  queue is empty, or 40 s have passed. Unsent claims lapse after 2 minutes and go
+  in the next run, with no attempt used. A row whose event or lead no longer
+  exists fails **permanently**.
+- **Tracking health is counted in SQL** (`delivery_health_summary()`, `0036`):
+  delivered, queued, retryable failures, permanent failures, skipped, and
+  **stalled** (waiting more than 15 minutes past due: the per-minute dispatch
+  job is not draining the queue). Shown on each client page and, for failing or
+  stalled clients, in the `/admin` list.
 - **PII is SHA-256 hashed in `buildPayload`** — the single normalisation point —
   before anything leaves. No raw name/phone/email reaches a tagging container.
 - **Meta constraints:** `event_time` within the last 7 days and never in the

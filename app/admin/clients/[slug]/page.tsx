@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { LeadsTable } from '@/components/LeadsTable'
 import { Pager } from '@/components/Pager'
-import { summariseDeliveries } from '@/lib/delivery/health'
+import { loadDeliveryHealth, NO_DELIVERIES } from '@/lib/delivery/health'
 import { EVENT_LABEL_EN, EVENT_SEQUENCE } from '@/lib/events'
 import { loadConversionSignal } from '@/lib/funnel'
 import { loadLeadPage } from '@/lib/lead-list'
@@ -59,7 +59,7 @@ export default async function AdminClientPage({
   const [
     leadPage,
     signal,
-    { data: deliveryRows },
+    deliveryHealth,
     { count: testLeadCount },
     { count: testOrderCount },
     { data: integration },
@@ -69,10 +69,9 @@ export default async function AdminClientPage({
     loadLeadPage(supabase, org.id, pageParam(page)),
     // Counted in Postgres (0034), so it keeps counting past 1,000 events.
     loadConversionSignal(supabase, org.id),
-    supabase
-      .from('event_deliveries')
-      .select('status, delivered_at, last_error, permanent_failure')
-      .eq('organization_id', org.id),
+    // Counted in Postgres (0036): past 1,000 deliveries the old in-memory
+    // tally stopped seeing new failures.
+    loadDeliveryHealth(supabase, org.id),
     supabase
       .from('leads')
       .select('id', { count: 'exact', head: true })
@@ -106,8 +105,9 @@ export default async function AdminClientPage({
   // not charts - this is a readiness check, not reporting.
   // Tracking health, from our own delivery record rather than a vendor's status
   // page: how much of what we recorded actually reached the client's container.
-  const delivery = summariseDeliveries(deliveryRows ?? [])
-  const { lastDeliveredAt, lastError, lastUnsendableError } = delivery
+  // Null: the database did not answer. Shown as unavailable, never as healthy.
+  const delivery = deliveryHealth ? (deliveryHealth.get(org.id) ?? NO_DELIVERIES) : null
+  const { lastDeliveredAt, lastError, lastUnsendableError } = delivery ?? NO_DELIVERIES
 
   const { data: connections } = org.client_type === 'ecommerce' ? await supabase.from('commerce_connections').select('id, provider, name, source_url, enabled, livemode, consent_notice_verified').eq('organization_id', org.id).order('created_at') : { data: [] }
   const baseUrl = process.env.APP_BASE_URL?.replace(/\/$/, '') ?? ''
@@ -206,7 +206,12 @@ export default async function AdminClientPage({
 
       <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
         <h2 className="text-sm font-medium">Tracking health</h2>
-        {!integration ? (
+        {!delivery ? (
+          <p className="mt-2 text-sm text-amber-900">
+            Delivery health could not be loaded just now. This says nothing about whether
+            events are sending; reload in a moment.
+          </p>
+        ) : !integration ? (
           <p className="mt-2 text-sm text-[var(--color-muted)]">
             No container configured. Events are recorded and queued, and will send once an
             integration is set — nothing is lost in the meantime.
@@ -237,6 +242,13 @@ export default async function AdminClientPage({
                 {integration.test_mode ? ' (test mode)' : ''}
               </span>
             </p>
+            {integration.enabled && (delivery.stalled ?? 0) > 0 ? (
+              <p className="mt-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800" data-testid="delivery-stalled">
+                {delivery.stalled} {delivery.stalled === 1 ? 'delivery is' : 'deliveries are'} more than
+                15 minutes overdue: the queue is not being drained. Check the per-minute dispatch job
+                (Supabase cron and its Vault secrets) and the dispatch logs.
+              </p>
+            ) : null}
             <dl className="mt-3 grid grid-cols-[10rem_1fr] gap-y-1 text-sm">
               <dt className="text-[var(--color-muted)]">Delivered</dt>
               <dd className="tabular-nums">{delivery.delivered}</dd>
