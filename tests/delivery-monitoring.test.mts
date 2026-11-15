@@ -23,8 +23,8 @@ async function clinic(db: Db, slug: string, withMeta = true) {
   if (withMeta) {
     await rows(
       db,
-      `insert into integrations(organization_id,provider,meta_pixel_id,meta_capi_token_encrypted,enabled,test_mode,meta_test_event_code)
-       values ($1,'meta_capi','123456',$2,true,true,'TEST1')`,
+      `insert into integrations(organization_id,provider,meta_pixel_id,meta_capi_token_encrypted,enabled,test_mode,meta_test_event_code,approved_events)
+       values ($1,'meta_capi','123456',$2,true,true,'TEST1','{lead_created,lead_qualified,appointment_booked,appointment_attended,sale}')`,
       [org.id, encryptSecret('test-token')],
     )
   }

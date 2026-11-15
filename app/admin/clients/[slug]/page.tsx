@@ -14,6 +14,7 @@ import { pageParam } from '@/lib/pagination'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Organization } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
+import { EventApprovalForm } from '@/components/EventApprovalForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 import { ClientLoginCreator } from '@/components/ClientLoginCreator'
 import { DeleteClientPanel } from '@/components/DeleteClientPanel'
@@ -85,7 +86,7 @@ export default async function AdminClientPage({
     supabase
       .from('integrations')
       .select(
-        'provider, endpoint_url, secret_hint, enabled, test_mode, meta_pixel_id, meta_capi_token_hint, meta_test_event_code',
+        'provider, endpoint_url, secret_hint, enabled, test_mode, meta_pixel_id, meta_capi_token_hint, meta_test_event_code, approved_events, event_policy_approved_at',
       )
       .eq('organization_id', org.id)
       .maybeSingle(),
@@ -148,6 +149,16 @@ export default async function AdminClientPage({
       <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
         <h2 className="text-sm font-medium">Destination</h2>
         <DestinationForm orgSlug={org.slug} destination={integration ?? null} />
+      </div>
+
+      <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+        <h2 className="text-sm font-medium">Approved events</h2>
+        <EventApprovalForm
+          orgSlug={org.slug}
+          hasDestination={Boolean(integration)}
+          approvedEvents={integration ? (integration.approved_events as string[] | null) : null}
+          approvedAt={(integration?.event_policy_approved_at as string | null) ?? null}
+        />
       </div>
 
       {org.client_type === 'ecommerce' ? <section className="space-y-5 rounded border border-[var(--color-line)] bg-white p-5">
@@ -230,9 +241,11 @@ export default async function AdminClientPage({
               >
                 {delivery.failed > 0
                   ? 'Failing'
-                  : integration.enabled
-                    ? 'Delivering'
-                    : 'Disabled'}
+                  : integration.enabled && Array.isArray(integration.approved_events) && integration.approved_events.length === 0
+                    ? 'Not sending: no events approved'
+                    : integration.enabled
+                      ? 'Delivering'
+                      : 'Disabled'}
               </span>
               <span className="text-[var(--color-muted)]">
                 {' · '}
