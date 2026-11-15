@@ -110,6 +110,45 @@ test('a browser event carries its landing page URL', () => {
   )
 })
 
+test('event_source_url never carries a query, fragment, credentials or path', () => {
+  const sensitive = [
+    'https://invisalign.example.test/quiz/result?email=a%40b.test&answer=synthetic#step-3',
+    'https://user:pw@invisalign.example.test/thanks/periodontitis-treatment-maria',
+    'https://invisalign.example.test/?fbclid=synthetic&q=private',
+    'https://invisalign.example.test#email=a@b.test',
+    'https://invisalign.example.test/a/b/c;jsessionid=abc',
+  ]
+  for (const landing_page of sensitive) {
+    const body = buildMetaBody(
+      { ...payload, event_name: 'lead_created', action_source: 'website', attribution: { landing_page } },
+      { accessToken: TOKEN },
+    )
+    assert.equal(body.data[0].event_source_url, 'https://invisalign.example.test/', landing_page)
+    const wire = JSON.stringify(body.data)
+    for (const leak of ['a%40b.test', 'a@b.test', 'answer=', 'fbclid=', 'user:pw', 'periodontitis', 'jsessionid', 'quiz', 'thanks', 'step-3']) {
+      assert.ok(!wire.includes(leak), `${leak} leaked from ${landing_page}`)
+    }
+  }
+})
+
+test('an unusable landing page is omitted rather than repaired', () => {
+  for (const landing_page of ['javascript:alert(1)', 'data:text/html,x', 'ftp://example.test/', '//example.test/x', 'not a url', '', 'https://', 'https://exa mple.test/']) {
+    const body = buildMetaBody(
+      { ...payload, event_name: 'lead_created', action_source: 'website', attribution: { landing_page } },
+      { accessToken: TOKEN },
+    )
+    assert.equal('event_source_url' in body.data[0], false, landing_page)
+  }
+})
+
+test('a CRM-originated event never carries a source URL at all', () => {
+  const body = buildMetaBody(
+    { ...payload, event_name: 'appointment_attended', action_source: 'system_generated', attribution: { landing_page: 'https://invisalign.example.test/x?y=1' } },
+    { accessToken: TOKEN },
+  )
+  assert.equal('event_source_url' in body.data[0], false)
+})
+
 test('the access token travels in the body, never the URL', () => {
   const body = buildMetaBody(payload, { accessToken: TOKEN })
   assert.equal(body.access_token, TOKEN)
