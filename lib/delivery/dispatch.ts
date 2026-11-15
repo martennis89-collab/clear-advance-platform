@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildPayload, sanitiseAttribution, type DeliveryPayload } from '@/lib/delivery/payload'
+import { eventPolicy } from '@/lib/delivery/event-policy'
 import {
   buildMetaBody,
   metaAcceptedEvents,
@@ -141,7 +142,7 @@ async function deliverOne(
     admin
       .from('integrations')
       .select(
-        'id, provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
+        'id, provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code, approved_events',
       )
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
@@ -163,6 +164,15 @@ async function deliverOne(
   // The integration may have been added or disabled since the row was queued.
   if (!integration?.enabled) {
     await mark(admin, delivery.id, { status: 'skipped_no_integration' })
+    return 'skipped'
+  }
+
+  // The client decides what may leave the platform. An event that is not on the
+  // list stays in the CRM and in tracking_events; it is just not sent. Not replayed
+  // when approved later (see META_EVENT_ALLOWLIST.md): the requeue trigger only
+  // wakes skipped_no_integration, on purpose.
+  if (!eventPolicy(integration.approved_events, event.event_name).send) {
+    await mark(admin, delivery.id, { status: 'skipped_event_not_approved', last_error: null })
     return 'skipped'
   }
 

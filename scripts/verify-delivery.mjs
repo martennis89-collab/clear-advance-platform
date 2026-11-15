@@ -150,6 +150,8 @@ async function makeOrg(label, endpointUrl, secret = containerSecret) {
       secret_encrypted: encryptSecret(secret),
       secret_hint: secretHint(secret),
       enabled: true,
+      // A new integration sends nothing until events are approved (migration 0039).
+      approved_events: ['lead_created', 'lead_qualified', 'appointment_booked', 'appointment_attended', 'sale'],
     })
     if (intError) throw new Error(`integration ${label}: ${intError.message}`)
   }
@@ -341,6 +343,7 @@ try {
     secret_encrypted: encryptSecret(containerSecret),
     secret_hint: secretHint(containerSecret),
     enabled: true,
+    approved_events: ['lead_created', 'lead_qualified', 'appointment_booked', 'appointment_attended', 'sale'],
   })
   const { data: requeued } = await admin
     .from('event_deliveries')
@@ -396,6 +399,7 @@ try {
     meta_capi_token_encrypted: encryptSecret(META_TOKEN),
     meta_capi_token_hint: secretHint(META_TOKEN),
     enabled: true,
+    approved_events: ['lead_created', 'lead_qualified', 'appointment_booked', 'appointment_attended', 'sale'],
   })
 
   const metaLeadId = await makeLead(metaOrg.id, 'meta', true)
@@ -531,6 +535,53 @@ try {
       ),
     ),
   )
+
+  // ------------------------- a new integration fails closed (migration 0039)
+  // secondMetaOrg was created without approving anything, so it is the real-database
+  // proof of the default: the row says nothing is approved, and a lead is recorded but not sent.
+  const { data: secondRow } = await admin
+    .from('integrations')
+    .select('approved_events')
+    .eq('organization_id', secondMetaOrg.id)
+    .single()
+  check(
+    'a new integration starts with nothing approved',
+    Array.isArray(secondRow?.approved_events) && secondRow.approved_events.length === 0,
+    JSON.stringify(secondRow?.approved_events),
+  )
+  const heldBackLead = await fetch(`${baseUrl}/api/v1/leads`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${secondKey.key}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      name: 'Мария Неодобрена',
+      phone: '0888 667 788',
+      consent_privacy: true,
+      consent_marketing: true,
+      event_id: `deliver-heldback-${stamp}`,
+      first_touch: { utm_source: 'meta' },
+      last_touch: { utm_source: 'meta' },
+    }),
+  })
+  check('the lead is accepted and recorded', heldBackLead.ok)
+  await dispatch()
+  const { data: heldBack } = await admin
+    .from('event_deliveries')
+    .select('status')
+    .eq('organization_id', secondMetaOrg.id)
+  check(
+    'the unapproved event is held back, not sent',
+    heldBack?.length === 1 && heldBack[0].status === 'skipped_event_not_approved',
+    JSON.stringify(heldBack),
+  )
+  check(
+    'nothing reached the second client pixel',
+    !metaReceived.some((request) => String(request.url).includes('9999999999999999')),
+  )
+  const { count: recordedEvents } = await admin
+    .from('tracking_events')
+    .select('id', { count: 'exact', head: true })
+    .eq('organization_id', secondMetaOrg.id)
+  check('the CRM still records the event', recordedEvents === 1, String(recordedEvents))
 
   // ------------------------------------------------- the endpoint is guarded
   const unauthorised = await fetch(`${baseUrl}/api/v1/dispatch`, { method: 'POST' })
