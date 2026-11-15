@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildPayload, type DeliveryPayload } from '@/lib/delivery/payload'
+import { buildPayload, sanitiseAttribution, type DeliveryPayload } from '@/lib/delivery/payload'
 import {
   buildMetaBody,
   metaAcceptedEvents,
@@ -333,7 +333,8 @@ async function sendToContainer(
   const response = await fetch(integration.endpoint_url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    // A container fans out to Meta, so it gets the same reduced URL.
+    body: JSON.stringify({ ...payload, attribution: sanitiseAttribution(payload.attribution) }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 
