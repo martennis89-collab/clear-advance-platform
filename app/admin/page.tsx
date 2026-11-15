@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import { PartnerKeyMinter } from '@/components/PartnerKeyMinter'
+import { loadDeliveryHealth } from '@/lib/delivery/health'
 import { loadFunnelSummaries } from '@/lib/funnel'
 import { formatMoney } from '@/lib/money'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
@@ -48,9 +49,12 @@ export default async function AdminPage({
   //
   // Leads is the vanity number. Booked and Won are the ones that will become ad
   // platform events - they are what tells us whether the spend actually worked.
-  const [summaries, { data: integrationRows }] = await Promise.all([
+  // Failing and stalled deliveries surface here, not only on each client's
+  // page: an operator should not have to open every client to find one (0036).
+  const [summaries, { data: integrationRows }, deliveryHealth] = await Promise.all([
     loadFunnelSummaries(supabase),
     supabase.from('integrations').select('organization_id, provider, enabled, test_mode'),
+    loadDeliveryHealth(supabase),
   ])
 
   const clients = (organizations ?? []) as Organization[]
@@ -146,6 +150,23 @@ export default async function AdminPage({
                       )
                     }
                     return <span className="text-emerald-700">Container live</span>
+                  })()}
+                  {(() => {
+                    const health = deliveryHealth?.get(org.id)
+                    if (!integrations.get(org.id)?.enabled || !health) return null
+                    const problems = [
+                      health.failed > 0 ? `${health.failed} failing` : null,
+                      (health.stalled ?? 0) > 0 ? `${health.stalled} stalled` : null,
+                    ].filter(Boolean)
+                    return problems.length ? (
+                      <Link
+                        href={`/admin/clients/${org.slug}`}
+                        className="ml-2 text-xs text-red-700 underline underline-offset-2"
+                        data-testid="delivery-problem"
+                      >
+                        {problems.join(' · ')}
+                      </Link>
+                    ) : null
                   })()}
                 </td>
                 {(() => {

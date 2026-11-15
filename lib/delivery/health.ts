@@ -1,3 +1,5 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+
 /**
  * What the delivery queue says about one client, read from our own record
  * rather than a vendor's status page.
@@ -31,6 +33,13 @@ export interface DeliveryHealth {
   lastError: string | null
   /** The most recent permanent one, which they can only be told about. */
   lastUnsendableError: string | null
+  /**
+   * Waiting deliveries more than 15 minutes past their next attempt: the
+   * queue is not being drained. Only the SQL summary (0036) computes it.
+   */
+  stalled?: number
+  /** When the oldest delivery still waiting to go was queued. */
+  oldestWaitingAt?: string | null
 }
 
 export function summariseDeliveries(rows: readonly DeliveryRow[]): DeliveryHealth {
@@ -69,3 +78,47 @@ export function summariseDeliveries(rows: readonly DeliveryRow[]): DeliveryHealt
 
   return health
 }
+
+type Row = Record<string, string | number | Date | null>
+const n = (value: Row[string] | undefined) => Number(value ?? 0)
+/** PostgREST sends ISO strings; a direct Postgres driver sends Dates. */
+const text = (value: Row[string] | undefined) =>
+  value === null || value === undefined ? null : value instanceof Date ? value.toISOString() : String(value)
+
+/**
+ * Delivery health counted in Postgres (0036), one entry per organisation that
+ * has any deliveries; an organisation with none is absent, which callers read
+ * as all zeros. Right past the 1,000-row response cap, unlike tallying rows.
+ *
+ * Null when the database could not answer: shown as unavailable, never as a
+ * healthy queue.
+ */
+export async function loadDeliveryHealth(
+  supabase: SupabaseClient,
+  organizationId?: string,
+): Promise<Map<string, DeliveryHealth> | null> {
+  const { data, error } = await supabase.rpc('delivery_health_summary', {
+    p_organization_id: organizationId ?? null,
+  })
+  if (error || !Array.isArray(data)) return null
+  return new Map(
+    (data as Row[]).map((row) => [
+      String(row.organization_id),
+      {
+        delivered: n(row.delivered),
+        pending: n(row.pending),
+        failed: n(row.failed),
+        unsendable: n(row.unsendable),
+        skipped: n(row.skipped),
+        stalled: n(row.stalled),
+        lastDeliveredAt: text(row.last_delivered_at),
+        oldestWaitingAt: text(row.oldest_waiting_at),
+        lastError: text(row.last_error),
+        lastUnsendableError: text(row.last_unsendable_error),
+      },
+    ]),
+  )
+}
+
+/** The health of an organisation with no deliveries at all. */
+export const NO_DELIVERIES: DeliveryHealth = { ...summariseDeliveries([]), stalled: 0, oldestWaitingAt: null }
