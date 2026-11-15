@@ -80,6 +80,8 @@ export interface Lead {
   booking_note: string | null
   /** When the clinic was alerted that this lead is ready to book. */
   clinic_alerted_at: string | null
+  /** Recorded at ingestion from the destination's test mode (0018). */
+  is_test?: boolean
 }
 
 export interface LeadStatusHistory {
