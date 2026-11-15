@@ -300,6 +300,14 @@ new ─▶ contacted ─▶ qualified ─▶ booked ─▶ attended ─▶ won
 - Booking an appointment advances the lead to `booked`; marking one `attended`
   advances it to `attended`; recording a sale advances it to `won` — each **in
   the same database transaction** as the domain write.
+- **Dashboard numbers are counted in Postgres (`0034`).** `funnel_summary()` and
+  `conversion_signal_summary()` (security invoker, so RLS decides what each
+  caller sees) feed the clinic overview, the admin client list and the
+  conversion-signal table through `lib/funnel.ts`. Never tally rows in a page:
+  Supabase returns at most 1,000 per request, so an in-memory count silently
+  stops growing. Real leads only (`is_test` is counted apart); revenue is active
+  sales in the organisation's currency; a failed query shows "—", never 0. Lead
+  lists are paged (`lib/lead-list.ts`, 50 per page).
 
 ### 7.2 Conversion event stream (`lib/events.ts`, table `tracking_events`)
 
