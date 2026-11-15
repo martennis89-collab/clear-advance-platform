@@ -438,7 +438,11 @@ distinct.
 
 ### 8.6 `GET /api/health`
 
-`{ ok:true, service:'clear-advance-platform' }`.
+Public, for an uptime monitor. Calls `public.health_check()` (`0035`) with the
+anon key, the one function the anonymous role may run, within 3 s.
+`200 { ok:true, service, database:'ok' }` when the database answered,
+`503 { ok:false, service, database:'unavailable' }` when it did not. No error
+text ever leaves; `Cache-Control: no-store`.
 
 ---
 
@@ -631,6 +635,14 @@ curl -X POST http://localhost:3100/api/v1/leads \
 | `npm run verify:ingestion` | Lead validation, consent gating, touch sanitisation, retention purge. |
 | `npm run verify:delivery` | Drives both destinations through the real dispatcher: recovery, concurrency-safe claiming, per-client keys/pixels/receivers, no raw PII or plaintext secret leaves. |
 | `npm run verify:outcomes` | `/api/v1/outcomes` → domain rows → triggered events. |
+| `npm run typecheck` | Regenerates Next's route types (`next typegen`), then `tsc`. A stale `.next` cannot fail it. |
+
+**CI (`.github/workflows/ci.yml`)** runs on every pull request and push to
+`main`. Job `checks` runs typecheck, `npm test` and `npm run build`. Job
+`delivery` starts a throwaway local Supabase (all migrations), runs `next dev`,
+waits for `/api/health`, then runs `npm run verify:delivery` against a local
+Meta stand-in. No production secret is used. To make a red check block merging,
+require both jobs in the branch protection rule for `main`.
 
 Stape delivery is proven only against local stand-ins so far — not yet against a
 real container (`STAPE.md`, waiting on DNS + GTM).
