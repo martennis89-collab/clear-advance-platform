@@ -4,11 +4,15 @@ import { ClientSettingsForm, CommerceConnectionForm, type CommerceConnectionView
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { LeadsTable } from '@/components/LeadsTable'
+import { Pager } from '@/components/Pager'
 import { summariseDeliveries } from '@/lib/delivery/health'
 import { EVENT_LABEL_EN, EVENT_SEQUENCE } from '@/lib/events'
+import { loadConversionSignal } from '@/lib/funnel'
+import { loadLeadPage } from '@/lib/lead-list'
 import { formatMoney } from '@/lib/money'
+import { pageParam } from '@/lib/pagination'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
-import type { Lead, Organization, TrackingEvent } from '@/lib/types'
+import type { Organization } from '@/lib/types'
 import { DestinationForm } from '@/components/DestinationForm'
 import { ApiKeyMinter } from '@/components/ApiKeyMinter'
 import { ClientLoginCreator } from '@/components/ClientLoginCreator'
@@ -24,10 +28,13 @@ export const dynamic = 'force-dynamic'
 /** One client, seen from the Clear Advance side. Same data, our chrome. */
 export default async function AdminClientPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ slug: string }>
+  searchParams: Promise<{ page?: string }>
 }) {
   const { slug } = await params
+  const { page } = await searchParams
   const supabase = await createSupabaseServerClient()
 
   const { data: organization } = await supabase
@@ -50,8 +57,8 @@ export default async function AdminClientPage({
   const profilesById = new Map((memberProfiles ?? []).map((profile) => [profile.id, profile]))
 
   const [
-    { data: leads },
-    { data: eventRows },
+    leadPage,
+    signal,
     { data: deliveryRows },
     { count: testLeadCount },
     { count: testOrderCount },
@@ -59,16 +66,9 @@ export default async function AdminClientPage({
     { count: leadCount },
     { count: orderCount },
   ] = await Promise.all([
-    supabase
-      .from('leads')
-      .select('*')
-      .eq('organization_id', org.id)
-      .order('created_at', { ascending: false })
-      .limit(200),
-    supabase
-      .from('tracking_events')
-      .select('event_name, value_minor')
-      .eq('organization_id', org.id),
+    loadLeadPage(supabase, org.id, pageParam(page)),
+    // Counted in Postgres (0034), so it keeps counting past 1,000 events.
+    loadConversionSignal(supabase, org.id),
     supabase
       .from('event_deliveries')
       .select('status, delivered_at, last_error, permanent_failure')
@@ -90,9 +90,8 @@ export default async function AdminClientPage({
       )
       .eq('organization_id', org.id)
       .maybeSingle(),
-    // Whole-client totals for the delete panel. `leads` above is capped at 200
-    // for the table; a number that said "200 leads" for a client with 900 would
-    // understate exactly the thing someone is about to destroy.
+    // Whole-client totals for the delete panel, test leads included: this is
+    // what deleting would destroy, not a statistic.
     supabase
       .from('leads')
       .select('id', { count: 'exact', head: true })
@@ -109,17 +108,6 @@ export default async function AdminClientPage({
   // page: how much of what we recorded actually reached the client's container.
   const delivery = summariseDeliveries(deliveryRows ?? [])
   const { lastDeliveredAt, lastError, lastUnsendableError } = delivery
-
-  const signal = new Map<string, { count: number; valueMinor: number }>()
-  for (const event of (eventRows ?? []) as Pick<
-    TrackingEvent,
-    'event_name' | 'value_minor'
-  >[]) {
-    const tally = signal.get(event.event_name) ?? { count: 0, valueMinor: 0 }
-    tally.count += 1
-    tally.valueMinor += event.value_minor ?? 0
-    signal.set(event.event_name, tally)
-  }
 
   const { data: connections } = org.client_type === 'ecommerce' ? await supabase.from('commerce_connections').select('id, provider, name, source_url, enabled, livemode, consent_notice_verified').eq('organization_id', org.id).order('created_at') : { data: [] }
   const baseUrl = process.env.APP_BASE_URL?.replace(/\/$/, '') ?? ''
@@ -317,7 +305,9 @@ export default async function AdminClientPage({
       <div>
         <h2 className="text-sm font-medium">Conversion signal</h2>
         <p className="mt-1 text-xs text-[var(--color-muted)]">
-          Recorded and ready to send. Delivery to Meta and Google is V0.6.
+          Recorded and ready to send. Delivery to Meta and Google is V0.6. Test leads and
+          test orders are not counted.
+          {signal ? '' : ' Could not be loaded just now.'}
         </p>
         <div className="mt-3 overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
           <table className="w-full min-w-[28rem] border-collapse text-sm">
@@ -332,9 +322,9 @@ export default async function AdminClientPage({
               {EVENT_SEQUENCE.map((name) => (
                 <tr key={name} className="border-b border-[var(--color-line)] last:border-0">
                   <td className="px-4 py-3">{EVENT_LABEL_EN[name]}</td>
-                  <td className="px-4 py-3 tabular-nums">{signal.get(name)?.count ?? 0}</td>
+                  <td className="px-4 py-3 tabular-nums">{signal ? signal.get(name)?.count ?? 0 : '—'}</td>
                   <td className="px-4 py-3 tabular-nums text-[var(--color-muted)]">
-                    {signal.get(name)?.valueMinor
+                    {signal?.get(name)?.valueMinor
                       ? formatMoney(signal.get(name)!.valueMinor, org.currency, 'en-GB')
                       : '—'}
                   </td>
@@ -345,7 +335,14 @@ export default async function AdminClientPage({
         </div>
       </div>
 
-      <LeadsTable leads={(leads ?? []) as Lead[]} timezone={org.timezone} />
+      {leadPage ? (
+        <div className="flex flex-col gap-3">
+          <LeadsTable leads={leadPage.leads} timezone={org.timezone} wonWithoutSale={leadPage.wonWithoutSale} />
+          <Pager window={leadPage.window} basePath={`/admin/clients/${org.slug}`} />
+        </div>
+      ) : (
+        <p className="text-sm text-amber-900">Leads could not be loaded just now.</p>
+      )}
       </>}
 
       <DeleteClientPanel
