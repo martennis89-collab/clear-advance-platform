@@ -7,6 +7,7 @@
  * and they would eventually disagree.
  */
 import type { DeliveryPayload } from './payload'
+import { outboundPageUrl } from './url'
 
 // Keep aligned with Meta's maintained server-side GTM template. Pinning the
 // version makes a future API change deliberate instead of silently changing
@@ -53,11 +54,12 @@ export function buildMetaBody(
     user_data: userData,
   }
 
-  if (
-    payload.action_source === 'website' &&
-    typeof payload.attribution.landing_page === 'string'
-  ) {
-    event.event_source_url = payload.attribution.landing_page
+  // Scheme, host and path only - never a query string or fragment (url.ts).
+  // Applied here too, not just in buildPayload, because the commerce path
+  // builds its payload separately.
+  const sourceUrl = outboundPageUrl(payload.attribution.landing_page)
+  if (payload.action_source === 'website' && sourceUrl) {
+    event.event_source_url = sourceUrl
   }
 
   if (payload.value !== undefined) {
