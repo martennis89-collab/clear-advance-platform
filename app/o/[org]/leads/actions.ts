@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
-import { requireOrgMember, requireOrgOperator } from '@/lib/auth'
+import { requireOrgMember, requireOrgOperator, requireSaleVoider } from '@/lib/auth'
 import { alertClinicIfReady, type AlertStore } from '@/lib/booking-alert'
 import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
@@ -253,7 +253,7 @@ export async function voidSale(formData: FormData) {
   const saleId = String(formData.get('sale_id') ?? '')
   const reason = String(formData.get('reason') ?? '').trim()
 
-  const { organization } = await requireOrgOperator(orgSlug)
+  const { organization } = await requireSaleVoider(orgSlug)
   if (reason.length < 3 || reason.length > 500) throw new Error('invalid_void_reason')
 
   const supabase = await createSupabaseServerClient()

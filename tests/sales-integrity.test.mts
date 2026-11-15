@@ -69,10 +69,11 @@ test('a sale can only be voided, once, with a reason, by the caller recorded as 
     const [{ id }] = await rows(db, sale(org, lead, 4000000))
 
     await db.exec(`insert into auth.users(id,email) values ('${OPERATOR}','operator@example.test');
-      insert into organization_members(organization_id,user_id,role) values ('${org}','${OPERATOR}','member');
+      insert into organization_members(organization_id,user_id,role) values ('${org}','${OPERATOR}','admin');
       set role authenticated; select set_config('request.jwt.claim.sub','${OPERATOR}',false);`)
 
-    // Editing the fact is refused, whichever field.
+    // Editing the fact is refused, whichever field. (The caller is an admin: since 0038
+    // only owners and admins can void, which tests/sales-void-roles.test.mts covers.)
     for (const change of [`amount_minor = 400000`, `currency = 'BGN'`, `occurred_at = now() - interval '1 day'`, `note = 'changed'`]) {
       await assert.rejects(db.query(`update sales set ${change} where id = '${id}'`), /cannot be edited/, change)
     }

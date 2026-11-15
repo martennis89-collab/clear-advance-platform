@@ -3,7 +3,7 @@ import { Fragment } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
-import { canManageOrg, requireOrgMember } from '@/lib/auth'
+import { canManageOrg, canVoidSale, requireOrgMember } from '@/lib/auth'
 import { utcIsoToZonedLocalInput } from '@/lib/datetime'
 import { formatMoney } from '@/lib/money'
 import { activeRevenueMinor, isActiveSale, isWonWithoutSale } from '@/lib/sales'
@@ -37,6 +37,7 @@ export default async function LeadDetailPage({
   const appointmentStatuses = en ? { scheduled: 'Scheduled', attended: 'Attended', no_show: 'No show', cancelled: 'Cancelled' } : APPOINTMENT_STATUS_BG
   const date = (iso: string, zone: string) => new Intl.DateTimeFormat(organization.locale, { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso))
   const canManage = canManageOrg(context)
+  const canVoid = canVoidSale(context)
   const supabase = await createSupabaseServerClient()
 
   const { data: leadRow } = await supabase
@@ -317,7 +318,7 @@ export default async function LeadDetailPage({
                         {t('Анулирана', 'Voided')} {sale.voided_at ? date(sale.voided_at, tz) : ''}: {sale.void_reason}.{' '}
                         {t('Не се брои в прихода.', 'Not counted as revenue.')}
                       </p>
-                    ) : canManage ? (
+                    ) : canVoid ? (
                       <details className="text-xs text-[var(--color-muted)]">
                         <summary className="cursor-pointer">{t('Грешна продажба? Анулирайте я', 'Wrong sale? Void it')}</summary>
                         <form action={voidSale} className="mt-2 flex flex-wrap items-end gap-2">
