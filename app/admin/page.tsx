@@ -1,5 +1,7 @@
 import Link from 'next/link'
 import { PartnerKeyMinter } from '@/components/PartnerKeyMinter'
+import { loadDeliveryHealth } from '@/lib/delivery/health'
+import { loadFunnelSummaries } from '@/lib/funnel'
 import { formatMoney } from '@/lib/money'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
@@ -41,32 +43,19 @@ export default async function AdminPage({
     .is('revoked_at', null)
     .order('created_at', { ascending: false })
 
-  // One row per lead, tallied in memory. Honest at one clinic's volume; when it
-  // stops being honest this becomes a grouped count in Postgres.
-  const [{ data: leadRows }, { data: saleRows }, { data: integrationRows }] = await Promise.all([
-    supabase.from('leads').select('organization_id, status'),
-    supabase.from('sales').select('organization_id, amount_minor'),
-    supabase.from('integrations').select('organization_id, provider, enabled, test_mode'),
-  ])
-
+  // Counted in Postgres (0034) by the same function the clinic's own overview
+  // uses, so a row here always matches that client's dashboard. Real leads only,
+  // active sales only. Null means the database did not answer: shown as "—".
+  //
   // Leads is the vanity number. Booked and Won are the ones that will become ad
   // platform events - they are what tells us whether the spend actually worked.
-  const counts = new Map<string, { leads: number; booked: number; won: number }>()
-  for (const row of leadRows ?? []) {
-    const tally = counts.get(row.organization_id) ?? { leads: 0, booked: 0, won: 0 }
-    tally.leads += 1
-    if (['booked', 'attended', 'won'].includes(row.status)) tally.booked += 1
-    if (row.status === 'won') tally.won += 1
-    counts.set(row.organization_id, tally)
-  }
-
-  const revenue = new Map<string, number>()
-  for (const sale of saleRows ?? []) {
-    revenue.set(
-      sale.organization_id,
-      (revenue.get(sale.organization_id) ?? 0) + sale.amount_minor,
-    )
-  }
+  // Failing and stalled deliveries surface here, not only on each client's
+  // page: an operator should not have to open every client to find one (0036).
+  const [summaries, { data: integrationRows }, deliveryHealth] = await Promise.all([
+    loadFunnelSummaries(supabase),
+    supabase.from('integrations').select('organization_id, provider, enabled, test_mode'),
+    loadDeliveryHealth(supabase),
+  ])
 
   const clients = (organizations ?? []) as Organization[]
   const integrations = new Map(
@@ -103,6 +92,13 @@ export default async function AdminPage({
           Connect client
         </Link>
       </div>
+
+      {summaries ? null : (
+        <p className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Lead and revenue figures could not be loaded just now; the columns show — until
+          they can. Nothing is lost.
+        </p>
+      )}
 
       {retryReady ? null : (
         <p className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
@@ -155,13 +151,75 @@ export default async function AdminPage({
                     }
                     return <span className="text-emerald-700">Container live</span>
                   })()}
+                  {(() => {
+                    const health = deliveryHealth?.get(org.id)
+                    if (!integrations.get(org.id)?.enabled || !health) return null
+                    const problems = [
+                      health.failed > 0 ? `${health.failed} failing` : null,
+                      (health.stalled ?? 0) > 0 ? `${health.stalled} stalled` : null,
+                    ].filter(Boolean)
+                    return problems.length ? (
+                      <Link
+                        href={`/admin/clients/${org.slug}`}
+                        className="ml-2 text-xs text-red-700 underline underline-offset-2"
+                        data-testid="delivery-problem"
+                      >
+                        {problems.join(' · ')}
+                      </Link>
+                    ) : null
+                  })()}
                 </td>
-                <td className="px-4 py-3 tabular-nums">{org.client_type === 'ecommerce' ? '—' : counts.get(org.id)?.leads ?? 0}</td>
-                <td className="px-4 py-3 tabular-nums">{org.client_type === 'ecommerce' ? '—' : counts.get(org.id)?.booked ?? 0}</td>
-                <td className="px-4 py-3 tabular-nums">{org.client_type === 'ecommerce' ? '—' : counts.get(org.id)?.won ?? 0}</td>
-                <td className="px-4 py-3 tabular-nums">
-                  {org.client_type === 'ecommerce' ? <Link className="underline" href={`/admin/clients/${org.slug}`}>View purchases</Link> : formatMoney(revenue.get(org.id) ?? 0, org.currency, 'en-GB')}
-                </td>
+                {(() => {
+                  if (org.client_type === 'ecommerce') {
+                    return (
+                      <>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                        <td className="px-4 py-3 tabular-nums">
+                          <Link className="underline" href={`/admin/clients/${org.slug}`}>View purchases</Link>
+                        </td>
+                      </>
+                    )
+                  }
+                  const summary = summaries?.get(org.id)
+                  if (!summary) {
+                    return (
+                      <>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                        <td className="px-4 py-3 tabular-nums">—</td>
+                      </>
+                    )
+                  }
+                  return (
+                    <>
+                      <td className="px-4 py-3 tabular-nums">
+                        {summary.leads}
+                        {summary.testLeads > 0 ? (
+                          <span className="ml-1 text-xs text-[var(--color-muted)]">+{summary.testLeads} test</span>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">{summary.bookedOrLater}</td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {summary.won}
+                        {summary.wonWithoutSale > 0 ? (
+                          <span className="ml-1 text-xs text-amber-800" title="Won with no recorded sale: revenue missing">
+                            ({summary.wonWithoutSale} no sale)
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="px-4 py-3 tabular-nums">
+                        {summary.sales > 0 ? (
+                          formatMoney(summary.revenueMinor, org.currency, 'en-GB')
+                        ) : (
+                          <span className="text-[var(--color-muted)]">No sales</span>
+                        )}
+                      </td>
+                    </>
+                  )
+                })()}
               </tr>
             ))}
           </tbody>

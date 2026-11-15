@@ -14,6 +14,10 @@ const COPY = {
     campaign: 'Кампания',
     direct: 'Директно',
     stage: 'Етап',
+    test: 'Тест',
+    testTitle: 'Тестово запитване: не се брои в статистиката',
+    noSale: 'Без продажба',
+    noSaleTitle: 'Спечелен, но без записана продажба: приходът липсва',
     intlLocale: 'bg-BG',
   },
   en: {
@@ -25,6 +29,10 @@ const COPY = {
     campaign: 'Campaign',
     direct: 'Direct',
     stage: 'Stage',
+    test: 'Test',
+    testTitle: 'Test lead: not counted in statistics',
+    noSale: 'No sale',
+    noSaleTitle: 'Won, but no sale recorded: revenue is missing',
     intlLocale: 'en-GB',
   },
 } as const
@@ -38,12 +46,15 @@ export function LeadsTable({
   timezone,
   locale = 'en',
   orgSlug,
+  wonWithoutSale,
 }: {
   leads: Lead[]
   timezone: string
   locale?: Locale
   /** When set, each row links through to the lead. */
   orgSlug?: string
+  /** Leads that are Won with no active sale, marked as missing revenue. */
+  wonWithoutSale?: ReadonlySet<string>
 }) {
   const copy = COPY[locale]
 
@@ -87,6 +98,14 @@ export function LeadsTable({
                 ) : (
                   lead.name
                 )}
+                {lead.is_test ? (
+                  <span
+                    className="ml-2 rounded border border-[var(--color-line)] px-1.5 py-0.5 text-xs text-[var(--color-muted)]"
+                    title={copy.testTitle}
+                  >
+                    {copy.test}
+                  </span>
+                ) : null}
               </td>
               <td className="whitespace-nowrap px-4 py-3">
                 <a href={`tel:${lead.phone_e164}`} className="underline underline-offset-4">
@@ -99,6 +118,15 @@ export function LeadsTable({
               </td>
               <td className="px-4 py-3">
                 <StatusBadge status={lead.status} locale={locale} />
+                {wonWithoutSale?.has(lead.id) ? (
+                  <span
+                    className="ml-2 whitespace-nowrap text-xs text-amber-800"
+                    title={copy.noSaleTitle}
+                    data-testid="won-without-sale-row"
+                  >
+                    {copy.noSale}
+                  </span>
+                ) : null}
               </td>
             </tr>
           ))}

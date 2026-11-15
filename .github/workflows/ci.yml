@@ -1,0 +1,120 @@
+# Every pull request and every push to main: typecheck, tests, production
+# build, and the end-to-end delivery proof against a local Supabase.
+#
+# A failing job fails the check. To make it block merging, require the "checks"
+# and "delivery" jobs in the branch protection rule for main (repository
+# settings; not something a workflow file can switch on by itself).
+#
+# Nothing here touches production: no production secrets are used or needed.
+# Every key below is generated for this run or printed by the throwaway local
+# Supabase, and Meta is a local stand-in (META_GRAPH_BASE, honoured only
+# outside NODE_ENV=production).
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Typecheck, tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      # Regenerates Next's route types first, so a stale .next can never fail
+      # this (scripts/typecheck.mjs).
+      - run: npm run typecheck
+
+      # Unit and database suites. The database ones run every migration on an
+      # in-process Postgres (PGlite), so a migration that breaks fails here.
+      - run: npm test
+
+      # Pages are dynamic, so the build reads no database; it only needs the
+      # public Supabase settings to exist. Placeholders, not credentials.
+      - run: npm run build
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:54321
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ci-build-placeholder
+
+  delivery:
+    name: Delivery end to end (local Supabase)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci --no-audit --no-fund
+
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+
+      # Applies every migration in supabase/migrations to a fresh database.
+      - name: Start local Supabase
+        run: supabase start -x studio,imgproxy,storage-api,edge-runtime,logflare,vector,supavisor
+
+      - name: Write .env.local for this run
+        run: |
+          eval "$(supabase status -o env)"
+          : "${API_URL:?supabase status printed no API_URL}"
+          : "${ANON_KEY:?supabase status printed no ANON_KEY}"
+          : "${SERVICE_ROLE_KEY:?supabase status printed no SERVICE_ROLE_KEY}"
+          {
+            echo "NEXT_PUBLIC_SUPABASE_URL=$API_URL"
+            echo "NEXT_PUBLIC_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_ROLE_KEY"
+            echo "DISPATCH_SECRET=$(openssl rand -hex 24)"
+            echo "CRON_SECRET=$(openssl rand -hex 24)"
+            echo "CREDENTIAL_ENCRYPTION_KEY=$(openssl rand -hex 32)"
+            echo "META_GRAPH_BASE=http://127.0.0.1:3199"
+            echo "APP_BASE_URL=http://127.0.0.1:3100"
+          } > .env.local
+
+      - name: Start the app
+        run: |
+          npm run dev > dev-server.log 2>&1 &
+          # /api/health answers 200 only once the app can reach the database.
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3100/api/health > /dev/null; then
+              echo "app is up"; exit 0
+            fi
+            sleep 2
+          done
+          echo "the app did not become healthy"; tail -n 100 dev-server.log; exit 1
+
+      - run: npm run verify:delivery
+
+      - name: Dev server log
+        if: failure()
+        run: tail -n 200 dev-server.log || true
+
+      - name: Stop local Supabase
+        if: always()
+        run: supabase stop --no-backup
