@@ -1,10 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import { Fragment } from 'react'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StatusBadge } from '@/components/StatusBadge'
 import { canManageOrg, requireOrgMember } from '@/lib/auth'
 import { utcIsoToZonedLocalInput } from '@/lib/datetime'
-import { formatMoney, sumMinor } from '@/lib/money'
+import { formatMoney } from '@/lib/money'
+import { activeRevenueMinor, isActiveSale, isWonWithoutSale } from '@/lib/sales'
 import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, STATUS_EN, nextStage } from '@/lib/pipeline'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Appointment, Lead, LeadNote, LeadStatusHistory, Sale } from '@/lib/types'
@@ -16,6 +18,7 @@ import {
   recordSale,
   updateAppointmentStatus,
   updateLeadStatus,
+  voidSale,
 } from '../actions'
 
 export const dynamic = 'force-dynamic'
@@ -89,7 +92,12 @@ export default async function LeadDetailPage({
   const history = (historyRows ?? []) as LeadStatusHistory[]
   const appointments = (appointmentRows ?? []) as Appointment[]
   const sales = (saleRows ?? []) as Sale[]
-  const revenueMinor = sumMinor(sales.map((sale) => sale.amount_minor))
+  const revenueMinor = activeRevenueMinor(sales)
+  // Won with no active sale: allowed (the amount may still be pending), but
+  // shown as missing revenue, never as if revenue existed.
+  const wonWithoutSale = isWonWithoutSale(lead.status, sales)
+  // One key per render of the sale form; see saleFormKey in lib/sales.ts.
+  const saleFormKey = randomUUID()
   const suggested = nextStage(lead.status)
   const tz = organization.timezone
   const saleDateMax = utcIsoToZonedLocalInput(new Date().toISOString(), tz) ?? undefined
@@ -265,8 +273,24 @@ export default async function LeadDetailPage({
                 <p className="text-lg font-medium tabular-nums">
                   {formatMoney(revenueMinor, organization.currency, organization.locale)}
                 </p>
-              ) : null}
+              ) : (
+                <p className="text-sm text-[var(--color-muted)]">
+                  {t('Няма записан приход', 'No revenue recorded')}
+                </p>
+              )}
             </div>
+
+            {wonWithoutSale ? (
+              <p
+                className="mt-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+                data-testid="won-without-sale"
+              >
+                {t(
+                  'Спечелен, но без записана продажба: приходът липсва и не се отчита. Запишете продажбата по-долу, когато сумата е известна.',
+                  'Won, but no sale recorded: revenue is missing and not counted. Record the sale below once the amount is known.',
+                )}
+              </p>
+            ) : null}
 
             {sales.length === 0 ? (
               <p className="mt-2 text-sm text-[var(--color-muted)]">
@@ -277,24 +301,62 @@ export default async function LeadDetailPage({
                 {sales.map((sale) => (
                   <li
                     key={sale.id}
-                    className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-line)] pb-2 last:border-0 last:pb-0"
+                    className="flex flex-col gap-1 border-b border-[var(--color-line)] pb-2 last:border-0 last:pb-0"
                   >
-                    <span className="text-[var(--color-muted)]">
-                      {date(sale.occurred_at, tz)}
-                      {sale.note ? ` · ${sale.note}` : ''}
-                    </span>
-                    <span className="tabular-nums">
-                      {formatMoney(sale.amount_minor, sale.currency, organization.locale)}
-                    </span>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-[var(--color-muted)]">
+                        {date(sale.occurred_at, tz)}
+                        {sale.note ? ` · ${sale.note}` : ''}
+                      </span>
+                      <span className={`tabular-nums ${isActiveSale(sale) ? '' : 'text-[var(--color-muted)] line-through'}`}>
+                        {formatMoney(sale.amount_minor, sale.currency, organization.locale)}
+                      </span>
+                    </div>
+                    {!isActiveSale(sale) ? (
+                      <p className="text-xs text-[var(--color-muted)]">
+                        {t('Анулирана', 'Voided')} {sale.voided_at ? date(sale.voided_at, tz) : ''}: {sale.void_reason}.{' '}
+                        {t('Не се брои в прихода.', 'Not counted as revenue.')}
+                      </p>
+                    ) : canManage ? (
+                      <details className="text-xs text-[var(--color-muted)]">
+                        <summary className="cursor-pointer">{t('Грешна продажба? Анулирайте я', 'Wrong sale? Void it')}</summary>
+                        <form action={voidSale} className="mt-2 flex flex-wrap items-end gap-2">
+                          <input type="hidden" name="org" value={org} />
+                          <input type="hidden" name="lead_id" value={lead.id} />
+                          <input type="hidden" name="sale_id" value={sale.id} />
+                          <label className="flex flex-1 flex-col gap-1">
+                            {t('Причина (остава записана)', 'Reason (kept on record)')}
+                            <input
+                              type="text"
+                              name="reason"
+                              required
+                              minLength={3}
+                              maxLength={500}
+                              className="w-full rounded border border-[var(--color-line)] px-2 py-1.5 text-sm text-[var(--color-ink)]"
+                            />
+                          </label>
+                          <button type="submit" className="rounded border border-[var(--color-line)] px-3 py-1.5 text-sm text-[var(--color-ink)]">
+                            {t('Анулирай', 'Void')}
+                          </button>
+                        </form>
+                        <p className="mt-2 leading-relaxed">
+                          {t(
+                            'Продажбата остава видима, но не се брои. След това запишете вярната сума като нова продажба. Ако Meta вече е получила покупката, тя остава при Meta.',
+                            'The sale stays visible but stops counting. Then record the right amount as a new sale. If Meta has already received the purchase, it stays with Meta.',
+                          )}
+                        </p>
+                      </details>
+                    ) : null}
                   </li>
                 ))}
               </ul>
             )}
 
             {canManage ? (
-              <form action={recordSale} className="mt-5 flex flex-wrap items-end gap-3">
+              <form action={recordSale} id="record-sale" className="mt-5 flex flex-wrap items-end gap-3">
                 <input type="hidden" name="org" value={org} />
                 <input type="hidden" name="lead_id" value={lead.id} />
+                <input type="hidden" name="idempotency_key" value={saleFormKey} />
                 <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
                   {t('Стойност', 'Value')} ({organization.currency})
                   <input
@@ -429,6 +491,17 @@ export default async function LeadDetailPage({
 
         <aside className="flex h-fit flex-col gap-4 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
           <h2 className="text-sm font-medium">{t('Етап', 'Stage')}</h2>
+
+          {wonWithoutSale ? (
+            <p className="text-xs text-amber-900">
+              {t('Спечелен без записана продажба.', 'Won without a recorded sale.')}{' '}
+              {canManage ? (
+                <a href="#record-sale" className="underline underline-offset-2">
+                  {t('Запишете продажбата', 'Record the sale')}
+                </a>
+              ) : null}
+            </p>
+          ) : null}
 
           {!canManage ? (
             <p className="text-sm text-[var(--color-muted)]">

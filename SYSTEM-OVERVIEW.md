@@ -271,6 +271,11 @@ Notes:
 
 - **Money is always an integer in minor units** (`amount_minor`; 2990 = 29.90
   BGN). Never a float. `lib/money.ts` is the only place that formats it.
+- **A sale is never edited or deleted** (`0033`). A mistake is voided once,
+  with a reason, and the right amount recorded as a new sale; revenue counts
+  only sales that are not voided, and a voided sale's unsent `Purchase` is
+  not delivered. The console's sale form carries a one-time key
+  (`source_system = 'console'`), so a double submit records one sale.
 - `sales.occurred_at` is stored separately from `created_at` because Google's
   offline-conversion import wants *when the sale happened*, not when it was
   typed in.

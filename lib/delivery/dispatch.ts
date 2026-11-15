@@ -117,7 +117,7 @@ async function deliverOne(
       .maybeSingle(),
     admin
       .from('tracking_events')
-      .select('event_name, event_id, occurred_at, value_minor, currency, lead_id, commerce_order_id')
+      .select('event_name, event_id, occurred_at, value_minor, currency, lead_id, commerce_order_id, source_id')
       .eq('id', delivery.tracking_event_id)
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
@@ -194,6 +194,27 @@ async function deliverOne(
     return 'skipped'
   }
 
+  // A sale voided as a correction before its Purchase went out must not go out
+  // now. Permanent: the corrected amount is a new sale with its own event.
+  if (event.event_name === 'sale' && event.source_id) {
+    const { data: sale } = await admin
+      .from('sales')
+      .select('voided_at')
+      .eq('id', event.source_id)
+      .eq('organization_id', delivery.organization_id)
+      .maybeSingle()
+    if (sale?.voided_at) {
+      await failure(
+        admin,
+        delivery.id,
+        delivery.attempts + 1,
+        'The sale was voided as a correction, so its Purchase is not sent.',
+        true,
+      )
+      return 'failed'
+    }
+  }
+
   // Meta refuses an event_time in the future, or older than the seven days it
   // accepts, and answers with an opaque code 100. The commerce path has guarded
   // this since it was written; the lead path never did, which is how a sale
@@ -208,7 +229,7 @@ async function deliverOne(
       admin,
       delivery.id,
       delivery.attempts + 1,
-      'The recorded date is in the future. Correct it on the sale or appointment, then retry.',
+      'The recorded date is in the future. Void the sale and record it again with the right date, or correct the appointment, then retry.',
       true,
     )
     return 'failed'
