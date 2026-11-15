@@ -21,6 +21,10 @@ import {
   voidSale,
 } from '../actions'
 
+// Server Actions on this page send conversions to Meta (inline or in after()),
+// and an action runs under its page's duration limit. See app/api/v1/outcomes.
+export const maxDuration = 60
+
 export const dynamic = 'force-dynamic'
 
 export default async function LeadDetailPage({

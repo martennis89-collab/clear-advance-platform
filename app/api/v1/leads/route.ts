@@ -30,6 +30,15 @@ import { validateLeadPayload, type LeadPayload, type Touch } from '@/lib/validat
 export const runtime = 'nodejs'
 export const dynamic = 'force-dynamic'
 
+/**
+ * This route sends conversions to Meta (up to a 40 s run of the dispatcher, or a
+ * single after() send). It sets its own limit instead of inheriting the project's:
+ * Vercel's default is 300 s with Fluid Compute but shorter without it, and which
+ * one a project has is a dashboard setting nobody reviews. 60 s is within every
+ * plan's maximum.
+ */
+export const maxDuration = 60
+
 const WINDOW_SECONDS = 60
 const PER_IP_LIMIT = 20
 const PER_KEY_LIMIT = 120
