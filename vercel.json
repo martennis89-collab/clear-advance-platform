@@ -11,6 +11,10 @@
     {
       "path": "/api/v1/maintenance/purge-attribution",
       "schedule": "17 2 * * *"
+    },
+    {
+      "path": "/api/v1/maintenance/purge-assistant",
+      "schedule": "27 2 * * *"
     }
   ]
 }

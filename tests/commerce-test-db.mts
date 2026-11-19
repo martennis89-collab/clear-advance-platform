@@ -24,6 +24,7 @@ export function databaseClient(db: PGlite): SupabaseClient {
     constructor(table: string) { this.table = table }
     select(columns = '*') { this.columns = columns; return this }
     eq(key: string,value: unknown) { this.filters.push([key,value]); return this }
+    is(key: string,value: null) { this.filters.push([key,value]); return this }
     insert(row: Record<string,unknown>) { this.operation = 'insert'; this.values = row; return this }
     update(row: Record<string,unknown>) { this.operation = 'update'; this.values = row; return this }
     maybeSingle() { this.one = true; return this }
@@ -37,7 +38,7 @@ export function databaseClient(db: PGlite): SupabaseClient {
           sql = `insert into ${quote(this.table)} (${Object.keys(this.values!).map(quote)}) values (${Object.values(this.values!).map(bind)}) returning *`
         } else {
           sql = this.operation === 'update' ? `update ${quote(this.table)} set ${Object.entries(this.values!).map(([key,value]) => `${quote(key)}=${bind(value)}`).join(',')}` : `select * from ${quote(this.table)}`
-          if (this.filters.length) sql += ` where ${this.filters.map(([key,value]) => `${quote(key)}=${bind(value)}`).join(' and ')}`
+          if (this.filters.length) sql += ` where ${this.filters.map(([key,value]) => value === null ? `${quote(key)} is null` : `${quote(key)}=${bind(value)}`).join(' and ')}`
           if (this.operation === 'update') sql += ' returning *'
         }
         const { rows } = await db.query<Record<string,any>>(sql,args)

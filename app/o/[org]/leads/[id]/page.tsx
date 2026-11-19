@@ -109,7 +109,12 @@ export default async function LeadDetailPage({
    */
   const qualification = Object.entries(
     (lead.qualification ?? {}) as Record<string, string>,
-  ).filter(([key]) => key !== 'quiz_score' && key !== 'quiz_source')
+  ).filter(([key]) => key !== 'quiz_score' && key !== 'quiz_source' && key !== 'chat_summary')
+  // An enquiry made through the chat assistant carries a short note written
+  // for whoever rings the patient. It is shown on its own, above the answers,
+  // because it is the first thing that person needs to read.
+  const viaChat = lead.source === 'chatbot'
+  const chatSummary = viaChat ? (lead.qualification?.chat_summary ?? null) : null
   const humanise = (key: string) =>
     key.replace(/_/g, ' ').replace(/^./, (character) => character.toUpperCase())
 
@@ -146,6 +151,8 @@ export default async function LeadDetailPage({
               <dd className="break-all">{lead.email ?? '—'}</dd>
               <dt className="text-[var(--color-muted)]">{t('Кампания', 'Campaign')}</dt>
               <dd>{campaign || t('Директно', 'Direct')}</dd>
+              <dt className="text-[var(--color-muted)]">{t('Начин на запитване', 'Enquiry made via')}</dt>
+              <dd>{viaChat ? t('Чат асистент', 'Chat assistant') : t('Формуляр на страницата', 'Page form')}</dd>
               <dt className="text-[var(--color-muted)]">{t('Страница', 'Page')}</dt>
               <dd className="break-all">{lead.landing_page ?? '—'}</dd>
               <dt className="text-[var(--color-muted)]">{t('Маркетинг съгласие', 'Marketing consent')}</dt>
@@ -164,6 +171,19 @@ export default async function LeadDetailPage({
               ) : null}
             </dl>
           </div>
+
+          {chatSummary ? (
+            <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
+              <h2 className="text-sm font-medium">{t('Резюме от чат асистента', 'Chat assistant summary')}</h2>
+              <p className="mt-3 whitespace-pre-wrap break-words text-sm">{chatSummary}</p>
+              <p className="mt-3 text-xs text-[var(--color-muted)]">
+                {t(
+                  'Написано автоматично от разговора. Не е клинична преценка - потвърдете с пациента.',
+                  'Written automatically from the conversation. Not a clinical assessment - confirm with the patient.',
+                )}
+              </p>
+            </div>
+          ) : null}
 
           {qualification.length > 0 && (
             <div className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-5">
