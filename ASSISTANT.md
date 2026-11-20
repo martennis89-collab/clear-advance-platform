@@ -135,6 +135,17 @@ stand-in that answers by keyword from the knowledge - good for testing the flow,
 not representative of answer quality. The page shows what lands in `leads` and
 `tracking_events` as you go.
 
+**On a real landing page**, without changing any of its files:
+
+```bash
+npm run assistant:demo -- --page "C:\path\to\landing-page-folder"
+```
+
+The folder's `index.html` is served with the widget's script tag added in the
+response only. `/` is the operator preview (drafts readable, test leads),
+`/visitor` is what a visitor would get (approved knowledge only), `/demo/crm`
+shows what reached the lead tables.
+
 **In the platform**, after `npx supabase start`, `npm run db:reset`, creating an
 organisation and running the seed: open `/admin/clients/<slug>/assistant`. The
 chat button on that page is the assistant in preview (drafts visible, test

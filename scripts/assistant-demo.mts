@@ -15,11 +15,23 @@
  *   /preview    an operator's view: drafts too, leads stored as test data
  *   /demo/crm   what landed in the lead tables (JSON)
  *
+ * To try it on a real landing page, point it at the page's folder:
+ *
+ *   npm run assistant:demo -- --page "C:\path\to\landing-page"
+ *
+ * The folder's index.html is served as it is, with the widget's script tag
+ * added in the response only - no file in the folder is read for anything but
+ * serving, and none is ever written. With --page:
+ *
+ *   /           your page, operator preview (drafts readable, test leads)
+ *   /visitor    your page, as a visitor would get it (approved knowledge only)
+ *
  * Everything is gone when the process stops. This file is a development tool;
  * it is not deployed and nothing in the app imports it.
  */
-import { readFile } from 'node:fs/promises'
+import { readFile, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage } from 'node:http'
+import { extname, resolve, sep } from 'node:path'
 import { providerFromEnv } from '../lib/assistant/engine.ts'
 import {
   handleConfig,
@@ -31,6 +43,10 @@ import {
 } from '../lib/assistant/http.ts'
 import { publicConfig, type AssistantRow } from '../lib/assistant/config.ts'
 import { createHarness } from '../tests/assistant-harness.mts'
+import { loadEnv } from './env.mjs'
+
+// So a key and model placed in .env.local are picked up the same way `next dev` would.
+loadEnv()
 
 const PORT = Number(process.env.PORT ?? 3190)
 const ORIGIN = `http://localhost:${PORT}`
@@ -40,12 +56,25 @@ if (process.env.NODE_ENV === 'production') {
   process.exit(1)
 }
 
+// --page <folder>: serve a real landing page with the assistant added to it.
+const pageFlag = process.argv.indexOf('--page')
+const pageDir = pageFlag !== -1 && process.argv[pageFlag + 1] ? resolve(process.argv[pageFlag + 1]) : null
+if (pageDir) {
+  const index = await stat(resolve(pageDir, 'index.html')).catch(() => null)
+  if (!index?.isFile()) {
+    console.error(`No index.html in "${pageDir}". Pass the folder that contains the landing page's index.html.`)
+    process.exit(1)
+  }
+}
+// On its own page the assistant keeps the pack's own clinic name; the stub page uses an invented one.
+const CLINIC = pageDir ? 'SNAP Dental Care' : 'Демо Дентал'
+
 const harness = await createHarness() // shared clinical layer approved by a synthetic reviewer; clinic entries stay drafts
 await harness.db.query(`update public.assistants set allowed_origins = $1 where organization_id = $2`, [[ORIGIN], harness.a])
-await harness.db.query(`update public.organizations set name = 'Демо Дентал (измислена клиника)' where id = $1`, [harness.a])
+await harness.db.query(`update public.organizations set name = $2 where id = $1`, [harness.a, `${CLINIC} (локален тест)`])
 await harness.db.query(
-  `update public.assistants set config = config || '{"clinic_name":"Демо Дентал"}'::jsonb where organization_id = $1`,
-  [harness.a],
+  `update public.assistants set config = config || $2::jsonb where organization_id = $1`,
+  [harness.a, JSON.stringify({ clinic_name: CLINIC })],
 )
 const provider = providerFromEnv()
 const deps = { ...harness.deps, provider }
@@ -82,6 +111,37 @@ const page = (preview: boolean) => `<!doctype html>
 </script>
 <script src="/assistant/widget.js" ${preview ? 'data-preview-endpoint="/demo/preview"' : `data-assistant="${harness.publicIdA}"`} defer></script>
 </body></html>`
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.avif': 'image/avif',
+  '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2', '.ttf': 'font/ttf',
+  '.mp4': 'video/mp4', '.webm': 'video/webm', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml',
+}
+
+/** The landing page's own index.html, with one script tag added on the way out. */
+async function landingPage(preview: boolean): Promise<string> {
+  const html = await readFile(resolve(pageDir!, 'index.html'), 'utf8')
+  const tag =
+    `<script src="/assistant/widget.js" ${preview ? 'data-preview-endpoint="/demo/preview"' : `data-assistant="${harness.publicIdA}"`} defer></script>`
+  return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${tag}\n</body>`) : html + tag
+}
+
+/** A file from the landing page folder, and only from inside it. */
+async function landingFile(pathname: string): Promise<{ body: Buffer; type: string } | null> {
+  let relative: string
+  try {
+    relative = decodeURIComponent(pathname).replace(/^\/+/, '')
+  } catch {
+    return null
+  }
+  const file = resolve(pageDir!, relative)
+  if (file !== pageDir && !file.startsWith(pageDir! + sep)) return null
+  const info = await stat(file).catch(() => null)
+  if (!info?.isFile()) return null
+  return { body: await readFile(file), type: MIME[extname(file).toLowerCase()] ?? 'application/octet-stream' }
+}
 
 async function toRequest(req: IncomingMessage): Promise<Request> {
   const chunks: Buffer[] = []
@@ -126,8 +186,13 @@ const server = createServer(async (req, res) => {
     }
 
     if (url.pathname === '/favicon.ico') return void res.writeHead(204).end()
-    if (url.pathname === '/') return html(page(false))
-    if (url.pathname === '/preview') return html(page(true))
+    if (pageDir) {
+      if (url.pathname === '/' || url.pathname === '/index.html') return html(await landingPage(true))
+      if (url.pathname === '/visitor') return html(await landingPage(false))
+    } else {
+      if (url.pathname === '/') return html(page(false))
+      if (url.pathname === '/preview') return html(page(true))
+    }
     if (url.pathname === '/assistant/widget.js') {
       res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store' })
       return res.end(await readFile('public/assistant/widget.js'))
@@ -141,7 +206,7 @@ const server = createServer(async (req, res) => {
       // operator. Here the "operator" is whoever started this process.
       if (req.method === 'GET') {
         const { rows } = await harness.db.query<AssistantRow>(`select * from public.assistants where organization_id = $1`, [harness.a])
-        return send(Response.json({ ok: true, config: publicConfig(rows[0], 'Демо Дентал') }))
+        return send(Response.json({ ok: true, config: publicConfig(rows[0], CLINIC) }))
       }
       return send(await openPreviewSession(harness.admin, { organizationId: harness.a, service: 'invisalign' }))
     }
@@ -157,6 +222,13 @@ const server = createServer(async (req, res) => {
       while (harness.deferred.length) await harness.deferred.shift()!().catch(() => undefined)
       return send(response)
     }
+    if (pageDir && (req.method === 'GET' || req.method === 'HEAD')) {
+      const file = await landingFile(url.pathname)
+      if (file) {
+        res.writeHead(200, { 'content-type': file.type, 'cache-control': 'no-store' })
+        return res.end(file.body)
+      }
+    }
     res.writeHead(404).end('not found')
   } catch (err) {
     console.error(err)
@@ -165,7 +237,15 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(PORT, () => {
-  console.log(`\nAssistant demo: ${ORIGIN}   (operator view: ${ORIGIN}/preview)`)
+  if (pageDir) {
+    console.log(`\nYour landing page with the assistant: ${ORIGIN}`)
+    console.log(`  drafts readable (operator preview):   ${ORIGIN}/`)
+    console.log(`  approved knowledge only (visitor):    ${ORIGIN}/visitor`)
+    console.log(`  what reached the lead tables:         ${ORIGIN}/demo/crm`)
+    console.log(`Serving, read-only: ${pageDir}`)
+  } else {
+    console.log(`\nAssistant demo: ${ORIGIN}   (operator view: ${ORIGIN}/preview)`)
+  }
   console.log(`Model: ${provider?.name === 'openai' ? 'OpenAI - what you type is sent to OpenAI. Invented people only.' : 'offline stand-in (no network, no cost)'}`)
   console.log('Synthetic clinic, in-memory database. Ctrl+C discards everything.\n')
 })
