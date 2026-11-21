@@ -133,7 +133,11 @@ test('the SNAP pack: disabled-by-default config, the page form fields, no unappr
   assert.equal(config.form.email, 'required')
   assert.equal(config.form.city, 'required')
   assert.equal(config.suggestions.length, 5)
-  assert.deepEqual(SNAP_DENTAL_CARE.allowedOrigins, ['https://invisalign.snapdental.eu'])
+  // The clinic's domain, and the Vercel address the page is served from until that domain resolves.
+  assert.deepEqual(SNAP_DENTAL_CARE.allowedOrigins, [
+    'https://invisalign.snapdental.eu',
+    'https://snap-invisalign-lp.vercel.app',
+  ])
   // The greeting and the form must not carry facts that bypass approval.
   assert.doesNotMatch(JSON.stringify(config), /4000|0% лихва|безплатн|работен ден/)
   // Prices live only in commercial entries, and only tenant-scoped ones.

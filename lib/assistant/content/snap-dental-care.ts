@@ -19,7 +19,9 @@ export const SNAP_DENTAL_CARE: TenantPack = {
   organizationSlug: 'snap-dental-care',
   service: 'invisalign',
   locale: 'bg',
-  allowedOrigins: ['https://invisalign.snapdental.eu'],
+  // The second is where the page is served until invisalign.snapdental.eu has
+  // its DNS record. Remove it once the domain resolves.
+  allowedOrigins: ['https://invisalign.snapdental.eu', 'https://snap-invisalign-lp.vercel.app'],
   config: {
     clinic_name: 'SNAP Dental Care',
     service_label: 'Invisalign',
@@ -34,9 +36,10 @@ export const SNAP_DENTAL_CARE: TenantPack = {
     ],
     // -2: the notice now says the conversation is kept for up to 30 days.
     notice_version: 'snap-draft-2',
-    // The landing page's own privacy notice. It does not yet have a section on
-    // the assistant; it needs one before the assistant is enabled.
-    privacy_url: 'https://invisalign.snapdental.eu/privacy',
+    // The landing page's own privacy notice, at its section on the assistant.
+    // On the Vercel address while invisalign.snapdental.eu has no DNS record;
+    // point it at the clinic's domain once that resolves.
+    privacy_url: 'https://snap-invisalign-lp.vercel.app/privacy#assistant',
     // Same contact fields as the page's own form (project decision D-23).
     form: { email: 'required', city: 'required' },
     // The landing page's own design tokens (--ink, --paper, --surface, --muted
