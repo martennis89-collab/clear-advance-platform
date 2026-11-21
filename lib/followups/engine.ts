@@ -369,8 +369,31 @@ export async function reconcile(db: Db, orgId: string, actor: Actor, nowIso: str
     o.leadId ? base().eq('lead_id', o.leadId) : base().eq('stage_changed', true).limit(500),
     'state read',
   )
+  // A clinic's history, seen for the first time when the module is switched
+  // on, is only recorded - so it is recorded in bulk, two statements for a few
+  // hundred leads instead of two each. If any of them was written meanwhile by
+  // someone else the bulk insert is refused as a whole and they go one by one.
+  const historic = (changed ?? []).filter(
+    (row) => !row.followup_id && !(ctx.enabledAt && Date.parse(row.lead_created_at) >= Date.parse(ctx.enabledAt)),
+  )
+  let recordedInBulk = new Set<string>()
+  if (historic.length > 1) {
+    const { error } = await db.from('lead_followups').insert(
+      historic.map((row) => ({ organization_id: orgId, lead_id: row.lead_id, last_stage: row.stage, last_appointment_id: row.appointment_id })),
+    )
+    if (!error) {
+      recordedInBulk = new Set(historic.map((row) => row.lead_id))
+      await must(
+        db.from('followup_events').insert(
+          historic.map((row) => ({ organization_id: orgId, lead_id: row.lead_id, kind: 'tracked', to_stage: row.stage, detail: {}, actor_user_id: actor.userId, source: actor.source, idem_key: `tracked:${row.lead_id}` })),
+        ),
+        'event write',
+      )
+      touched += historic.length
+    }
+  }
   for (const row of changed ?? []) {
-    if (!row.stage_changed) continue
+    if (!row.stage_changed || recordedInBulk.has(row.lead_id)) continue
     await syncLead(db, orgId, row, actor, nowIso, ctx)
     touched++
   }

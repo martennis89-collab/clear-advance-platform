@@ -96,12 +96,17 @@ export default async function AdminPage({
             {clients.length} {clients.length === 1 ? 'client' : 'clients'} connected.
           </p>
         </div>
-        <Link
-          href="/admin/clients/new"
-          className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
-        >
-          Connect client
-        </Link>
+        <div className="flex items-center gap-4">
+          <Link href="/admin/follow-ups" className="text-sm underline underline-offset-4">
+            Patient follow-up
+          </Link>
+          <Link
+            href="/admin/clients/new"
+            className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white"
+          >
+            Connect client
+          </Link>
+        </div>
       </div>
 
       {retryReady ? null : (

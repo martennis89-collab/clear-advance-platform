@@ -39,6 +39,14 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
   const lost = counts.get(LOST) ?? 0
   const revenueMinor = sumMinor((saleRows ?? []).map((sale) => sale.amount_minor))
 
+  // Patient follow-up is per client and off by default. An error here (the
+  // table not migrated yet) is the same as "off": no link.
+  const { data: followups } = await supabase
+    .from('followup_settings')
+    .select('enabled')
+    .eq('organization_id', organization.id)
+    .maybeSingle()
+
   return (
     <section className="flex flex-col gap-6">
       <div>
@@ -73,6 +81,14 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
       >
         {t('Вижте всички запитвания', 'View all enquiries')}
       </Link>
+      {followups?.enabled ? (
+        <Link
+          href={`/o/${organization.slug}/follow-ups`}
+          className="w-fit text-sm underline underline-offset-4"
+        >
+          {t('Проследяване на пациенти', 'Patient follow-up')}
+        </Link>
+      ) : null}
     </section>
   )
 }

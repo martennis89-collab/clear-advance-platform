@@ -120,6 +120,46 @@ for development and internal testing. Keep it that narrow:
   services or clinics, automations triggered by a conversation. If the pilot seems to
   need one, **stop and ask**.
 
+**Unlocked 2026-11-21 by Martin: patient e-mail follow-up.** A clinic records what came
+of a consultation (proposed, deciding and why, accepted, started), works a list of tasks,
+and may have a sequence of e-mails sent to the patient from its own approved wording
+(`lib/followups/`, `FOLLOWUPS.md`, migrations 0034-0035). This is a narrow exception to
+"Automations and workflow builders", built to the specification Martin supplied. It is
+built on a branch and is not deployed, migrated or switched on. Keep it that narrow:
+
+- E-mail only. SMS and Viber stay locked; the `channel` columns accept nothing else, and
+  widening them is part of unlocking those, not a refactor.
+- Off by default, four times over: `FOLLOWUP_SENDING` must be exactly `true`, the global
+  switch in `followup_global` un-paused, the clinic's `sending_enabled` on, and a sequence
+  switched on by the clinic's owner. Nothing in code may turn any of them on, seed one as
+  on, or approve a template or a purpose on a clinic's behalf. Setting the environment
+  flag, applying the migrations to production and enabling a clinic each need Martin's
+  separate approval.
+- It sits beside the pipeline and never inside it. No lead status is added or renamed.
+  Follow-up code does not write `leads`, `appointments` or `sales` - where it records
+  attendance or "not proceeding" it calls the existing actions in
+  `app/o/[org]/leads/actions.ts` - and nothing it does may produce a `tracking_events`
+  row. The stage is derived in the view `followup_lead_state` and nowhere else.
+- No patient-level follow-up data goes to Meta, Google or any other ad platform: not a
+  reason, an outcome, a consent, a message or the fact that one was sent.
+- An unknown outcome is stored as unknown. Never infer "did not start" from a missing
+  date, and never enrol anyone because of silence.
+- When consent, the lead's state or a needed detail is unclear, the answer is "do not
+  send, create a task" (`sendBlockedBy`). Do not add a path that sends without asking it.
+- No AI drafting, rewriting or personalisation of messages. Wording is the master text or
+  what a person at the clinic typed.
+- Message text, names and addresses are never logged; `followup_events.detail` and
+  `followup_actions.skip_reason` hold codes, not prose.
+- The service-role client is used for exactly three follow-up paths that have no user:
+  the worker route, the provider webhook and the unsubscribe page. Everything a member of
+  staff does goes through their own session and RLS.
+- Still locked, and not to be started under this unlock: reporting dashboards, charts,
+  rates, filters and exports beyond the counts on the Today screen and in
+  `/admin/follow-ups`; cost figures; a visual workflow builder; an inbox that stores
+  patients' replies; agency account-manager roles; billing or usage metering. The
+  specification asks for several of these; `FOLLOWUPS.md` lists each collision. If the
+  module seems to need one, **stop and ask**.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits

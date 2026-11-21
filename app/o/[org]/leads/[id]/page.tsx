@@ -86,6 +86,13 @@ export default async function LeadDetailPage({
     }
   }
 
+  // Off by default, per client. An error (table not migrated yet) reads as off.
+  const { data: followups } = await supabase
+    .from('followup_settings')
+    .select('enabled')
+    .eq('organization_id', organization.id)
+    .maybeSingle()
+
   const history = (historyRows ?? []) as LeadStatusHistory[]
   const appointments = (appointmentRows ?? []) as Appointment[]
   const sales = (saleRows ?? []) as Sale[]
@@ -130,6 +137,14 @@ export default async function LeadDetailPage({
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-lg font-medium tracking-tight">{lead.name}</h1>
           <StatusBadge status={lead.status} locale={organization.locale} />
+          {followups?.enabled ? (
+            <Link
+              href={`/o/${org}/follow-ups/${lead.id}`}
+              className="text-xs underline underline-offset-4"
+            >
+              {t('Проследяване', 'Follow-up')}
+            </Link>
+          ) : null}
         </div>
         <p className="mt-1 text-sm text-[var(--color-muted)]">
           {t('Получено', 'Received')} {date(lead.created_at, tz)}

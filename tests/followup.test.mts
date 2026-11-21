@@ -341,6 +341,8 @@ test('switching the module on does not enrol a clinic’s history; a lead that a
   const c = await clinic(db)
   await goLive(db, c, ['inquiry_unbooked'])
   const old = await lead(db, c.id, { created_at: '2025-06-01T09:00:00Z' })
+  const older = [await lead(db, c.id, { created_at: '2025-03-01T09:00:00Z' }), await lead(db, c.id, { created_at: '2025-04-01T09:00:00Z' })]
+  await attended(db, c.id, older[0], '2025-03-10T09:00:00Z')
   const fresh = await lead(db, c.id)
 
   // The same thing noticed twice, and by two workers at once.
@@ -348,6 +350,12 @@ test('switching the module on does not enrol a clinic’s history; a lead that a
   await Promise.all([run(), run(), reconcile(service, c.id, { userId: null, source: 'system' }, NOW)])
 
   assert.deepEqual(await enrolments(db, old), [], 'a lead from before the module was switched on is only recorded')
+  for (const l of [old, ...older]) {
+    assert.deepEqual(await enrolments(db, l), [])
+    assert.deepEqual(await tasks(db, l), [])
+    assert.equal((await rows(db, `select 1 from followup_events where lead_id = $1 and kind = 'tracked'`, [l])).length, 1, 'recorded once')
+  }
+  assert.equal((await rows<{ last_stage: string }>(db, `select last_stage from lead_followups where lead_id = $1`, [older[0]]))[0].last_stage, 'consultation_attended')
   assert.deepEqual((await enrolments(db, fresh)).map((e) => e.key), ['inquiry_unbooked'], 'one enrolment')
   assert.equal((await actions(db, fresh)).length, 1, 'one step scheduled')
   assert.equal((await rows(db, `select 1 from followup_events where lead_id = $1 and kind = 'tracked'`, [fresh])).length, 1)
