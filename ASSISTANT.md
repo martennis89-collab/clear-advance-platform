@@ -141,6 +141,10 @@ not representative of answer quality. The page shows what lands in `leads` and
 npm run assistant:demo -- --page "C:\path\to\landing-page-folder"
 ```
 
+For a Vercel-style project pass its `public` folder. Add `--bottom-mobile 76`
+(any pixel value) if the page fixes a button or bar to the bottom of a phone
+screen; on a real embed the same thing is the `data-bottom-mobile` attribute.
+
 The folder's `index.html` is served with the widget's script tag added in the
 response only. `/` is the operator preview (drafts readable, test leads),
 `/visitor` is what a visitor would get (approved knowledge only), `/demo/crm`

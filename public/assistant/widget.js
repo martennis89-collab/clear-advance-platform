@@ -4,6 +4,11 @@
  *   <script src="https://<platform>/assistant/widget.js"
  *           data-assistant="ca_as_..." defer></script>
  *
+ * Optional, for a page that already has something fixed along its bottom edge
+ * (a sticky button, a cookie bar): data-bottom="24" lifts the chat button that
+ * many pixels from the bottom at every width, data-bottom-mobile="76" only on
+ * narrow screens.
+ *
  * One script tag, no build step, no framework, no secret. It works on a static
  * page because everything it is allowed to do is decided by the platform: the
  * id above only says WHICH assistant, and the platform answers only for pages
@@ -41,6 +46,12 @@
   if (!script) return
   var assistantId = script.getAttribute('data-assistant') || ''
   var previewEndpoint = script.getAttribute('data-preview-endpoint')
+  var px = function (name) {
+    var value = parseInt(script.getAttribute(name) || '', 10)
+    return value >= 0 && value <= 400 ? value : null
+  }
+  var bottom = px('data-bottom')
+  var bottomMobile = px('data-bottom-mobile')
   var apiBase = (script.getAttribute('data-api') || new URL(script.src, location.href).origin).replace(/\/$/, '')
   var API = apiBase + '/api/v1/assistant'
 
@@ -108,7 +119,7 @@
     '*{box-sizing:border-box}' +
     '.root{font-family:var(--ca-font);color:var(--ca-text);font-size:15px;line-height:1.45}' +
     'button{font:inherit;color:inherit;cursor:pointer}' +
-    '.launcher{position:fixed;right:20px;bottom:20px;z-index:2147483000;display:flex;align-items:center;gap:10px;' +
+    '.launcher{position:fixed;right:20px;bottom:var(--ca-bottom,20px);z-index:2147483000;display:flex;align-items:center;gap:10px;' +
     'padding:12px 18px;border:0;border-radius:999px;background:var(--ca-primary);color:var(--ca-on-primary);' +
     'box-shadow:0 6px 24px rgba(0,0,0,.18);font-weight:600}' +
     '.launcher svg{width:20px;height:20px;flex:none}' +
@@ -161,7 +172,9 @@
     '.fine button{background:none;border:0;padding:4px 0;color:var(--ca-primary);font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}' +
     '.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +
     '@media (max-width:480px){.panel{right:0;bottom:0;width:100vw;max-width:100vw;height:100vh;height:100dvh;border-radius:0}' +
-    '.launcher{right:14px;bottom:14px}}'
+    '.launcher{right:14px;bottom:var(--ca-bottom-mobile,var(--ca-bottom,14px));padding:0;width:52px;height:52px;justify-content:center}' +
+    '.launcher span{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +
+    '.launcher svg{width:24px;height:24px}}'
 
   var state = {
     config: null,
@@ -348,6 +361,8 @@
       pageFont = getComputedStyle(document.body).fontFamily
     } catch (e) {}
     root.style.setProperty('--ca-font', c.brand.font || pageFont || 'system-ui, sans-serif')
+    if (bottom !== null) root.style.setProperty('--ca-bottom', bottom + 'px')
+    if (bottomMobile !== null) root.style.setProperty('--ca-bottom-mobile', bottomMobile + 'px')
     shadow.appendChild(h('style', { text: CSS }))
 
     el.launcher = h('button', { class: 'launcher', type: 'button', 'aria-label': t.open, 'aria-haspopup': 'dialog', on: { click: open } }, [

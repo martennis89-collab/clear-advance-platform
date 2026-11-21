@@ -66,6 +66,9 @@ if (pageDir) {
     process.exit(1)
   }
 }
+// --bottom-mobile <px>: lift the chat button above something the page fixes to its bottom edge.
+const liftFlag = process.argv.indexOf('--bottom-mobile')
+const lift = liftFlag !== -1 && /^\d{1,3}$/.test(process.argv[liftFlag + 1] ?? '') ? process.argv[liftFlag + 1] : null
 // On its own page the assistant keeps the pack's own clinic name; the stub page uses an invented one.
 const CLINIC = pageDir ? 'SNAP Dental Care' : 'Демо Дентал'
 
@@ -124,7 +127,7 @@ const MIME: Record<string, string> = {
 async function landingPage(preview: boolean): Promise<string> {
   const html = await readFile(resolve(pageDir!, 'index.html'), 'utf8')
   const tag =
-    `<script src="/assistant/widget.js" ${preview ? 'data-preview-endpoint="/demo/preview"' : `data-assistant="${harness.publicIdA}"`} defer></script>`
+    `<script src="/assistant/widget.js" ${preview ? 'data-preview-endpoint="/demo/preview"' : `data-assistant="${harness.publicIdA}"`}${lift ? ` data-bottom-mobile="${lift}"` : ''} defer></script>`
   return /<\/body>/i.test(html) ? html.replace(/<\/body>/i, `${tag}\n</body>`) : html + tag
 }
 
