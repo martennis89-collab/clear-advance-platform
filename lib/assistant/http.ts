@@ -9,6 +9,7 @@ import { runTurn, sanitiseHistory, sanitiseMessage } from '@/lib/assistant/engin
 import { submitAssistantLead } from '@/lib/assistant/lead'
 import type { AssistantProvider } from '@/lib/assistant/provider'
 import { bearerSessionToken, signSessionToken, verifySessionToken } from '@/lib/assistant/session'
+import { logAction, sanitiseClientAction } from '@/lib/assistant/transcript'
 import { clientIp, rateLimit } from '@/lib/ingest/rateLimit'
 import { deliverLeadCreated, type LeadOrganization } from '@/lib/leads/create'
 
@@ -350,8 +351,11 @@ export async function handleLead(request: Request, deps: AssistantDeps): Promise
     sanitiseHistory(body.history),
   )
   if (!result.ok) {
+    // A form the visitor has to correct is not a failed enquiry; a server error is.
+    if (result.error !== 'invalid_input') await logAction(deps.admin, session.id, 'lead_failed')
     return json(result, result.error === 'invalid_input' ? 400 : 500, origin)
   }
+  if (!result.deduplicated) await logAction(deps.admin, session.id, 'lead_submitted')
 
   // Same rule as the questionnaire route: deliver this lead's event after the
   // response, only with marketing consent, and only for a lead this request
@@ -373,4 +377,34 @@ export async function handleLead(request: Request, deps: AssistantDeps): Promise
     result.deduplicated ? 200 : 201,
     origin,
   )
+}
+
+/**
+ * POST event: something the visitor did that is not a message - clicked a
+ * suggestion, opened the form, closed the chat.
+ *
+ * It is a name from a closed list (lib/assistant/transcript.ts) and nothing
+ * else: no text, no element, no page data. Whether an enquiry was sent is not
+ * taken from here; handleLead records that itself.
+ */
+export async function handleEvent(request: Request, deps: AssistantDeps): Promise<Response> {
+  const origin = request.headers.get('origin')
+  const ip = clientIp(request.headers)
+  const tooMany = limited(`assistant-event:${ip}`, 60, 60, origin)
+  if (tooMany) return tooMany
+
+  const auth = await authorise(request, deps)
+  if ('response' in auth) return auth.response
+  const { session } = auth.context
+
+  const perSession = limited(`assistant-event-rate:${session.id}`, 20, 60, origin)
+  if (perSession) return perSession
+
+  const body = await readJson(request)
+  if (!body) return json({ ok: false, error: 'invalid_json' }, 400, origin)
+  const action = sanitiseClientAction(body.name, body.from)
+  if (!action) return json({ ok: false, error: 'invalid_input', field: 'name' }, 400, origin)
+
+  await logAction(deps.admin, session.id, action.name, action.meta)
+  return json({ ok: true }, 200, origin)
 }

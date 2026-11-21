@@ -11,6 +11,7 @@ import {
 } from '@/lib/assistant/provider'
 import { ScriptedProvider } from '@/lib/assistant/scripted'
 import { mergeSignals, sanitiseSignals, type Signals } from '@/lib/assistant/signals'
+import { logTurn } from '@/lib/assistant/transcript'
 
 /**
  * One turn of a conversation.
@@ -20,10 +21,13 @@ import { mergeSignals, sanitiseSignals, type Signals } from '@/lib/assistant/sig
  *     -> ask the model for a reply + a structured read of the visitor
  *     -> check the reply in code
  *     -> record tokens and signals
+ *     -> record the turn itself (lib/assistant/transcript.ts)
  *
- * No message text is written anywhere. The history arrives with each request
- * from the visitor's own browser, is trimmed here, and is forgotten when the
- * response is sent.
+ * The question and the answer are stored, with phone numbers and e-mail
+ * addresses removed from the question first, and are deleted with the session
+ * after 30 days. The history that arrives with each request from the visitor's
+ * browser is only context for the model: it is trimmed here and not stored
+ * again.
  */
 
 /** Turns of history sent to the model. Enough for context, bounded for cost. */
@@ -131,6 +135,9 @@ export async function runTurn(
   }
 
   const known: Signals = sanitiseSignals(session.signals)
+  // Contact details never reach the model or the transcript. Someone who wants
+  // to be called gives them in the form, where they go to the lead.
+  const message = redactContact(input.message)
   const degraded = async (): Promise<TurnResult> => {
     await firstRow(admin, 'assistant_record_turn', {
       p_session: session.id,
@@ -140,6 +147,11 @@ export async function runTurn(
       p_gap: false,
       p_cta: true,
     }).catch(() => null)
+    await logTurn(admin, session.id, {
+      question: message,
+      answer: FALLBACK_REPLY[locale],
+      meta: { gap: false, degraded: true, offered: !session.lead_id },
+    })
     // The form does not depend on the model. Whatever broke, the visitor can
     // still ask to be contacted.
     return {
@@ -168,7 +180,6 @@ export async function runTurn(
     return degraded()
   }
 
-  const message = redactContact(input.message)
   let turn
   try {
     turn = await provider.turn({
@@ -213,6 +224,11 @@ export async function runTurn(
     // Losing a counter must not cost the visitor their answer.
     console.error('[assistant] record failed', err instanceof Error ? err.message : err)
   }
+  await logTurn(admin, session.id, {
+    question: message,
+    answer: reply,
+    meta: { gap, degraded: false, offered: offer, intent: turn.intent },
+  })
 
   return {
     ok: true,

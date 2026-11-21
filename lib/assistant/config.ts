@@ -96,7 +96,7 @@ const DEFAULTS = {
     greeting:
       'Здравейте! Аз съм виртуалният AI асистент на {clinic}.\n\nМога да Ви помогна с информация за {service} и как да заявите консултация.\n\nКакво бихте искали да знаете?',
     notice:
-      'Разговаряте с AI асистент, не с лекар. Отговорите са обща информация, а не диагноза. Моля, не споделяйте чувствителни медицински данни. Съобщенията се обработват автоматично, за да получите отговор.',
+      'Разговаряте с AI асистент, не с лекар. Отговорите са обща информация, а не диагноза. Моля, не споделяйте чувствителни медицински данни. Съобщенията се обработват автоматично, за да получите отговор, и разговорът се съхранява до 30 дни, за да проверяваме и подобряваме отговорите.',
     launcher: 'Попитайте асистента',
     placeholder: 'Напишете въпроса си…',
     cta: 'Заявете консултация',
@@ -109,7 +109,7 @@ const DEFAULTS = {
     greeting:
       'Hello! I am the virtual AI assistant of {clinic}.\n\nI can help with information about {service} and how to request a consultation.\n\nWhat would you like to know?',
     notice:
-      'You are chatting with an AI assistant, not a dentist. Answers are general information, not a diagnosis. Please do not share sensitive medical details. Messages are processed automatically to answer you.',
+      'You are chatting with an AI assistant, not a dentist. Answers are general information, not a diagnosis. Please do not share sensitive medical details. Messages are processed automatically to answer you, and the conversation is kept for up to 30 days so that the answers can be checked and improved.',
     launcher: 'Ask the assistant',
     placeholder: 'Type your question…',
     cta: 'Request a consultation',

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   handleConfig,
+  handleEvent,
   handleLead,
   handleMessage,
   handleSession,
@@ -50,6 +51,12 @@ const leads = async (h: Harness) =>
   (await h.db.query<Record<string, any>>(`select * from public.leads order by created_at`)).rows
 const events = async (h: Harness) =>
   (await h.db.query<Record<string, any>>(`select * from public.tracking_events`)).rows
+const transcript = async (h: Harness) =>
+  (await h.db.query<Record<string, any>>(`select * from public.assistant_events order by id`)).rows
+async function act(h: Harness, token: string | undefined, body: Record<string, unknown>, options: Parameters<typeof post>[2] = {}) {
+  const res = await handleEvent(post('/api/v1/assistant/event', body, { token, ...options }), h.deps)
+  return { status: res.status, body: (await res.json()) as Record<string, any> }
+}
 const session = async (h: Harness) =>
   (await h.db.query<Record<string, any>>(`select * from public.assistant_sessions order by created_at desc limit 1`)).rows[0]
 
@@ -427,7 +434,7 @@ test('16. consent: no notice, no conversation; no privacy consent, no lead', asy
   assert.equal((await h.db.query(`select 1 from public.assistant_sessions`)).rows.length, 0)
 
   const { body: s } = await open(h)
-  assert.equal((await session(h)).notice_version, 'snap-draft-1', 'which notice was accepted is recorded')
+  assert.equal((await session(h)).notice_version, 'snap-draft-2', 'which notice was accepted is recorded')
   const noConsent = await lead(h, s.token, { consent_privacy: false })
   assert.equal(noConsent.status, 400)
   assert.equal(noConsent.body.field, 'consent_privacy')
@@ -438,7 +445,7 @@ test('16. consent: no notice, no conversation; no privacy consent, no lead', asy
   assert.equal((await leads(h)).length, 0)
 })
 
-test('16b. nothing a visitor types is stored, and contact details never reach the model', async () => {
+test('16b. what a visitor types is stored only in the conversation record, and contact details nowhere', async () => {
   const h = await createHarness()
   const { body: s } = await open(h)
   const secret = 'ПАРОДОНТИТ-и-диабет-7731'
@@ -458,6 +465,11 @@ test('16b. nothing a visitor types is stored, and contact details never reach th
     assert.ok(!dump.includes(secret), `${table} must not contain message text`)
     assert.ok(!dump.includes('0888 765 432'), `${table} must not contain a typed phone number`)
   }
+  // The one place the conversation is kept - and even there, no way to reach the person.
+  const record = JSON.stringify(await transcript(h))
+  assert.ok(record.includes(secret), 'the question is in the conversation record')
+  assert.doesNotMatch(record, /0888 765 432|888 111 222|ivan@example\.bg/, 'phone and email are redacted before storage')
+  assert.match(record, /\[phone\]/)
   // The session holds enumerated values only.
   const { signals } = await session(h)
   for (const value of Object.values(signals)) assert.match(String(value), /^[a-z_]+$/)
@@ -637,4 +649,77 @@ test('S6. retention: sessions are purged after the window, leads are untouched',
   await lead(again, t.body.token)
   await again.db.exec(`select set_config('app.erasing', 'on', false); delete from public.tracking_events; delete from public.leads;`)
   assert.equal((await session(again)).lead_id, null)
+})
+
+// -------------------------------------------------------- conversation record
+
+test('T1. a conversation is recorded as it happened: question, answer, actions, enquiry', async () => {
+  const h = await createHarness()
+  const { body: s } = await open(h)
+  assert.equal((await transcript(h)).length, 0, 'accepting the notice records nothing yet')
+
+  assert.equal((await act(h, s.token, { name: 'suggestion_clicked' })).status, 200)
+  const turn = await say(h, s.token, 'Колко часа на ден се носят алайнерите?')
+  assert.equal(turn.status, 200)
+  assert.equal((await act(h, s.token, { name: 'cta_clicked', from: 'conversation', text: 'ignored' })).status, 200)
+  assert.equal((await act(h, s.token, { name: 'form_opened' })).status, 200)
+  assert.equal((await lead(h, s.token)).status, 201)
+  assert.equal((await act(h, s.token, { name: 'closed' })).status, 200)
+
+  const rows = await transcript(h)
+  assert.deepEqual(
+    rows.map((r) => r.name ?? r.kind),
+    ['suggestion_clicked', 'visitor', 'assistant', 'cta_clicked', 'form_opened', 'lead_submitted', 'closed'],
+  )
+  assert.equal(rows[1].body, 'Колко часа на ден се носят алайнерите?')
+  assert.equal(rows[2].body, turn.body.reply, 'the answer stored is the answer the visitor was shown')
+  assert.equal(rows[2].meta.degraded, false)
+  assert.deepEqual(rows[3].meta, { from: 'conversation' }, 'an action carries nothing a page chose to add')
+  for (const row of rows) assert.equal(row.organization_id, h.a, 'the tenant comes from the session')
+
+  // Sending the same enquiry again is not a second enquiry in the record either.
+  await lead(h, s.token)
+  assert.equal((await transcript(h)).filter((r) => r.name === 'lead_submitted').length, 1)
+})
+
+test('T2. only named actions from a real session are recorded; a page cannot claim an enquiry', async () => {
+  const h = await createHarness()
+  const { body: s } = await open(h)
+  assert.equal((await act(h, s.token, { name: 'lead_submitted' })).status, 400, 'the server records outcomes itself')
+  assert.equal((await act(h, s.token, { name: 'Имам диабет' })).status, 400, 'no free text through the action door')
+  assert.equal((await act(h, s.token, {})).status, 400)
+  assert.equal((await act(h, undefined, { name: 'closed' })).status, 401, 'no session, no record')
+  assert.equal((await act(h, s.token, { name: 'closed' }, { origin: 'https://elsewhere.test' })).status, 404)
+  assert.equal((await transcript(h)).length, 0)
+})
+
+test('T3. the fallback reply is recorded too, marked as such', async () => {
+  const h = await createHarness()
+  const { body: s } = await open(h)
+  h.provider.fail = true
+  const turn = await say(h, s.token, 'Колко струва лечението?')
+  assert.equal(turn.body.degraded, true)
+  const rows = await transcript(h)
+  assert.equal(rows.length, 2)
+  assert.equal(rows[1].body, turn.body.reply)
+  assert.equal(rows[1].meta.degraded, true)
+})
+
+test('T4. the record is deleted with its session, and only a platform admin can read it', async () => {
+  const h = await createHarness()
+  const { body: s } = await open(h)
+  await say(h, s.token, 'Колко време продължава лечението?')
+  assert.equal((await transcript(h)).length, 2)
+
+  const policies = await h.db.query<{ policyname: string; cmd: string; qual: string }>(
+    `select policyname, cmd, qual from pg_policies where schemaname = 'public' and tablename = 'assistant_events'`,
+  )
+  assert.equal(policies.rows.length, 1, 'one policy: read, for platform admins')
+  assert.equal(policies.rows[0].cmd, 'SELECT')
+  assert.match(policies.rows[0].qual, /is_platform_admin/)
+  assert.doesNotMatch(policies.rows[0].qual, /is_org_member/, 'not the clinic: a visitor may have typed something about their health')
+
+  await h.db.query(`update public.assistant_sessions set created_at = now() - interval '31 days'`)
+  await h.db.query(`select * from public.purge_expired_assistant_sessions()`)
+  assert.equal((await transcript(h)).length, 0, 'no transcript outlives its session')
 })

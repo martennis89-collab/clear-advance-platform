@@ -27,7 +27,9 @@
  *
  * Nothing is persisted in the browser. The conversation lives in this script's
  * memory and is gone when the tab closes; no cookie and no localStorage entry
- * is written.
+ * is written. The platform keeps its own record of the conversation for 30 days
+ * (the notice the visitor accepts says so); that is the server's doing, not
+ * this script's.
  *
  * The host page may define, before or after this script loads:
  *
@@ -285,6 +287,22 @@
     })
   }
 
+  // What the visitor did, for the conversation record the notice tells them
+  // about: a name from a short fixed list, never text. Sent only once a session
+  // exists - that is, after the notice was accepted - and never waited for.
+  function record(name, from) {
+    if (!state.token) return
+    try {
+      fetch(API + '/event', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + state.token },
+        body: JSON.stringify(from ? { name: name, from: from } : { name: name }),
+        credentials: 'omit',
+        keepalive: true,
+      }).catch(function () {})
+    } catch (e) {}
+  }
+
   function openSession() {
     if (previewEndpoint) {
       // An operator's preview: the platform checks the signed-in user itself.
@@ -401,7 +419,7 @@
       },
     })
     el.send = h('button', { class: 'send', type: 'button', 'aria-label': t.send, disabled: true, on: { click: submitMessage } }, [svg('M5 12h14M13 6l6 6-6 6')])
-    el.footCta = h('button', { type: 'button', text: c.cta_label, hidden: true, on: { click: function () { emit('cta_clicked', { from: 'footer' }); showForm() } } })
+    el.footCta = h('button', { type: 'button', text: c.cta_label, hidden: true, on: { click: function () { emit('cta_clicked', { from: 'footer' }); record('cta_clicked', 'footer'); showForm() } } })
 
     el.panel = h('div', { class: 'panel', role: 'dialog', 'aria-modal': 'false', 'aria-label': c.clinic_name + ' · ' + t.badge, hidden: true }, [
       h('div', { class: 'head' }, [
@@ -459,6 +477,7 @@
     el.panel.hidden = true
     el.launcher.hidden = false
     el.launcher.focus()
+    record('closed')
     if (state.userMessages > 0 && !state.leadSent) emit('assistant_closed_without_lead', { messages: state.userMessages })
   }
 
@@ -508,6 +527,7 @@
             on: {
               click: function () {
                 emit('suggestion_clicked')
+                record('suggestion_clicked')
                 chips.remove()
                 send(text)
               },
@@ -613,6 +633,7 @@
         on: {
           click: function (e) {
             emit('cta_clicked', { from: 'conversation' })
+            record('cta_clicked', 'conversation')
             e.currentTarget.remove()
             el.cta = null
             showForm()
@@ -634,6 +655,7 @@
   function showForm() {
     if (state.formOpen || state.leadSent || !state.token) return
     state.formOpen = true
+    record('form_opened')
     if (el.cta) {
       el.cta.remove()
       el.cta = null
@@ -668,6 +690,7 @@
       }
     })
     cancel.addEventListener('click', function () {
+      record('form_cancelled')
       form.remove()
       state.formOpen = false
       el.input.focus()

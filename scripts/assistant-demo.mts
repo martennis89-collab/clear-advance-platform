@@ -36,6 +36,7 @@ import { providerFromEnv } from '../lib/assistant/engine.ts'
 import {
   handleConfig,
   handleLead,
+  handleEvent,
   handleMessage,
   handleOptions,
   handleSession,
@@ -173,7 +174,21 @@ async function crm() {
     `select mode, message_count, tokens_in, tokens_out, signals, knowledge_gaps, (lead_id is not null) as became_lead
        from public.assistant_sessions order by created_at desc limit 5`,
   )
-  return { leads: leads.rows, conversion_events: events.rows, recent_sessions: sessions.rows }
+  // The conversation record, newest session first: what was asked, what was
+  // answered, what the visitor did. The /admin page shows the same rows.
+  const transcript = await harness.db.query(
+    `select e.session_id, e.created_at, e.kind, e.name, e.body, e.meta
+       from public.assistant_events e
+       join public.assistant_sessions s on s.id = e.session_id
+      order by s.created_at desc, e.id
+      limit 200`,
+  )
+  return {
+    leads: leads.rows,
+    conversion_events: events.rows,
+    recent_sessions: sessions.rows,
+    conversations: transcript.rows,
+  }
 }
 
 const server = createServer(async (req, res) => {
@@ -219,6 +234,7 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/api/v1/assistant/config') return send(await handleConfig(request, deps))
     if (url.pathname === '/api/v1/assistant/session') return send(await handleSession(request, deps))
     if (url.pathname === '/api/v1/assistant/message') return send(await handleMessage(request, deps))
+    if (url.pathname === '/api/v1/assistant/event') return send(await handleEvent(request, deps))
     if (url.pathname === '/api/v1/assistant/lead') {
       const response = await handleLead(request, deps)
       // Stands in for Next's after(): run what was scheduled for after the response.

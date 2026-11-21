@@ -11,8 +11,9 @@ export const dynamic = 'force-dynamic'
 /**
  * One client's chat assistant, seen from the Clear Advance side.
  *
- * Read-only on purpose. It answers "what state is this in?" and lets an
- * operator talk to it in preview. Approving knowledge and switching the
+ * Read-only on purpose. It answers "what state is this in?", lists the recent
+ * conversations (each opens to its full record), and lets an operator talk to
+ * the assistant in preview. Approving knowledge and switching the
  * assistant on are deliberate acts done outside this page (ASSISTANT.md) -
  * this pilot does not put a "publish" button next to unreviewed clinical text.
  */
@@ -80,6 +81,32 @@ export default async function AdminAssistantPage({
     .eq('assistant_id', assistant.id)
     .eq('day', today)
     .maybeSingle()
+
+  // The last conversations, newest first. Sessions are purged after 30 days, so
+  // this is never a long list; fifty is a page, not a report.
+  const { data: sessionRows } = await supabase
+    .from('assistant_sessions')
+    .select('id, mode, created_at, message_count, knowledge_gaps, cta_shown, lead_id')
+    .eq('assistant_id', assistant.id)
+    .order('created_at', { ascending: false })
+    .limit(50)
+  const conversations = (sessionRows ?? []) as Array<{
+    id: string
+    mode: 'public' | 'preview'
+    created_at: string
+    message_count: number
+    knowledge_gaps: number
+    cta_shown: boolean
+    lead_id: string | null
+  }>
+  const when = (value: string) =>
+    new Date(value).toLocaleString('en-GB', {
+      timeZone: 'Europe/Sofia',
+      day: 'numeric',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    })
 
   const globallyOn = assistantGloballyEnabled()
   const modelReady = Boolean(process.env.OPENAI_API_KEY && process.env.ASSISTANT_OPENAI_MODEL)
@@ -169,6 +196,38 @@ export default async function AdminAssistantPage({
             </li>
           ))}
         </ul>
+      </div>
+
+      <div className={panel}>
+        <h2 className="text-sm font-medium">
+          Conversations <span className={muted}>· last {conversations.length}, kept for 30 days</span>
+        </h2>
+        <p className={`mt-2 text-sm ${muted}`}>
+          Every conversation, with what the visitor asked, what the assistant answered and what the visitor did.
+          Open one to read it. Times are Europe/Sofia.
+        </p>
+        {conversations.length === 0 ? (
+          <p className={`mt-3 text-sm ${muted}`}>No conversations yet.</p>
+        ) : (
+          <ul className="mt-3 flex flex-col divide-y divide-[var(--color-line)] text-sm">
+            {conversations.map((conversation) => (
+              <li key={conversation.id} className="py-2">
+                <Link
+                  href={`/admin/clients/${slug}/assistant/conversations/${conversation.id}`}
+                  className="underline underline-offset-4"
+                >
+                  {when(conversation.created_at)}
+                </Link>{' '}
+                <span className={muted}>
+                  · {conversation.mode === 'preview' ? 'operator preview' : 'visitor'} · {conversation.message_count}{' '}
+                  {conversation.message_count === 1 ? 'message' : 'messages'}
+                  {conversation.knowledge_gaps > 0 ? ` · ${conversation.knowledge_gaps} unanswered` : ''}
+                </span>
+                {conversation.lead_id ? ' · sent an enquiry' : ''}
+              </li>
+            ))}
+          </ul>
+        )}
       </div>
 
       <div className={panel}>

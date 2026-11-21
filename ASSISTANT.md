@@ -76,7 +76,8 @@ are deliberately not the Kamborlieva question ids or weights.
 | Drafts never reach a visitor | public path calls `assistant_knowledge_published`, which has no way to ask for drafts |
 | No invented prices | `guardReply`: any money amount not present in the supplied knowledge replaces the whole reply |
 | Contact details do not go to the model | `redactContact` on every message and history turn |
-| Nothing typed is stored | no transcript table; sessions hold counters + enumerated signals; history lives in the tab |
+| The conversation record cannot identify or outlive the visitor | `assistant_events`: contact details removed before storage (`redactContact`), deleted with the session after 30 days, readable by platform admins only (RLS), written only through `assistant_log_turn` / `assistant_log_action` |
+| A page cannot write text into the record, or claim an enquiry | `POST /event` takes a name from a closed list (`lib/assistant/transcript.ts`); `lead_submitted` / `lead_failed` are written by the server |
 | Model down ≠ dead end | fixed fallback reply + the enquiry form, which does not need the model |
 | Operators cannot leave fake patients | preview leads are forced `is_test`, marketing consent forced off |
 | One lead per conversation | server-derived `event_id` + the existing unique index |
@@ -91,6 +92,23 @@ Known limits, stated plainly:
   if abuse appears; the session endpoint is the place.
 - Streaming is not implemented. Replies arrive whole, with a typing indicator.
 - Conversation is lost on page reload (nothing is persisted in the browser, by design).
+
+## The conversation record
+
+Since 2026-11-21 (migration `0033`), each conversation is kept for the platform
+operator: what the visitor asked, what the assistant answered, and what the
+visitor did - clicked a suggestion, clicked "request a consultation", opened or
+closed the form, sent an enquiry, closed the chat.
+
+- **Where to read it:** `/admin/clients/<slug>/assistant` lists the last 50
+  conversations; each opens to its full record. In the local demo the same rows
+  are under `conversations` at `/demo/crm`.
+- **What is not in it:** phone numbers and e-mail addresses (removed before
+  storage - the lead holds those), and anything typed into the enquiry form.
+- **What may be in it:** whatever else the visitor chose to type, including
+  something about their health. That is why the clinic's users cannot read it,
+  why it is deleted after 30 days, and why the notice says it is kept.
+- **Refused turns** (session expired, message allowance spent) leave no row.
 
 ## Knowledge
 
@@ -196,13 +214,15 @@ Not done, and not Claude's or the code's to decide:
    request. Until then those entries stay drafts and the assistant says it has
    no confirmed information.
 3. **GDPR** - a Bulgarian lawyer's view on: the lawful basis for processing
-   chat text that may contain health data; the notice wording and whether
+   and now STORING (30 days) chat text that may contain health data, and whether
+   the clinic or Clear Advance is the controller of that record; the notice wording and whether
    acknowledging it is sufficient; a data processing agreement with OpenAI and
    the data-residency/retention settings on that account; listing OpenAI as a
    processor in the clinic's privacy notice; the 30-day session retention.
-4. **A published privacy notice** to link from the widget (`privacy_url`).
-5. **Brand values** - the SNAP colours in the pack were sampled from the logo
-   and are provisional.
+4. **A section on the assistant in the published privacy notice** the widget
+   links to (`privacy_url`). The SNAP page's notice exists but does not mention
+   the assistant, its 30-day conversation record or OpenAI.
+5. **Brand values** - done: the SNAP pack uses the landing page's own tokens.
 6. **Answer quality** - a review of real model answers in preview, in
    Bulgarian, by Martin and Dr Hadzhieva. The automated tests prove the rails,
    not the bedside manner.

@@ -32,20 +32,21 @@ export const SNAP_DENTAL_CARE: TenantPack = {
       'Invisalign за деца',
       'Искам консултация',
     ],
-    notice_version: 'snap-draft-1',
-    // The landing page's legal pages are still placeholders. Set this to the
-    // published privacy notice before the assistant is enabled.
-    privacy_url: null,
+    // -2: the notice now says the conversation is kept for up to 30 days.
+    notice_version: 'snap-draft-2',
+    // The landing page's own privacy notice. It does not yet have a section on
+    // the assistant; it needs one before the assistant is enabled.
+    privacy_url: 'https://invisalign.snapdental.eu/privacy',
     // Same contact fields as the page's own form (project decision D-23).
     form: { email: 'required', city: 'required' },
-    // PROVISIONAL: sampled from the logo file, not from the landing page's
-    // design tokens. Replace with the page's real values before launch.
+    // The landing page's own design tokens (--ink, --paper, --surface, --muted
+    // in snap-invisalign-lp/public/index.html), so the chat reads as part of it.
     brand: {
-      primary: '#2a2623',
-      on_primary: '#f7f4ee',
-      surface: '#fbf9f5',
-      text: '#1b1a18',
-      muted: '#756a5c',
+      primary: '#1a1a1a',
+      on_primary: '#f6f2ec',
+      surface: '#fbf8f3',
+      text: '#1a1a1a',
+      muted: '#6f6757',
       radius: '16px',
     },
   },
@@ -81,6 +82,14 @@ export const SNAP_DENTAL_CARE: TenantPack = {
       title: 'Къде се намира клиниката',
       body: 'Клиниката се намира в София, ж.к. Манастирски ливади, ул. „Лъвски рид" 8, бл. 3. Консултациите и лечението се провеждат на място в клиниката.',
       source: 'Адрес от snapdental.eu (15.11.2026). НЕПРОВЕРЕН – да се потвърди преди одобрение.',
+    },
+    {
+      slug: 'working-hours',
+      category: 'контакт',
+      kind: 'clinic',
+      title: 'Работно време',
+      body: 'Клиниката работи от понеделник до петък, от 09:00 до 19:00 часа.',
+      source: 'snapdental.eu и лендинг страницата (21.11.2026). Да се потвърди от клиниката преди одобрение.',
     },
     {
       slug: 'consultation-process',
