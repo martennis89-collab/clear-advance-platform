@@ -152,6 +152,14 @@ export default async function AdminClientPage({
           >
             Client dashboard →
           </Link>
+                  {org.client_type !== 'ecommerce' ? (
+            <Link
+              href={`/admin/clients/${org.slug}/assistant`}
+              className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-3 py-1.5"
+            >
+              Chat assistant
+            </Link>
+          ) : null}
         </div>
       </div>
 

@@ -87,6 +87,39 @@ is as narrow as that one. Keep it that narrow:
 - If a client asks for anything beyond that (another stage, SMS, reminders, a second
   recipient, per-client wording), **stop and ask** rather than extending it.
 
+**Unlocked 2026-11-19 by Martin: the text chat assistant, as a pilot.** A visitor on a
+client's landing page can talk to an assistant that answers from that clinic's approved
+knowledge and, if they ask, sends a consultation request into the same lead pipeline a
+questionnaire uses (`lib/assistant/`, `ASSISTANT.md`). This is a narrow exception to "AI
+features of any kind", for one clinic (SNAP Dental Care) and one service (Invisalign),
+for development and internal testing. Keep it that narrow:
+
+- It is a second way INTO the lead pipeline, never a second pipeline. Leads are written
+  only by `lib/leads/create.ts`, which the questionnaire route also calls. Do not give
+  the assistant its own lead table, inbox, notification or conversion event.
+- Text only. No voice, audio or speech.
+- Conversations are recorded, within limits Martin set on 2026-11-21 (this replaces the
+  original "no message text is stored"): `assistant_events` holds what the visitor wrote,
+  what the assistant answered and a closed list of visitor actions, so the operator can
+  judge the answers and see what led to an enquiry. The limits are the rule now:
+  phone numbers and e-mail addresses are removed before storage (`redactContact`); the
+  record is deleted with its session after 30 days; only platform admins can read it, not
+  the clinic's users; the visitor is told in the notice before the first message. Still
+  never: message text in application logs, in `leads`, in `tracking_events`, or sent to
+  an ad platform.
+- A visitor is answered only from knowledge a named person approved. Seeding writes
+  drafts; nothing in code may approve an entry or enable an assistant on its own.
+- Public use needs `ASSISTANT_ENABLED=true` AND the assistant row enabled. Neither is to
+  be switched on, and no real patient text is to reach a model provider, without Martin's
+  separate approval after the privacy and clinical reviews.
+- The operator's list of conversations and the page for one conversation
+  (`/admin/clients/<slug>/assistant`) are in scope as of 2026-11-21. They are a list and
+  a transcript: no charts, funnels, filters or exports.
+- Still locked, and not to be started under this unlock: knowledge-editing UI, usage or
+  conversion dashboards beyond that list, billing or per-service entitlements, further
+  services or clinics, automations triggered by a conversation. If the pilot seems to
+  need one, **stop and ask**.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits

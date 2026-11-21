@@ -14,6 +14,8 @@ const COPY = {
     campaign: 'Кампания',
     direct: 'Директно',
     stage: 'Етап',
+    chat: 'Чат',
+    chatTitle: 'Запитване през чат асистента',
     intlLocale: 'bg-BG',
   },
   en: {
@@ -25,6 +27,8 @@ const COPY = {
     campaign: 'Campaign',
     direct: 'Direct',
     stage: 'Stage',
+    chat: 'Chat',
+    chatTitle: 'Enquiry made through the chat assistant',
     intlLocale: 'en-GB',
   },
 } as const
@@ -87,6 +91,16 @@ export function LeadsTable({
                 ) : (
                   lead.name
                 )}
+                {/* How the enquiry was made, not what brought the visitor:
+                    the campaign column still says that. */}
+                {lead.source === 'chatbot' ? (
+                  <span
+                    title={copy.chatTitle}
+                    className="ml-2 rounded border border-[var(--color-line)] px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-[var(--color-muted)]"
+                  >
+                    {copy.chat}
+                  </span>
+                ) : null}
               </td>
               <td className="whitespace-nowrap px-4 py-3">
                 <a href={`tel:${lead.phone_e164}`} className="underline underline-offset-4">

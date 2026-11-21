@@ -20,7 +20,10 @@
     "integration:set": "node --experimental-strip-types scripts/set-integration.mjs",
     "verify:delivery": "node --experimental-strip-types scripts/verify-delivery.mjs",
     "verify:commerce": "tsx --test --test-concurrency=1 tests/commerce*.test.mts",
-    "verify:outcomes": "node --experimental-strip-types scripts/verify-outcomes.mjs"
+    "verify:outcomes": "node --experimental-strip-types scripts/verify-outcomes.mjs",
+    "assistant:seed": "tsx scripts/assistant-seed.mts",
+    "assistant:approve": "tsx scripts/assistant-approve.mts",
+    "assistant:demo": "tsx scripts/assistant-demo.mts"
   },
   "dependencies": {
     "@supabase/ssr": "^0.8.0",
