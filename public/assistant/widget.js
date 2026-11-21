@@ -9,6 +9,15 @@
  * many pixels from the bottom at every width, data-bottom-mobile="76" only on
  * narrow screens.
  *
+ * A page can also make room from its own CSS instead of moving the button.
+ * Once the button exists, <html> carries data-ca-assistant="ready":
+ *
+ *   html[data-ca-assistant] .sticky-cta { right: 84px }
+ *
+ * and, on :root or any ancestor of <body>, `--ca-assistant-label: none` shows
+ * the icon without its label at widths where the label is otherwise visible
+ * (the name stays for screen readers).
+ *
  * One script tag, no build step, no framework, no secret. It works on a static
  * page because everything it is allowed to do is decided by the platform: the
  * id above only says WHICH assistant, and the platform answers only for pages
@@ -123,6 +132,7 @@
     'padding:12px 18px;border:0;border-radius:999px;background:var(--ca-primary);color:var(--ca-on-primary);' +
     'box-shadow:0 6px 24px rgba(0,0,0,.18);font-weight:600}' +
     '.launcher svg{width:20px;height:20px;flex:none}' +
+    '.launcher span{display:var(--ca-assistant-label,inline);white-space:nowrap}' +
     '.launcher:focus-visible,.panel button:focus-visible,.panel input:focus-visible,.panel textarea:focus-visible,.panel a:focus-visible{outline:3px solid var(--ca-primary);outline-offset:2px}' +
     '.panel{position:fixed;right:20px;bottom:20px;z-index:2147483001;width:384px;max-width:calc(100vw - 24px);' +
     'height:min(640px,calc(100vh - 40px));height:min(640px,calc(100dvh - 40px));display:flex;flex-direction:column;' +
@@ -169,7 +179,7 @@
     '.send[disabled]{opacity:.5;cursor:default}' +
     '.send svg{width:18px;height:18px}' +
     '.fine{display:flex;justify-content:space-between;gap:8px;align-items:center;margin-top:6px;font-size:11px;color:var(--ca-muted)}' +
-    '.fine button{background:none;border:0;padding:4px 0;color:var(--ca-primary);font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}' +
+    '.fine button{flex:none;white-space:nowrap;background:none;border:0;padding:4px 0;color:var(--ca-primary);font-size:12px;font-weight:600;text-decoration:underline;text-underline-offset:3px}' +
     '.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}' +
     '@media (max-width:480px){.panel{right:0;bottom:0;width:100vw;max-width:100vw;height:100vh;height:100dvh;border-radius:0}' +
     '.launcher{right:14px;bottom:var(--ca-bottom-mobile,var(--ca-bottom,14px));padding:0;width:52px;height:52px;justify-content:center}' +
@@ -414,6 +424,8 @@
     root.appendChild(el.panel)
     shadow.appendChild(root)
     document.body.appendChild(hostNode)
+    // Tells the page's own CSS there is now a chat button to make room for.
+    document.documentElement.setAttribute('data-ca-assistant', 'ready')
 
     // On a phone the keyboard covers the bottom of the layout viewport. Size
     // the panel to what is actually visible so the input stays on screen.
