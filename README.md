@@ -6,6 +6,7 @@ Kamborlieva is client #1, not the product — see `CLAUDE.md`.
 - `ARCHITECTURE.md` — where this is going
 - `PRODUCT.md` — the product contract and drift test
 - `ROADMAP.md` — what is built now and what remains locked
+- `FOLLOWUPS.md` — patient e-mail follow-up: what is built, what is switched off, what needs a decision
 
 ## Local setup
 
