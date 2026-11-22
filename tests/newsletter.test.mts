@@ -21,7 +21,7 @@ import {
   type SubscriberState,
 } from '../lib/newsletter/domain.ts'
 import { dispatchDue, dispatchIssue, project, recordProviderEvent, resendEvent, setFrequencyByToken, tally, unsubscribeByToken, type DispatchContext } from '../lib/newsletter/dispatch.ts'
-import { newsletterProvider, type NewsletterMessage, type NewsletterProvider } from '../lib/newsletter/provider.ts'
+import { newsletterProvider, resendRequest, type NewsletterMessage, type NewsletterProvider } from '../lib/newsletter/provider.ts'
 import { SAMPLE_VALUES, renderIssue, textErrors } from '../lib/newsletter/render.ts'
 import {
   NewsletterError,
@@ -78,7 +78,8 @@ const issueAt = { locale: 'bg' as const, send_at: TUESDAY }
 
 test('a person is written to because a permission is on file, and for no other reason', () => {
   assert.deepEqual(decide(subscriber(), issueAt, false), { eligible: true, reason: 'eligible' })
-  assert.deepEqual(decide(subscriber({ permission: 'legal_basis_documented' }), issueAt, false), { eligible: true, reason: 'eligible' })
+  // A basis someone documented in place of the person's own request is kept on file and sends nothing.
+  assert.deepEqual(decide(subscriber({ permission: 'legal_basis_documented' }), issueAt, false), { eligible: false, reason: 'needs_opt_in' })
   // A questionnaire on file, the box not ticked: on the list for review, written to by nobody.
   assert.deepEqual(decide(subscriber({ permission: 'review_required', status: 'review_required' }), issueAt, false), { eligible: false, reason: 'no_permission' })
   assert.deepEqual(decide(subscriber({ permission: null }), issueAt, false), { eligible: false, reason: 'no_permission' })
@@ -229,15 +230,15 @@ test('a period is whole days of the clinic’s calendar; growth counts people on
 
   const g = growth(
     [
-      { subscriber_id: 'a', event_type: 'opt_in', occurred_at: '2026-11-20T10:00:00.000Z' },
-      { subscriber_id: 'a', event_type: 'opt_in', occurred_at: '2026-11-21T10:00:00.000Z' },
+      { subscriber_id: 'a', event_type: 'opt_in', occurred_at: '2026-11-20T10:00:00.000Z', source: 'form' },
+      { subscriber_id: 'a', event_type: 'opt_in', occurred_at: '2026-11-21T10:00:00.000Z', source: 'staff' },
       { subscriber_id: 'b', event_type: 'review_required', occurred_at: '2026-11-21T10:00:00.000Z' },
       { subscriber_id: 'c', event_type: 'opt_in', occurred_at: '2026-10-01T10:00:00.000Z' },
     ],
     [{ reason: 'unsubscribed', created_at: '2026-11-22T10:00:00.000Z' }, { reason: 'hard_bounce', created_at: '2026-11-22T10:00:00.000Z' }, { reason: 'unsubscribed', created_at: '2026-09-01T10:00:00.000Z' }],
     range,
   )
-  assert.deepEqual(g, { added: 1, unsubscribed: 1, bounced: 1, complained: 0, net: -1 })
+  assert.deepEqual(g, { added: 1, bySource: { form: 1 }, unsubscribed: 1, bounced: 1, complained: 0, net: -1 }, 'counted once, under the source of the first request')
   const trend = weeklyTrend([delivery({ queued_at: '2026-11-17T08:00:00.000Z', delivered_at: '2026-11-17T08:01:00.000Z' })], range, 'Europe/Sofia')
   assert.deepEqual(trend.map((w) => [w.week, w.delivered]), [['2026-11-16', 1], ['2026-11-23', 0]])
 })
@@ -259,14 +260,52 @@ test('every switch stands on its own between an issue and anyone’s inbox', () 
   assert.equal(sendBlockers({ ...all, settings: null }).length, 2)
 })
 
-test('there is no real provider yet, so nothing can be handed to anyone whatever the switches say', () => {
-  const before = process.env.NEWSLETTER_SENDING
-  process.env.NEWSLETTER_SENDING = 'true'
+test('the provider exists only with the flag exactly "true" and a key; it sends one person at a time with their own way out', async () => {
+  const keep = { flag: process.env.NEWSLETTER_SENDING, key: process.env.RESEND_API_KEY, own: process.env.NEWSLETTER_RESEND_API_KEY }
+  const set = (flag?: string, key?: string) => {
+    for (const [name, value] of [['NEWSLETTER_SENDING', flag], ['RESEND_API_KEY', key], ['NEWSLETTER_RESEND_API_KEY', undefined]] as const) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+  const calls: { url: string; init: RequestInit }[] = []
+  const fake = (async (url: string, init: RequestInit) => {
+    calls.push({ url, init })
+    return new Response(JSON.stringify({ id: 're_test_1' }), { status: 200 })
+  }) as unknown as typeof fetch
+  const message: NewsletterMessage = {
+    to: 'maria@example.test', from: 'Клиника <news@clinic.example.test>', reply_to: 'office@clinic.example.test', subject: 'Тема', html: '<p>Здравейте</p>', text: 'Здравейте',
+    unsubscribe_url: 'https://app.example.test/n/abc', one_click_url: 'https://app.example.test/api/v1/newsletter/unsubscribe/abc',
+  }
   try {
-    assert.equal(newsletterProvider(), null)
+    set(undefined, 're_test_key')
+    assert.equal(newsletterProvider(fake), null, 'unset is off')
+    for (const flag of ['1', 'TRUE', 'yes', ' true']) {
+      set(flag, 're_test_key')
+      assert.equal(newsletterProvider(fake), null, `"${flag}" is off`)
+    }
+    set('true', undefined)
+    assert.equal(newsletterProvider(fake), null, 'no key, no provider')
+
+    set('true', 're_test_key')
+    const provider = newsletterProvider(fake)!
+    assert.deepEqual(await provider.send(message, 'nl:issue:hash'), { provider_id: 're_test_1' })
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].url, 'https://api.resend.com/emails', 'the send API, never Broadcasts or contacts')
+    const headers = calls[0].init.headers as Record<string, string>
+    assert.equal(headers['Idempotency-Key'], 'nl:issue:hash')
+    const body = JSON.parse(String(calls[0].init.body))
+    assert.deepEqual(body.to, ['maria@example.test'], 'one recipient per request')
+    assert.deepEqual(body.headers, { 'List-Unsubscribe': '<https://app.example.test/api/v1/newsletter/unsubscribe/abc>', 'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click' })
+    assert.deepEqual([body.from, body.reply_to], ['Клиника <news@clinic.example.test>', 'office@clinic.example.test'])
+    assert.deepEqual(Object.keys(resendRequest(message)).sort(), ['from', 'headers', 'html', 'reply_to', 'subject', 'text', 'to'], 'nothing else is handed over: no audience, segment, topic or contact')
+
+    // Not accepted is an error, so the delivery is retried and never marked accepted.
+    const refuse = (async () => new Response('{}', { status: 429 })) as unknown as typeof fetch
+    await assert.rejects(newsletterProvider(refuse)!.send(message, 'k'), /resend responded 429/)
   } finally {
-    if (before === undefined) delete process.env.NEWSLETTER_SENDING
-    else process.env.NEWSLETTER_SENDING = before
+    set(keep.flag, keep.key)
+    if (keep.own !== undefined) process.env.NEWSLETTER_RESEND_API_KEY = keep.own
   }
 })
 
@@ -564,6 +603,7 @@ test('at send time everyone is decided on again, the answer is written down, and
 
   // The exact message each person was sent is on file, with their own way out and nobody else's.
   const mail = [...w.provider.sent.values()].find((s) => s.message.to === 'petar@example.test')!.message
+  assert.match(mail.one_click_url, /^https:\/\/app\.example\.test\/api\/v1\/newsletter\/unsubscribe\/[0-9a-f-]{36}$/)
   assert.match(mail.text, /^Здравейте, Петър,/)
   const [{ unsubscribe_token }] = await rows<{ unsubscribe_token: string }>(w.db, `select unsubscribe_token from newsletter_subscribers where organization_id = $1 and email_normalized = 'petar@example.test'`, [c.id])
   assert.equal(mail.unsubscribe_url, `https://app.example.test/n/${unsubscribe_token}`)

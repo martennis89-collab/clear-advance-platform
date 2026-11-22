@@ -313,6 +313,8 @@ create table if not exists public.newsletter_permission_events (
   purpose              text not null default 'newsletter' check (purpose = 'newsletter'),
   source               text not null check (source in ('form', 'staff', 'import', 'unsubscribe_link', 'provider', 'system')),
   source_url           text check (source_url is null or char_length(source_url) <= 500),
+  -- Which form the permission was given on ("snap-invisalign-lp/thanks"), when it was a form.
+  source_form          text check (source_form is null or char_length(source_form) <= 120),
   consent_text_version text check (consent_text_version is null or char_length(consent_text_version) <= 80),
   evidence             text check (evidence is null or char_length(evidence) <= 1000),
   actor_user_id        uuid default auth.uid() references auth.users (id) on delete set null,
@@ -441,7 +443,10 @@ select
     when x.reason is not null       then 'suppressed'
     when coalesce(f.do_not_contact, false) then 'suppressed'
     when p.event_type = 'withdrawn' then 'unsubscribed'
-    when p.event_type in ('opt_in', 'legal_basis_documented') then 'subscribed'
+    -- Only the person's own request. A basis someone documented instead is kept
+    -- on file but does not make a subscriber: the mail provider's terms require
+    -- that recipients "explicitly opted in" (see lib/newsletter/provider.ts).
+    when p.event_type = 'opt_in' then 'subscribed'
     else 'review_required'
   end as status
 from public.newsletter_subscribers s
@@ -883,6 +888,8 @@ grant select, insert on table public.newsletter_audit_events to authenticated;
 -- Counts per clinic, and nothing that names a person. A platform admin gets
 -- this for every clinic whether or not they are assigned to it; a clinic's
 -- list itself stays behind newsletter_reader.
+-- Dropped first so that a re-run may change the columns it returns.
+drop function if exists public.newsletter_agency_summary(timestamptz, timestamptz);
 create or replace function public.newsletter_agency_summary(p_from timestamptz, p_to timestamptz)
 returns table (
   organization_id uuid,
@@ -900,7 +907,9 @@ returns table (
   failed          bigint,
   clickers        bigint,
   awaiting_approval bigint,
-  next_send_at    timestamptz
+  next_send_at    timestamptz,
+  new_from_form   bigint,
+  new_from_staff  bigint
 )
 language sql
 stable
@@ -913,7 +922,7 @@ as $$
     (select count(*) from newsletter_subscriber_state s where s.organization_id = o.id and s.status = 'review_required'),
     (select count(*) from newsletter_subscriber_state s where s.organization_id = o.id and s.status not in ('subscribed', 'review_required')),
     (select count(distinct e.subscriber_id) from newsletter_permission_events e
-      where e.organization_id = o.id and e.event_type in ('opt_in', 'legal_basis_documented') and e.occurred_at >= p_from and e.occurred_at < p_to),
+      where e.organization_id = o.id and e.event_type = 'opt_in' and e.occurred_at >= p_from and e.occurred_at < p_to),
     (select count(*) from newsletter_suppressions u
       where u.organization_id = o.id and u.reason = 'unsubscribed' and u.created_at >= p_from and u.created_at < p_to),
     (select count(*) from newsletter_issues i where i.organization_id = o.id and i.status = 'sent' and i.sent_at >= p_from and i.sent_at < p_to),
@@ -925,7 +934,11 @@ as $$
     (select count(*) from newsletter_deliveries d where d.organization_id = o.id and d.queued_at >= p_from and d.queued_at < p_to and d.status = 'failed'),
     (select count(*) from newsletter_deliveries d where d.organization_id = o.id and d.queued_at >= p_from and d.queued_at < p_to and d.first_click_at is not null),
     (select count(*) from newsletter_issues i where i.organization_id = o.id and i.status in ('draft', 'needs_approval')),
-    (select min(i.send_at) from newsletter_issues i where i.organization_id = o.id and i.status = 'scheduled')
+    (select min(i.send_at) from newsletter_issues i where i.organization_id = o.id and i.status = 'scheduled'),
+    (select count(distinct e.subscriber_id) from newsletter_permission_events e
+      where e.organization_id = o.id and e.event_type = 'opt_in' and e.source = 'form' and e.occurred_at >= p_from and e.occurred_at < p_to),
+    (select count(distinct e.subscriber_id) from newsletter_permission_events e
+      where e.organization_id = o.id and e.event_type = 'opt_in' and e.source = 'staff' and e.occurred_at >= p_from and e.occurred_at < p_to)
   from organizations o
   join newsletter_settings ns on ns.organization_id = o.id and ns.enabled
   where app.is_platform_admin();

@@ -102,7 +102,7 @@ export default async function SubscriberPage({ params }: { params: Promise<{ org
               <ActionForm action={recordPermissionAction} hidden={hidden} className="mt-3 flex flex-col gap-3">
                 <select name="permission" defaultValue="opt_in" className={INPUT} aria-label={t('Вид', 'Kind')}>
                   <option value="opt_in">{t('Човекът сам е поискал бюлетина', 'The person asked for the newsletter')}</option>
-                  <option value="legal_basis_documented">{t('Друго основание, оценено и документирано', 'Another basis, assessed and documented')}</option>
+                  <option value="legal_basis_documented">{t('Друго основание (записва се, но не получава бюлетина)', 'Another basis (kept on file, does not receive the newsletter)')}</option>
                 </select>
                 <label className={LABEL}>
                   {t('Доказателство: кога, как и срещу какъв текст', 'Evidence: when, how and against what wording')}
@@ -198,11 +198,14 @@ export default async function SubscriberPage({ params }: { params: Promise<{ org
               </tr>
             </thead>
             <tbody>
-              {((events ?? []) as { id: string; event_type: string; source: string; evidence: string | null; consent_text_version: string | null; occurred_at: string }[]).map((e) => (
+              {((events ?? []) as { id: string; event_type: string; source: string; source_form: string | null; evidence: string | null; consent_text_version: string | null; occurred_at: string }[]).map((e) => (
                 <tr key={e.id}>
                   <td className={TD}>{when(e.occurred_at)}</td>
                   <td className={TD}>{EVENT[e.event_type]?.[locale] ?? e.event_type}</td>
-                  <td className={TD}>{SOURCE[e.source]?.[locale] ?? e.source}</td>
+                  <td className={TD}>
+                    {SOURCE[e.source]?.[locale] ?? e.source}
+                    {e.source_form ? <p className="text-xs text-[var(--color-muted)]">{e.source_form}</p> : null}
+                  </td>
                   <td className={TD}>
                     {e.event_type === 'review_required' ? '—' : e.evidence ?? '—'}
                     {e.consent_text_version ? <p className="text-xs text-[var(--color-muted)]">{t('Версия на текста', 'Wording version')}: {e.consent_text_version}</p> : null}

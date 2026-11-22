@@ -57,6 +57,7 @@ export type Reason =
   | 'do_not_contact'
   | 'invalid_email'
   | 'no_permission'
+  | 'needs_opt_in'
   | 'other_language'
   | 'paused_by_subscriber'
   | 'fortnightly_off_week'
@@ -71,6 +72,7 @@ export const REASON_LABELS: Record<Reason, L> = {
   do_not_contact: { bg: 'Отбелязано „не търсете“ в картона', en: 'Marked “do not contact” on the patient record' },
   invalid_email: { bg: 'Адресът не е валиден имейл', en: 'The address is not a valid e-mail address' },
   no_permission: { bg: 'Няма записано разрешение за бюлетин', en: 'No permission for the newsletter is on file' },
+  needs_opt_in: { bg: 'Записано е друго основание, но не и собствено искане на човека', en: "Another basis is on file, but not the person's own request" },
   other_language: { bg: 'Избрал е друг език', en: 'Chose another language' },
   paused_by_subscriber: { bg: 'Сам е спрял временно бюлетина', en: 'Paused the newsletter themselves' },
   fortnightly_off_week: { bg: 'Получава през седмица — тази не е негова', en: 'Receives every other week — not this one' },
@@ -115,7 +117,10 @@ export function decide(
   if (subscriber.suppression === 'manual') return no('manual_stop')
   if (subscriber.suppression === 'do_not_contact' || subscriber.do_not_contact) return no('do_not_contact')
   if (!isEmail(subscriber.email_normalized)) return no('invalid_email')
-  if (subscriber.permission !== 'opt_in' && subscriber.permission !== 'legal_basis_documented') return no('no_permission')
+  // The person's own request, and nothing in its place: the mail provider's
+  // terms require recipients who "explicitly opted in".
+  if (subscriber.permission === 'legal_basis_documented') return no('needs_opt_in')
+  if (subscriber.permission !== 'opt_in') return no('no_permission')
   if (subscriber.locale !== issue.locale) return no('other_language')
   if (subscriber.frequency === 'paused') return no('paused_by_subscriber')
   if (subscriber.frequency === 'fortnightly' && !fortnightlyDue(subscriber.email_hash, issue.send_at)) return no('fortnightly_off_week')
@@ -209,7 +214,7 @@ export const BLOCKER_LABELS: Record<Blocker, L> = {
   clinic_paused: { bg: 'Клиниката е спряла бюлетина на пауза.', en: 'The clinic has paused the newsletter.' },
   global_paused: { bg: 'Изпращането е спряно за всички клиники.', en: 'Sending is stopped for every clinic.' },
   env_off: { bg: 'Изпращането е изключено в системата.', en: 'Sending is switched off in the system.' },
-  no_provider: { bg: 'Няма свързан доставчик за бюлетини.', en: 'No newsletter mail provider is connected.' },
+  no_provider: { bg: 'Липсва ключ за пощенския доставчик.', en: 'The mail provider key is missing.' },
 }
 
 export function sendBlockers(c: {
@@ -228,8 +233,9 @@ export function sendBlockers(c: {
   if (!c.settings?.sending_enabled) out.push('sending_off')
   if (c.settings?.paused) out.push('clinic_paused')
   if (c.globalPaused) out.push('global_paused')
+  // With the flag off there is deliberately no provider; saying both would be saying one thing twice.
   if (!c.envOn) out.push('env_off')
-  if (!c.providerReady) out.push('no_provider')
+  else if (!c.providerReady) out.push('no_provider')
   return out
 }
 
@@ -461,6 +467,8 @@ export const MIN_COHORT = 30
 
 export interface Growth {
   added: number
+  /** Where the new subscribers' permissions came from: the clinic's form, its staff, an import. */
+  bySource: Record<string, number>
   unsubscribed: number
   bounced: number
   complained: number
@@ -468,18 +476,23 @@ export interface Growth {
 }
 
 export function growth(
-  permissionEvents: { subscriber_id: string; event_type: string; occurred_at: string }[],
+  permissionEvents: { subscriber_id: string; event_type: string; occurred_at: string; source?: string }[],
   suppressions: { reason: string; created_at: string }[],
   range: { from: string; to: string },
 ): Growth {
-  const added = new Set(
-    permissionEvents.filter((e) => (e.event_type === 'opt_in' || e.event_type === 'legal_basis_documented') && within(e.occurred_at, range)).map((e) => e.subscriber_id),
-  ).size
+  // A person counts once, under the source of their first request in the period.
+  const first = new Map<string, string>()
+  for (const e of [...permissionEvents].sort((a, b) => a.occurred_at.localeCompare(b.occurred_at))) {
+    if (e.event_type === 'opt_in' && within(e.occurred_at, range) && !first.has(e.subscriber_id)) first.set(e.subscriber_id, e.source ?? 'staff')
+  }
+  const added = first.size
+  const bySource: Record<string, number> = {}
+  for (const source of first.values()) bySource[source] = (bySource[source] ?? 0) + 1
   const stopped = (reason: string) => suppressions.filter((s) => s.reason === reason && within(s.created_at, range)).length
   const unsubscribed = stopped('unsubscribed')
   const bounced = stopped('hard_bounce')
   const complained = stopped('complaint')
-  return { added, unsubscribed, bounced, complained, net: added - unsubscribed - bounced - complained }
+  return { added, bySource, unsubscribed, bounced, complained, net: added - unsubscribed - bounced - complained }
 }
 
 /** Monday-to-Sunday buckets on the clinic's calendar, oldest first. */

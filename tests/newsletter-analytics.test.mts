@@ -102,7 +102,7 @@ test('a clinic’s report: counts with their denominators, filters, the best iss
   assert.deepEqual([r.totals.clickers, r.totals.clickRate?.of], [6, MIN_COHORT], 'six people clicked; seven clicks were recorded')
   assert.equal(r.totals.openers, 1)
   assert.equal(r.totals.unsubscribed, 1)
-  assert.deepEqual(r.growth, { added: MIN_COHORT + 2, unsubscribed: 1, bounced: 1, complained: 0, net: MIN_COHORT })
+  assert.deepEqual(r.growth, { added: MIN_COHORT + 2, bySource: { form: MIN_COHORT + 2 }, unsubscribed: 1, bounced: 1, complained: 0, net: MIN_COHORT })
   assert.equal(r.subscribedNow, MIN_COHORT)
   assert.equal(r.issuesSent, 1)
   assert.equal(r.issues.length, 1)
@@ -136,6 +136,7 @@ test('a clinic’s report: counts with their denominators, filters, the best iss
   const summary = ((await w.adminDb.rpc('newsletter_agency_summary', { p_from: range.from, p_to: range.to })).data ?? []) as Record<string, unknown>[]
   const row = summary.find((s) => s.organization_id === a.id)!
   assert.deepEqual([Number(row.intended), Number(row.accepted), Number(row.delivered), Number(row.bounced), Number(row.clickers), Number(row.unsubscribes), Number(row.subscribed)], [MIN_COHORT + 2, MIN_COHORT + 2, MIN_COHORT, 1, 6, 1, MIN_COHORT])
+  assert.deepEqual([Number(row.new_from_form), Number(row.new_from_staff)], [MIN_COHORT + 2, 0], 'where the new subscribers came from')
   assert.doesNotMatch(JSON.stringify(summary), /@|example\.test/)
 })
 

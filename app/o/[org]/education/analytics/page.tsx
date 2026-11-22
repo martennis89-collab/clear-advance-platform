@@ -5,6 +5,7 @@ import { educationContext } from '@/lib/newsletter/access'
 import { clinicReport } from '@/lib/newsletter/analytics'
 import { TOPICS } from '@/lib/newsletter/content'
 import { METRIC_DEFINITIONS, MIN_COHORT, dateRange, formatDay, showRate, type Rate } from '@/lib/newsletter/domain'
+import { RESEND_LIMITS } from '@/lib/newsletter/provider'
 import { listIssues } from '@/lib/newsletter/service'
 
 export const dynamic = 'force-dynamic'
@@ -36,6 +37,13 @@ export default async function AnalyticsPage({ params, searchParams }: { params: 
   const with_ = (rate: Rate | null) => (rate ? showRate(rate) : '—')
   const query = new URLSearchParams(Object.entries(q).filter(([, v]) => !!v) as [string, string][]).toString()
   const widest = Math.max(1, ...r.trend.map((w) => w.delivered))
+  const SOURCES: Record<string, string> = {
+    form: t('от формуляра на клиниката', "from the clinic's form"),
+    staff: t('записани от екипа', 'recorded by the team'),
+    import: t('пренесени', 'brought in'),
+  }
+  const overBounce = (m.bounceRate.pct ?? 0) >= RESEND_LIMITS.bouncePct
+  const overComplaint = (m.complaintRate.pct ?? 0) >= RESEND_LIMITS.complaintPct
 
   return (
     <section className="flex flex-col gap-6">
@@ -190,7 +198,13 @@ export default async function AnalyticsPage({ params, searchParams }: { params: 
         <div className={PANEL}>
           <h2 className="text-sm font-medium">{t('Как се променя списъкът', 'How the list is changing')}</h2>
           <dl className="mt-3 grid grid-cols-2 gap-3 text-sm">
-            <div><dt className="text-xs text-[var(--color-muted)]">{t('Нови, със записано разрешение', 'New, with a recorded permission')}</dt><dd className="tabular-nums">+{r.growth.added}</dd></div>
+            <div>
+              <dt className="text-xs text-[var(--color-muted)]">{t('Нови, поискали бюлетина', 'New, who asked for the newsletter')}</dt>
+              <dd className="tabular-nums">+{r.growth.added}</dd>
+              <dd className="text-xs text-[var(--color-muted)]">
+                {Object.entries(r.growth.bySource).map(([source, count]) => `${count} ${SOURCES[source] ?? source}`).join(' · ') || '—'}
+              </dd>
+            </div>
             <div><dt className="text-xs text-[var(--color-muted)]">{t('Отписали се', 'Unsubscribed')}</dt><dd className="tabular-nums">−{r.growth.unsubscribed}</dd></div>
             <div><dt className="text-xs text-[var(--color-muted)]">{t('Спрени заради невалиден адрес', 'Stopped for a bounced address')}</dt><dd className="tabular-nums">−{r.growth.bounced}</dd></div>
             <div><dt className="text-xs text-[var(--color-muted)]">{t('Спрени заради оплакване', 'Stopped for a complaint')}</dt><dd className="tabular-nums">−{r.growth.complained}</dd></div>
@@ -231,6 +245,26 @@ export default async function AnalyticsPage({ params, searchParams }: { params: 
           </table>
         </div>
         <p className="text-xs text-[var(--color-muted)]">{t(`Дялове по тема се показват при поне ${MIN_COHORT} доставени имейла.`, `Rates by topic are shown from ${MIN_COHORT} delivered e-mails.`)}</p>
+      </div>
+
+      <div className={PANEL}>
+        <h2 className="text-sm font-medium">{t('Здраве на доставянето', 'Deliverability health')}</h2>
+        <dl className="mt-3 grid gap-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-xs text-[var(--color-muted)]">{t('Върнати', 'Bounced')} · {t('допустимо под', 'allowed: under')} {RESEND_LIMITS.bouncePct}%</dt>
+            <dd className="tabular-nums">{with_(m.bounceRate)} — {m.bounceRate.pct === null ? t('няма данни', 'no data') : overBounce ? t('над допустимото', 'over the limit') : t('в норма', 'within the limit')}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[var(--color-muted)]">{t('Оплаквания за спам', 'Spam complaints')} · {t('допустимо под', 'allowed: under')} {RESEND_LIMITS.complaintPct}%</dt>
+            <dd className="tabular-nums">{with_(m.complaintRate)} — {m.complaintRate.pct === null ? t('няма данни', 'no data') : overComplaint ? t('над допустимото', 'over the limit') : t('в норма', 'within the limit')}</dd>
+          </div>
+        </dl>
+        <p className="mt-3 text-xs text-[var(--color-muted)]">
+          {t(
+            'Това са границите на пощенския доставчик. Той ги следи общо за всички клиники, а над тях може да спре изпращането без предупреждение. При малък брой писма едно оплакване вече е над границата — затова списъкът трябва да съдържа само хора, които сами са поискали бюлетина.',
+            'These are the mail provider’s limits. It counts them across every clinic together, and above them it may stop sending without warning. With few messages a single complaint is already over the limit — which is why the list must hold only people who asked for the newsletter themselves.',
+          )}
+        </p>
       </div>
 
       <div className={PANEL}>

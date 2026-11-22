@@ -74,6 +74,37 @@ export interface LeadPayload {
   fbp?: unknown
   fbc?: unknown
   qualification?: unknown
+  /** The visitor's own request for the clinic's newsletter. See NewsletterConsent. */
+  newsletter?: unknown
+}
+
+/**
+ * A visitor asked for the clinic's newsletter on a form.
+ *
+ * Its own fact, with its own evidence. It is NOT `consent_marketing`, which is
+ * the cookie choice that governs advertising identifiers, and neither implies
+ * the other: someone may refuse marketing cookies and still ask for the
+ * newsletter, or the reverse. What is kept is exactly what the person saw and
+ * agreed to - the wording, its version and the form it was on.
+ */
+export interface NewsletterConsent {
+  wording: string
+  wording_version: string
+  form: string
+  url: string | null
+}
+
+/** Null unless the form says "consent: true" and says what the person was shown. Never inferred. */
+export function newsletterConsent(raw: unknown): NewsletterConsent | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const body = raw as Record<string, unknown>
+  if (body.consent !== true) return null
+  const wording = str(body.wording, 600)
+  const version = str(body.wording_version, 80)
+  const form = str(body.form, 120)
+  // A tick without the words it was a tick against is not evidence of anything.
+  if (!wording || wording.length < 20 || !version || !form) return null
+  return { wording, wording_version: version, form, url: str(body.url, 500) }
 }
 
 export interface ValidLead {
@@ -90,6 +121,7 @@ export interface ValidLead {
   fbp: string | null
   fbc: string | null
   qualification: Record<string, string> | null
+  newsletter: NewsletterConsent | null
 }
 
 const ADVERTISING_IDENTIFIER_KEYS = new Set([
@@ -204,6 +236,8 @@ export function validateLeadPayload(
       // which is a different question from whether the clinic may keep what a
       // patient told it about their own enquiry.
       qualification: qualification(body.qualification),
+      // Independent of consent_marketing in both directions, and useless without an address.
+      newsletter: email ? newsletterConsent(body.newsletter) : null,
     },
   }
 }

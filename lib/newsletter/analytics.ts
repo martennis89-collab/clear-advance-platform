@@ -56,7 +56,7 @@ export async function clinicReport(
     listIssues(db, org.id),
     listSubscribers(db, org.id),
     must<DeliveryRow[]>(db.from('newsletter_deliveries').select('*').eq('organization_id', org.id).gte('queued_at', previous.from).lt('queued_at', range.to).limit(20000), 'delivery read'),
-    must<{ subscriber_id: string; event_type: string; occurred_at: string }[]>(db.from('newsletter_permission_events').select('*').eq('organization_id', org.id).gte('occurred_at', previous.from).lt('occurred_at', range.to).limit(20000), 'permission read'),
+    must<{ subscriber_id: string; event_type: string; occurred_at: string; source: string }[]>(db.from('newsletter_permission_events').select('*').eq('organization_id', org.id).gte('occurred_at', previous.from).lt('occurred_at', range.to).limit(20000), 'permission read'),
     must<{ reason: string; created_at: string }[]>(db.from('newsletter_suppressions').select('*').eq('organization_id', org.id).gte('created_at', previous.from).lt('created_at', range.to).limit(20000), 'suppression read'),
     must<{ issue_id: string; eligible: boolean }[]>(db.from('newsletter_recipient_decisions').select('*').eq('organization_id', org.id).eq('eligible', false).limit(20000), 'decision read'),
   ])

@@ -33,6 +33,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ org:
     [],
     ['subscribers_with_permission_now', r.subscribedNow],
     ['new_subscribers', r.growth.added],
+    ...Object.entries(r.growth.bySource).map(([source, count]) => [`new_subscribers_source_${source}`, count]),
     ['unsubscribes', r.growth.unsubscribed],
     ['stopped_for_bounce', r.growth.bounced],
     ['stopped_for_complaint', r.growth.complained],

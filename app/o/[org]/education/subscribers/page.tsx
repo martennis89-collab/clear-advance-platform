@@ -139,7 +139,7 @@ export default async function SubscribersPage({ params, searchParams }: { params
                 {t('Какво е известно за разрешението', 'What is known about the permission')}
                 <select name="permission" defaultValue="opt_in" className={INPUT}>
                   <option value="opt_in">{t('Човекът сам е поискал бюлетина', 'The person asked for the newsletter')}</option>
-                  <option value="legal_basis_documented">{t('Друго основание, оценено и документирано', 'Another basis, assessed and documented')}</option>
+                  <option value="legal_basis_documented">{t('Друго основание (записва се, но не получава бюлетина)', 'Another basis (kept on file, does not receive the newsletter)')}</option>
                   <option value="review_required">{t('Няма разрешение — само за преглед', 'No permission — for review only')}</option>
                 </select>
               </label>

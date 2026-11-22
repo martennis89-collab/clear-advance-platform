@@ -51,6 +51,14 @@ export async function GET(req: NextRequest) {
     .eq('organization_id', key.organizationId)
     .maybeSingle()
 
+  // Whether the clinic runs a newsletter, so its form knows whether to offer
+  // one. A missing table (migration 0036 not applied) reads as "no".
+  const { data: newsletter } = await admin
+    .from('newsletter_settings')
+    .select('enabled')
+    .eq('organization_id', key.organizationId)
+    .maybeSingle()
+
   await touchApiKey(admin, key.apiKeyId)
 
   if (integrationError) {
@@ -65,6 +73,9 @@ export async function GET(req: NextRequest) {
       // Null is a valid answer: a client with no destination yet still has a
       // working page, it just has no browser pixel to initialise.
       meta_pixel_id: integration?.enabled ? (integration.meta_pixel_id ?? null) : null,
+      // Public by nature: it only decides whether an opt-in is shown. The
+      // clinic's name for the wording comes from the same key.
+      newsletter: { enabled: newsletter?.enabled === true, clinic_name: key.organization.name },
     },
     { headers: { 'Cache-Control': 'private, no-store' } },
   )

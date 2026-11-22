@@ -72,6 +72,7 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
     order(key: string, o: { ascending?: boolean } = {}) { this.tail += `${this.tail.includes('order by') ? ',' : ' order by'} ${quote(key)} ${o.ascending === false ? 'desc' : 'asc'}`; return this }
     limit(n: number) { this.tail += ` limit ${Math.trunc(n)}`; return this }
     maybeSingle() { this.one = true; return this }
+    single() { this.one = true; return this }
     async execute() {
       let sql: string
       if (this.operation === 'insert') {

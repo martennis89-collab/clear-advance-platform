@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { dateRange, formatWhen, rate, showRate } from '@/lib/newsletter/domain'
-import { newsletterProvider, newsletterSendingEnabledInEnv, publicBaseUrl } from '@/lib/newsletter/provider'
+import { RESEND_LIMITS, newsletterProvider, newsletterSendingEnabledInEnv, publicBaseUrl } from '@/lib/newsletter/provider'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Organization } from '@/lib/types'
 import { setAssignment, setClinicModule, setClinicSending, setGlobalPaused, setSender, setSenderVerified } from './actions'
@@ -30,6 +30,8 @@ interface Summary {
   clickers: number
   awaiting_approval: number
   next_send_at: string | null
+  new_from_form: number
+  new_from_staff: number
 }
 
 /**
@@ -99,8 +101,8 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
         <h2 className="text-sm font-medium">What stands between an approved issue and a patient</h2>
         <ul className="mt-2 flex flex-col gap-1 text-sm">
           <li>
-            Mail provider: <span className={provider ? 'text-emerald-700' : 'text-amber-700'}>{provider ? provider.id : 'none connected'}</span>
-            {provider ? null : <span className="text-[var(--color-muted)]"> — the provider decision in NEWSLETTER.md is open, so nothing can be sent whatever is switched on below</span>}
+            Mail provider: <span className={provider ? 'text-emerald-700' : 'text-[var(--color-muted)]'}>{provider ? 'Resend, connected' : 'Resend, not connected'}</span>
+            <span className="text-[var(--color-muted)]"> — one shared account; each message is sent on its own and every list is kept here, per clinic</span>
           </li>
           <li>Environment flag <code>NEWSLETTER_SENDING</code>: <span className={envOn ? 'text-emerald-700' : 'text-[var(--color-muted)]'}>{envOn ? 'on' : 'off'}</span></li>
           <li>Public address for unsubscribe links (<code>APP_BASE_URL</code>): <span className={publicBaseUrl() ? 'text-emerald-700' : 'text-amber-700'}>{publicBaseUrl() ? 'set' : 'not an https address'}</span></li>
@@ -247,7 +249,7 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
                 <th className={TH}>Accepted</th>
                 <th className={TH}>Delivered</th>
                 <th className={TH}>Unique clickers</th>
-                <th className={TH}>New subscribers</th>
+                <th className={TH}>New subscribers (form / staff)</th>
                 <th className={TH}>Unsubscribes</th>
                 <th className={TH}>Bounced / complaints / failed</th>
               </tr>
@@ -264,7 +266,7 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
                     <td className={`${TD} tabular-nums`}>{n(s?.accepted)}</td>
                     <td className={`${TD} tabular-nums`}>{showRate(rate(n(s?.delivered), n(s?.accepted)))}</td>
                     <td className={`${TD} tabular-nums`}>{tracking ? showRate(rate(n(s?.clickers), n(s?.delivered))) : 'tracking off'}</td>
-                    <td className={`${TD} tabular-nums`}>{n(s?.new_subscribers)}</td>
+                    <td className={`${TD} tabular-nums`}>{n(s?.new_subscribers)} ({n(s?.new_from_form)} / {n(s?.new_from_staff)})</td>
                     <td className={`${TD} tabular-nums`}>{n(s?.unsubscribes)}</td>
                     <td className={`${TD} tabular-nums`}>{n(s?.bounced)} / {n(s?.complained)} / {n(s?.failed)}</td>
                   </tr>
@@ -280,7 +282,7 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
                   <td className={`${TD} tabular-nums`}>{sum('accepted')}</td>
                   <td className={`${TD} tabular-nums`}>{showRate(rate(sum('delivered'), sum('accepted')))}</td>
                   <td className={`${TD} tabular-nums`}>—</td>
-                  <td className={`${TD} tabular-nums`}>{sum('new_subscribers')}</td>
+                  <td className={`${TD} tabular-nums`}>{sum('new_subscribers')} ({sum('new_from_form')} / {sum('new_from_staff')})</td>
                   <td className={`${TD} tabular-nums`}>{sum('unsubscribes')}</td>
                   <td className={`${TD} tabular-nums`}>{sum('bounced')} / {sum('complained')} / {sum('failed')}</td>
                 </tr>
@@ -288,6 +290,10 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
             </tbody>
           </table>
         </div>
+        <p className="text-sm">
+          Account-wide, which is how the provider counts: bounced {showRate(rate(sum('bounced'), sum('accepted')))} (allowed: under {RESEND_LIMITS.bouncePct}%) · complaints{' '}
+          {showRate(rate(sum('complained'), sum('delivered')))} (allowed: under {RESEND_LIMITS.complaintPct}%).
+        </p>
         <p className="text-xs text-[var(--color-muted)]">
           Delivered is a share of what the provider accepted; accepted is not delivered. Clickers are people, counted only for clinics that switched click tracking on, and are a share of delivered. Days are whole days in Europe/Sofia. The clinic name opens that clinic&apos;s own analytics, which needs an assignment.
         </p>

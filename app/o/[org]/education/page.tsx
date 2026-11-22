@@ -50,12 +50,31 @@ export default async function EducationOverviewPage({ params }: { params: Promis
   const blockers = issue ? sendBlockers({ issue, settings, globalPaused: paused, envOn: newsletterSendingEnabledInEnv(), providerReady: !!newsletterProvider() }) : []
   const can = issue ? issueActions(issue.status) : null
   const hidden: Record<string, string | number> = issue ? { org, issue_id: issue.id, version: issue.version } : { org }
+  // The banner above every screen already says why nothing is being sent. Here: only what is about this issue.
+  const own = blockers.filter((b) => b === 'not_reviewed' || b === 'not_approved' || b === 'not_scheduled')
+  const canSend = blockers.length === 0
+  // The whole answer in one sentence, for someone who reads nothing else.
+  const summary = !issue || !sendAt || !audience
+    ? null
+    : issue.status === 'scheduled'
+      ? t(
+          `${formatWhen(sendAt, organization.timezone, locale)}: „${issue.title}“ е насрочено до ${audience.eligible} души от ${settings?.sender_from ?? '—'}${canSend ? '.' : ' — но няма да тръгне, докато изпращането не бъде включено.'}`,
+          `${formatWhen(sendAt, organization.timezone, locale)}: “${issue.title}” is scheduled to ${audience.eligible} people from ${settings?.sender_from ?? '—'}${canSend ? '.' : ' — but it will not go out until sending is switched on.'}`,
+        )
+      : issue.status === 'approved'
+        ? t(`„${issue.title}“ е одобрено и чака да изберете дата. Нищо не е насрочено.`, `“${issue.title}” is approved and waiting for you to choose a date. Nothing is scheduled.`)
+        : issue.status === 'paused'
+          ? t(`„${issue.title}“ е на пауза. Нищо няма да бъде изпратено, докато не го продължите.`, `“${issue.title}” is paused. Nothing will be sent until you resume it.`)
+          : issue.status === 'sending'
+            ? t(`„${issue.title}“ се изпраща в момента.`, `“${issue.title}” is being sent now.`)
+            : t(`Следващото издание, „${issue.title}“, чака Вашето одобрение. Нищо не е насрочено.`, `The next issue, “${issue.title}”, is waiting for your approval. Nothing is scheduled.`)
 
   return (
     <section className="flex flex-col gap-6">
       <div>
         <h1 className="text-lg font-medium tracking-tight">{t('Вашият седмичен бюлетин', 'Your weekly newsletter')}</h1>
         <p className={MUTED}>{t('Всичко важно за следващия имейл — на един екран.', 'Everything that matters about the next e-mail, on one screen.')}</p>
+        {summary ? <p className="mt-3 text-base">{summary}</p> : null}
       </div>
 
       <dl className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -158,11 +177,11 @@ export default async function EducationOverviewPage({ params }: { params: Promis
             ) : null}
           </div>
 
-          {blockers.length ? (
+          {own.length ? (
             <div className="mt-4 border-t border-[var(--color-line)] pt-3">
-              <p className="text-xs font-medium">{t('Какво още липсва, за да бъде изпратено', 'What still stands between this issue and being sent')}</p>
+              <p className="text-xs font-medium">{t('Какво още се чака за това издание', 'What this issue is still waiting for')}</p>
               <ul className="mt-1 list-disc pl-5 text-xs text-[var(--color-muted)]">
-                {blockers.map((b) => (
+                {own.map((b) => (
                   <li key={b}>{BLOCKER_LABELS[b][locale]}</li>
                 ))}
               </ul>

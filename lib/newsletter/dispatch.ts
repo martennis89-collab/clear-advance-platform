@@ -219,7 +219,7 @@ export async function dispatchIssue(db: Db, issue: IssueRow, c: DispatchContext)
     const attempts = (had?.attempts ?? 0) + 1
     try {
       const sent = await c.provider.send(
-        { to: subscriber.email_normalized, from: settings.sender_from, reply_to: settings.sender_reply_to, subject: rendered.subject, html: rendered.html, text: rendered.text, unsubscribe_url: unsubscribeUrl },
+        { to: subscriber.email_normalized, from: settings.sender_from, reply_to: settings.sender_reply_to, subject: rendered.subject, html: rendered.html, text: rendered.text, unsubscribe_url: unsubscribeUrl, one_click_url: `${c.baseUrl}/api/v1/newsletter/unsubscribe/${token}` },
         idemKey,
       )
       await must(

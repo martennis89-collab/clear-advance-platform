@@ -145,6 +145,7 @@ export async function addSubscriber(
     source: 'form' | 'staff' | 'import'
     source_url?: string | null
     consent_text_version?: string | null
+    source_form?: string | null
     occurred_at?: string
   },
   actor: Actor,
@@ -164,7 +165,7 @@ export async function addSubscriber(
   if (!row) throw new Error('newsletter: subscriber not found after write')
   // Someone already on the list is not downgraded to "review" by being added again.
   if (created || i.permission !== 'review_required') {
-    await recordPermission(db, orgId, row.id, { event_type: i.permission, evidence, source: i.source, source_url: i.source_url, consent_text_version: i.consent_text_version, occurred_at: i.occurred_at }, actor)
+    await recordPermission(db, orgId, row.id, { event_type: i.permission, evidence, source: i.source, source_url: i.source_url, source_form: i.source_form, consent_text_version: i.consent_text_version, occurred_at: i.occurred_at }, actor)
   }
   if (created) await audit(db, orgId, actor, 'subscriber.added', 'subscriber', row.id, { source: i.source, permission: i.permission })
   return { id: row.id, created }
@@ -174,7 +175,7 @@ export async function recordPermission(
   db: Db,
   orgId: string,
   subscriberId: string,
-  i: { event_type: PermissionKind | 'withdrawn'; evidence?: string | null; source: 'form' | 'staff' | 'import' | 'unsubscribe_link' | 'provider' | 'system'; source_url?: string | null; consent_text_version?: string | null; occurred_at?: string },
+  i: { event_type: PermissionKind | 'withdrawn'; evidence?: string | null; source: 'form' | 'staff' | 'import' | 'unsubscribe_link' | 'provider' | 'system'; source_url?: string | null; source_form?: string | null; consent_text_version?: string | null; occurred_at?: string },
   actor: Actor,
 ): Promise<void> {
   const evidence = (i.evidence ?? '').trim()
@@ -186,6 +187,7 @@ export async function recordPermission(
       event_type: i.event_type,
       source: i.source,
       source_url: i.source_url?.slice(0, 500) || null,
+      source_form: i.source_form?.slice(0, 120) || null,
       consent_text_version: i.consent_text_version?.slice(0, 80) || null,
       evidence: evidence.slice(0, 1000) || null,
       actor_user_id: actor.userId,
@@ -194,6 +196,37 @@ export async function recordPermission(
     'permission write',
   )
   await audit(db, orgId, actor, `permission.${i.event_type}`, 'subscriber', subscriberId, { source: i.source })
+}
+
+/**
+ * A visitor ticked the newsletter box on one of the clinic's forms.
+ *
+ * Called by lead intake, with the service role, for the clinic the form's API
+ * key belongs to. It writes one thing: this clinic's subscriber and the
+ * evidence - the exact wording shown, its version, the form and the moment.
+ *
+ * What it deliberately does not do:
+ * - nothing when the clinic's newsletter module is off (returns 'module_off');
+ * - nothing to any other clinic's list;
+ * - it never lifts a stop. Someone who unsubscribed, bounced or complained and
+ *   ticks the box again gets the new permission on file and stays stopped
+ *   until a person at the clinic lifts it, with evidence (`resubscribe`).
+ */
+export async function subscribeFromForm(
+  db: Db,
+  orgId: string,
+  i: { email: string; first_name?: string | null; lead_id?: string | null; wording: string; wording_version: string; form: string; url?: string | null },
+  nowIso: string,
+): Promise<'subscribed' | 'module_off' | 'still_stopped'> {
+  const settings = await getSettings(db, orgId)
+  if (!settings?.enabled) return 'module_off'
+  const { id } = await addSubscriber(
+    db,
+    orgId,
+    { email: i.email, first_name: i.first_name, lead_id: i.lead_id, permission: 'opt_in', evidence: i.wording, source: 'form', source_url: i.url, source_form: i.form, consent_text_version: i.wording_version, occurred_at: nowIso },
+    { userId: null, source: 'subscriber' },
+  )
+  return (await getSubscriber(db, orgId, id)).status === 'subscribed' ? 'subscribed' : 'still_stopped'
 }
 
 /**

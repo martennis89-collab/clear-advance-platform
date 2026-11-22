@@ -57,6 +57,7 @@ class DemoProvider implements NewsletterProvider {
   id = 'demo'
   sent = new Map<string, string>()
   async send(message: NewsletterMessage, key: string) {
+    void message.one_click_url
     const provider_id = `demo_${key.slice(-12)}_${randomBytes(4).toString('hex')}`
     this.sent.set(message.to, provider_id)
     return { provider_id }

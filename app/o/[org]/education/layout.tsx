@@ -37,8 +37,8 @@ export default async function EducationLayout({ children, params }: { children: 
   }
 
   const why: Blocker[] = []
-  if (!newsletterProvider()) why.push('no_provider')
   if (!newsletterSendingEnabledInEnv()) why.push('env_off')
+  else if (!newsletterProvider()) why.push('no_provider')
   if (await globalPaused(c.db)) why.push('global_paused')
   if (!settings.sending_enabled) why.push('sending_off')
   if (settings.paused) why.push('clinic_paused')
