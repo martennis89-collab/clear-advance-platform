@@ -285,3 +285,74 @@ export const MASTER_TEMPLATES: readonly MasterTemplate[] = [
     body: `Здравейте, {{patient.first_name}},\n\nИзпращаме Ви тази информация, защото сте се абонирали за новини от {{clinic.name}}.\n\nПовече можете да прочетете на нашия сайт: {{clinic.website_url}}\n\n${SIGN}\n\n> Ако не желаете да получавате такива съобщения, можете да се отпишете тук: {{unsubscribe.url}}`,
   },
 ]
+
+const SIGN_EN = 'Kind regards,\n{{sender.display_name}}\n{{clinic.name}}\n{{clinic.phone}}'
+
+/**
+ * The same library in English, for a clinic whose language is English. Same
+ * keys, same tags, same rules: no pressure, no promised results, no financing
+ * terms, no medical advice.
+ *
+ * Like the Bulgarian wording it is a first draft that no clinician or lawyer
+ * has reviewed, and a clinic must approve its own copy before anything is sent.
+ */
+export const MASTER_TEXT_EN: Readonly<Record<string, TemplateText>> = {
+  enquiry_received: {
+    subject: 'We have received your enquiry — {{clinic.name}}', preview: 'Thank you for getting in touch.',
+    body: `Hello {{patient.first_name}},\n\nThank you for getting in touch with {{clinic.name}}. We have received your enquiry and a member of our team will contact you.\n\nIf you would rather contact us yourself, you can reply to this e-mail or call us on {{clinic.phone}}.\n\n${SIGN_EN}`,
+  },
+  appointment_confirmation: {
+    subject: 'Your appointment is confirmed — {{clinic.name}}', preview: 'Your appointment is booked.',
+    body: `Hello {{patient.first_name}},\n\nYour appointment at {{clinic.name}} is booked for **{{appointment.date}} at {{appointment.time}}**.\n\nAddress: {{clinic.address}}\n\nIf you need to change the appointment, please call us on {{clinic.phone}} or reply to this e-mail.\n\n${SIGN_EN}`,
+  },
+  appointment_reminder: {
+    subject: 'A reminder of your appointment — {{clinic.name}}', preview: 'We look forward to seeing you.',
+    body: `Hello {{patient.first_name}},\n\nThis is a reminder of your appointment at {{clinic.name}} on **{{appointment.date}} at {{appointment.time}}**.\n\nIf you are unable to come, please let us know on {{clinic.phone}} so that we can offer you another time.\n\n${SIGN_EN}`,
+  },
+  no_show_rebooking: {
+    subject: 'Shall we find you another time? — {{clinic.name}}', preview: 'We missed you — we would be glad to find another time.',
+    body: `Hello {{patient.first_name}},\n\nWe did not manage to see you at your appointment. We understand that plans change.\n\nIf you would like, we will book another appointment at a time that suits you — simply reply to this e-mail or call us on {{clinic.phone}}.\n\n${SIGN_EN}`,
+  },
+  post_consultation_checkin: {
+    subject: 'Thank you for visiting {{clinic.name}}', preview: 'If you have any questions, our team is here.',
+    body: `Hello {{patient.first_name}},\n\nThank you for visiting {{clinic.name}}.\n\nWe wanted to check whether you have any further questions after our conversation. If there is anything you would like us to clarify, you can simply reply to this e-mail.\n\n${SIGN_EN}`,
+  },
+  pending_finance: {
+    subject: 'Payment options — {{clinic.name}}', preview: 'We can go through the options together.',
+    body: `Hello {{patient.first_name}},\n\nAfter your consultation you mentioned that you would like to think about the financial side of the treatment.\n\nYou can find information about the ways to pay at {{clinic.name}} here: {{finance.options_url}}\n\nIf you prefer, we can go through them by telephone — call us on {{clinic.phone}} or reply to this e-mail.\n\n${SIGN_EN}`,
+  },
+  pending_questions: {
+    subject: 'Do you have any questions? — {{clinic.name}}', preview: 'We would be glad to answer them.',
+    body: `Hello {{patient.first_name}},\n\nIf any questions were left unanswered after your consultation, we would be glad to go through them with you. We can arrange a short conversation with a member of our team.\n\nReply to this e-mail or call us on {{clinic.phone}}.\n\n${SIGN_EN}`,
+  },
+  pending_timing: {
+    subject: 'Whenever suits you — {{clinic.name}}', preview: 'There is no need to hurry.',
+    body: `Hello {{patient.first_name}},\n\nWe understand that the time to begin treatment has to be right for you.\n\nIf you would like us to contact you later, reply to this e-mail with a period that suits you and we will make a note of it.\n\n${SIGN_EN}`,
+  },
+  pending_general: {
+    subject: 'How can we help? — {{clinic.name}}', preview: 'We are here if you need anything.',
+    body: `Hello {{patient.first_name}},\n\nWe are writing to check whether any further information would be useful to you after your visit to {{clinic.name}}.\n\nIf you have questions, reply to this e-mail or call us on {{clinic.phone}}.\n\n${SIGN_EN}`,
+  },
+  final_checkin: {
+    subject: 'A last message from {{clinic.name}}', preview: 'We will not trouble you again.',
+    body: `Hello {{patient.first_name}},\n\nThis is our last message about your consultation. We do not want to trouble you unnecessarily.\n\nIf you decide in future to continue the conversation, we would be glad to hear from you on {{clinic.phone}}.\n\n${SIGN_EN}`,
+  },
+  later_contact: {
+    subject: 'Getting in touch, as agreed — {{clinic.name}}', preview: 'You asked us to contact you later.',
+    body: `Hello {{patient.first_name}},\n\nWhen we last spoke, you asked us to contact you later. We are writing to ask whether now is a convenient time.\n\nYou can reply to this e-mail or call us on {{clinic.phone}}.\n\n${SIGN_EN}`,
+  },
+  treatment_start_confirmation: {
+    subject: 'Welcome — {{clinic.name}}', preview: 'We are glad to be starting together.',
+    body: `Hello {{patient.first_name}},\n\nWe are glad to be starting together. If you have any questions before your next visit, call us on {{clinic.phone}} or reply to this e-mail.\n\n${SIGN_EN}`,
+  },
+  nurture_education: {
+    subject: 'Useful information from {{clinic.name}}', preview: 'We are sending it because you subscribed.',
+    body: `Hello {{patient.first_name}},\n\nWe are sending you this information because you subscribed to news from {{clinic.name}}.\n\nYou can read more on our website: {{clinic.website_url}}\n\n${SIGN_EN}\n\n> If you do not wish to receive messages like this, you can unsubscribe here: {{unsubscribe.url}}`,
+  },
+}
+
+/** The master wording of one entry in a clinic's language. Bulgarian unless the clinic is English. */
+export function masterText(master: MasterTemplate, locale: string): TemplateText {
+  const english = locale === 'en' ? MASTER_TEXT_EN[master.key] : undefined
+  return english ?? { subject: master.subject, preview: master.preview, body: master.body }
+}

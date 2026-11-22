@@ -10,8 +10,8 @@
  */
 import type { L } from './domain'
 import { emailProvider, sendingEnabledInEnv, type EmailProvider } from './provider'
-import { MASTER_SEQUENCES, type SeqStep } from './sequences'
-import { HTTPS, MASTER_TEMPLATES, MASTER_VERSION, SAMPLE_VALUES, renderHash, renderTemplate, templateErrors, type TemplateText } from './templates'
+import { MASTER_SEQUENCES, masterSteps, taskTitle, type SeqStep } from './sequences'
+import { HTTPS, MASTER_TEMPLATES, MASTER_VERSION, SAMPLE_VALUES, masterText, renderHash, renderTemplate, templateErrors, type TemplateText } from './templates'
 import { stepsOf, type SequenceVersionRow } from './engine'
 import { FollowupError, getOrg, getSettings, globalPaused, insertOnce, must, type Actor, type Db, type OrgInfo, type Settings, type StateRow } from './store'
 
@@ -67,24 +67,27 @@ export async function provisionClinic(db: Db, orgId: string): Promise<void> {
     const created = await insertOnce(
       db,
       'followup_templates',
-      { organization_id: orgId, key: master.key, name: master.name[org.locale], purpose: master.purpose, locale: 'bg', master_key: master.key, master_version: MASTER_VERSION },
+      { organization_id: orgId, key: master.key, name: master.name[org.locale], purpose: master.purpose, locale: org.locale, master_key: master.key, master_version: MASTER_VERSION },
       'template write',
     )
     if (!created) continue
     const template = await must<TemplateRow>(
-      db.from('followup_templates').select('*').eq('organization_id', orgId).eq('key', master.key).eq('locale', 'bg').maybeSingle(),
+      db.from('followup_templates').select('*').eq('organization_id', orgId).eq('key', master.key).eq('locale', org.locale).maybeSingle(),
       'template read',
     )
     if (!template) continue
     await insertOnce(
       db,
       'followup_template_versions',
-      { organization_id: orgId, template_id: template.id, number: 1, subject: master.subject, preview: master.preview, body: master.body },
+      { organization_id: orgId, template_id: template.id, number: 1, ...masterText(master, org.locale) },
       'template version write',
     )
   }
 
+  await relanguage(db, org, templates ?? [])
+
   const sequences = await must<SequenceRow[]>(db.from('followup_sequences').select('*').eq('organization_id', orgId), 'sequence read')
+  await relanguageSequences(db, org, sequences ?? [])
   const haveSequence = new Set((sequences ?? []).map((s) => s.key))
   for (const master of MASTER_SEQUENCES) {
     if (haveSequence.has(master.key)) continue
@@ -103,9 +106,47 @@ export async function provisionClinic(db: Db, orgId: string): Promise<void> {
     await insertOnce(
       db,
       'followup_sequence_versions',
-      { organization_id: orgId, sequence_id: sequence.id, number: 1, steps: { steps: master.steps, reasons: master.reasons ?? [] }, exits: master.exits },
+      { organization_id: orgId, sequence_id: sequence.id, number: 1, steps: { steps: masterSteps(master, org.locale), reasons: master.reasons ?? [] }, exits: master.exits },
       'sequence version write',
     )
+  }
+}
+
+/**
+ * A copy nobody has touched follows the clinic's language: a clinic set to
+ * English that was given the Bulgarian drafts (or the reverse) gets the same
+ * entries in its own language. "Untouched" is strict - never published, one
+ * version, still a draft, and word for word the master it started from. A
+ * copy the clinic has edited or approved is the clinic's and is left alone.
+ */
+async function relanguage(db: Db, org: OrgInfo, templates: TemplateRow[]): Promise<void> {
+  const other = templates.filter((t) => t.locale !== org.locale && !t.published_version_id)
+  if (!other.length) return
+  const versions = await versionsOf(db, org.id)
+  for (const t of other) {
+    const master = MASTER_TEMPLATES.find((m) => m.key === t.master_key)
+    const mine = versions.filter((v) => v.template_id === t.id)
+    if (!master || mine.length !== 1 || mine[0].status !== 'draft') continue
+    const was = masterText(master, t.locale)
+    if (mine[0].subject !== was.subject || mine[0].preview !== was.preview || mine[0].body !== was.body) continue
+    await must(db.from('followup_template_versions').update(masterText(master, org.locale)).eq('organization_id', org.id).eq('id', mine[0].id), 'template version update')
+    const name = t.name === master.name.bg || t.name === master.name.en ? master.name[org.locale] : t.name
+    await must(db.from('followup_templates').update({ locale: org.locale, name }).eq('organization_id', org.id).eq('id', t.id), 'template update')
+  }
+}
+
+/** The same for the task titles of a default sequence that was never switched on or edited into a second version. */
+async function relanguageSequences(db: Db, org: OrgInfo, sequences: SequenceRow[]): Promise<void> {
+  const fresh = sequences.filter((s) => s.status === 'draft' && !s.live_version_id)
+  if (!fresh.length) return
+  const versions = (await must<SequenceVersionRow[]>(db.from('followup_sequence_versions').select('*').eq('organization_id', org.id), 'sequence version read')) ?? []
+  for (const s of fresh) {
+    const mine = versions.filter((v) => v.sequence_id === s.id)
+    if (mine.length !== 1 || mine[0].status !== 'draft') continue
+    const { steps, reasons } = stepsOf(mine[0])
+    const next = steps.map((step) => (step.title ? { ...step, title: taskTitle(step.title, org.locale) } : step))
+    if (next.every((step, i) => step.title === steps[i].title)) continue
+    await must(db.from('followup_sequence_versions').update({ steps: { steps: next, reasons } }).eq('organization_id', org.id).eq('id', mine[0].id), 'sequence version update')
   }
 }
 
@@ -125,6 +166,7 @@ export async function listTemplates(db: Db, orgId: string) {
     const published = mine.find((v) => v.id === t.published_version_id) ?? null
     const master = MASTER_TEMPLATES.find((m) => m.key === t.master_key) ?? null
     const shown = published ?? latest
+    const text = master ? masterText(master, t.locale) : null
     return {
       id: t.id,
       key: t.key,
@@ -134,7 +176,7 @@ export async function listTemplates(db: Db, orgId: string) {
       published: published?.number ?? null,
       draft: latest?.status === 'draft' ? latest.number : null,
       subject: shown?.subject ?? '',
-      modified: !!master && !!shown && (shown.subject !== master.subject || shown.body !== master.body || shown.preview !== master.preview),
+      modified: !!text && !!shown && (shown.subject !== text.subject || shown.body !== text.body || shown.preview !== text.preview),
       masterNewer: !!master && MASTER_VERSION > (t.master_version ?? 0),
     }
   })
@@ -193,7 +235,7 @@ export async function draftFrom(db: Db, orgId: string, id: string, from: { versi
   let source: TemplateText
   if (from.master) {
     if (!master) throw new FollowupError({ bg: 'Този шаблон няма изходен образец.', en: 'This template has no master to restore.' })
-    source = { subject: master.subject, preview: master.preview, body: master.body }
+    source = masterText(master, template.locale)
     await must(db.from('followup_templates').update({ master_version: MASTER_VERSION, updated_at: nowIso }).eq('organization_id', orgId).eq('id', template.id), 'template update')
   } else {
     const version = versions.find((v) => v.id === from.versionId)
