@@ -97,8 +97,11 @@ export default async function AdminPage({
           </p>
         </div>
         <div className="flex items-center gap-4">
+          <Link href="/admin/education" className="text-sm underline underline-offset-4">
+            Patient education
+          </Link>
           <Link href="/admin/follow-ups" className="text-sm underline underline-offset-4">
-            Patient follow-up
+            Follow-up (earlier module)
           </Link>
           <Link
             href="/admin/clients/new"

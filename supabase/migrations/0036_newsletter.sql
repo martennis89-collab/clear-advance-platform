@@ -685,7 +685,7 @@ grant select, update on table public.newsletter_issues to authenticated;
 -- the library's current text. The copy records which version it holds and
 -- whether a clinician reviewed that version; an unreviewed article can be
 -- read and prepared but the guard above refuses to approve it.
-create or replace function public.newsletter_adopt_master(p_org uuid, p_master uuid)
+create or replace function public.newsletter_adopt_master(p_org uuid, p_master uuid, p_signoff text default '')
 returns uuid
 language plpgsql
 security definer
@@ -704,10 +704,10 @@ begin
   end if;
   perform set_config('app.newsletter_adopting', '1', true);
   insert into public.newsletter_issues as i
-    (organization_id, master_issue_id, master_version, reviewed_by_name, number, locale, topic, title, subject, preview, intro, body, sources, disclaimer)
+    (organization_id, master_issue_id, master_version, reviewed_by_name, number, locale, topic, title, subject, preview, intro, body, sources, disclaimer, signoff)
   values
     (p_org, m.id, m.version, case when m.medical_review_status = 'reviewed' then m.reviewed_by_name end,
-     m.number, m.locale, m.topic, m.title, m.subject, m.preview, m.intro, m.body, m.sources, m.disclaimer)
+     m.number, m.locale, m.topic, m.title, m.subject, m.preview, m.intro, m.body, m.sources, m.disclaimer, left(coalesce(p_signoff, ''), 400))
   on conflict (organization_id, master_issue_id) do update
     set master_version = excluded.master_version, reviewed_by_name = excluded.reviewed_by_name, number = excluded.number,
         topic = excluded.topic, title = excluded.title, subject = excluded.subject, preview = excluded.preview,
@@ -722,8 +722,8 @@ begin
 end;
 $$;
 
-revoke all on function public.newsletter_adopt_master(uuid, uuid) from public, anon;
-grant execute on function public.newsletter_adopt_master(uuid, uuid) to authenticated, service_role;
+revoke all on function public.newsletter_adopt_master(uuid, uuid, text) from public, anon;
+grant execute on function public.newsletter_adopt_master(uuid, uuid, text) to authenticated, service_role;
 
 -- Take one due issue for sending. The single statement is the lock: of two
 -- workers that see the same issue, one updates it and the other finds nothing.

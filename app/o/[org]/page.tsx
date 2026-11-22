@@ -47,6 +47,13 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
     .eq('organization_id', organization.id)
     .maybeSingle()
 
+  // The weekly newsletter, likewise per client and off by default.
+  const { data: education } = await supabase
+    .from('newsletter_settings')
+    .select('enabled')
+    .eq('organization_id', organization.id)
+    .maybeSingle()
+
   return (
     <section className="flex flex-col gap-6">
       <div>
@@ -81,12 +88,20 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
       >
         {t('Вижте всички запитвания', 'View all enquiries')}
       </Link>
+      {education?.enabled ? (
+        <Link
+          href={`/o/${organization.slug}/education`}
+          className="w-fit text-sm underline underline-offset-4"
+        >
+          {t('Обучение на пациентите — седмичен бюлетин', 'Patient education — weekly newsletter')}
+        </Link>
+      ) : null}
       {followups?.enabled ? (
         <Link
           href={`/o/${organization.slug}/follow-ups`}
           className="w-fit text-sm underline underline-offset-4"
         >
-          {t('Проследяване на пациенти', 'Patient follow-up')}
+          {t('Задачи и оперативни съобщения (по-стар модул)', 'Tasks and operational messages (earlier module)')}
         </Link>
       ) : null}
     </section>

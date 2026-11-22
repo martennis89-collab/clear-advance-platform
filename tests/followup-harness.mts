@@ -65,6 +65,7 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
     delete() { this.operation = 'delete'; return this }
     lte(key: string, value: unknown) { this.filters.push(`${quote(key)} <= ${this.bind(value)}`); return this }
     gte(key: string, value: unknown) { this.filters.push(`${quote(key)} >= ${this.bind(value)}`); return this }
+    not(key: string, _op: 'is', value: null) { void value; this.filters.push(`${quote(key)} is not null`); return this }
     lt(key: string, value: unknown) { this.filters.push(`${quote(key)} < ${this.bind(value)}`); return this }
     is(key: string, value: null) { void value; this.filters.push(`${quote(key)} is null`); return this }
     in(key: string, values: unknown[]) { this.filters.push(values.length ? `${quote(key)} in (${values.map((v) => this.bind(v)).join(',')})` : 'false'); return this }

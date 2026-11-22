@@ -401,7 +401,10 @@ export async function getIssue(db: Db, orgId: string, id: string): Promise<Issue
  * the library's current text. The clinic's own intro and sign-off are kept.
  */
 export async function adoptMaster(db: Db, orgId: string, masterId: string, actor: Actor): Promise<string> {
-  const { data, error } = await db.rpc('newsletter_adopt_master', { p_org: orgId, p_master: masterId })
+  // The sign-off a new copy starts with: the clinic's own default, or the standard one. An existing copy keeps its own.
+  const { data: own } = await db.from('newsletter_settings').select('*').eq('organization_id', orgId).maybeSingle()
+  const signoff = (own as { brand?: { signoff?: string } } | null)?.brand?.signoff?.trim() || DEFAULT_SIGNOFF
+  const { data, error } = await db.rpc('newsletter_adopt_master', { p_org: orgId, p_master: masterId, p_signoff: signoff })
   if (error?.code === REFUSED) {
     throw new NewsletterError({ bg: 'Това издание е насрочено или изпратено и запазва текста си.', en: 'This issue is scheduled or sent and keeps the text it has.' })
   }
@@ -409,12 +412,8 @@ export async function adoptMaster(db: Db, orgId: string, masterId: string, actor
   // PostgREST answers a scalar function with the value; a row set with rows.
   const id = typeof data === 'string' ? data : (data as { newsletter_adopt_master?: string }[] | null)?.[0]?.newsletter_adopt_master
   if (!id) throw new Error('newsletter: adopt returned nothing')
-  const issue = await getIssue(db, orgId, id)
-  if (!issue.signoff.trim()) {
-    const settings = await getSettings(db, orgId)
-    await must(db.from('newsletter_issues').update({ signoff: settings?.brand.signoff?.trim() || DEFAULT_SIGNOFF }).eq('organization_id', orgId).eq('id', id), 'issue update')
-  }
-  await audit(db, orgId, actor, 'issue.adopted', 'issue', id, { master_version: issue.master_version })
+  // Not read back: an agency user who is not assigned to the clinic may hand it an article without seeing its issues.
+  await audit(db, orgId, actor, 'issue.adopted', 'issue', id, {})
   return id
 }
 
