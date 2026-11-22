@@ -1,6 +1,8 @@
 # Patient education: the clinic's weekly newsletter
 
-**Status, 22 November 2026:** built on the branch `education/newsletter`. Not merged, not deployed, migration `0036` applied to no database, nothing scheduled, and **no mail provider is connected, so nothing can be sent**. Behind a per-clinic feature flag that is off for every clinic.
+**Status, 22 November 2026:** built on the branch `education/newsletter`. Not merged, not deployed, migration `0036` applied to no hosted database, nothing scheduled. The provider adapter exists and is **off**: nothing is sent unless `NEWSLETTER_SENDING` is exactly `true`, which it is nowhere. Behind a per-clinic feature flag that is off for every clinic.
+
+Read section 12 first: it records what was decided and added after the first write-up, and it supersedes the "no provider" statements in sections 3 and 8-10.
 
 Specification: "ClearAdvance Weekly Dental Education — Rebuild Plan v2.1" and its master prompt, supplied by Martin on 22 November 2026. The unlock and its limits are in `CLAUDE.md`.
 
@@ -29,7 +31,7 @@ Read on 22 November 2026, from the repository and, read-only and as counts only,
 | Tests | `tsx --test` against the real migrations in pglite | Same harness; it gained `delete`, `lte`, `gte`, `not` |
 | SNAP Dental Care's language | Organisation locale is `en`, but its assistant content (`lib/assistant/content/snap-dental-care.ts`) is Bulgarian | The organisation locale is the staff's screen language, not the patients'. An issue carries its own language and a subscriber their own. **This also puts PR 28 in question** (it turned SNAP's follow-up drafts into English because of that locale): see D7 |
 
-## 3. Provider decision gate (Phase 5) - OPEN, and the reason nothing can be sent
+## 3. Provider decision gate (Phase 5) - decided: arrangement B (see section 12)
 
 Verified against Resend's documentation on 22 November 2026.
 
@@ -106,7 +108,7 @@ Not done: removing the conversion and "long-term education" sequences from what 
 
 ## 8. What is verified, and what is not
 
-**Verified by automated tests** (`npm test`: 283 tests, 31 of them new, on the real migrations):
+**Verified by automated tests** (`npm test`: 290 tests, 38 of them new, on the real migrations):
 
 - RLS on all 12 tables; nothing granted to `anon`; evidence, audit, decisions and deliveries not editable by any signed-in user.
 - A clinic cannot read or change another clinic's subscribers, issues, deliveries, audit trail or settings, including through the report and the summary function.
@@ -145,11 +147,11 @@ Found and fixed during that walk-through: an unscheduled issue was offered a slo
 
 | # | Decision | Default taken |
 |---|---|---|
-| D1 | **Provider architecture** (section 3) | None connected. Nothing can be sent |
+| D1 | ~~Provider architecture~~ **Decided 22 November 2026: one shared Resend account, each message through the send API, this application as every clinic's list** | Adapter written, off (section 12) |
 | D2 | **How often the worker runs, and from where.** An issue is due at a time of day; `vercel.json` has only daily jobs | Not scheduled |
 | D3 | **Legal review** of newsletter consent under Bulgarian law, of the consent wording on forms, and of whether any basis other than opt-in may be relied on | Only a recorded opt-in, or a basis a named person documented, makes anyone eligible |
 | D4 | **Clinical reviewer(s)** for the library, and whether one review serves every clinic | A named review is required per article version; nothing is reviewed |
-| D5 | **An opt-in on the clinics' forms.** The landing pages have no newsletter checkbox, so there is no new source of subscribers until one is added there and `lib/leads/create.ts` passes it on | Staff record a permission by hand, with evidence |
+| D5 | **Where the opt-in sits on the form.** Built both ways on a branch of `snap-invisalign-lp` (section 12); the choice, and the legal check it needs, are Martin's | Platform side done; landing page not merged |
 | D6 | Whether newly enabled clinics should still be given the old conversion sequences | Unchanged |
 | D7 | **SNAP's patient language**, and therefore whether PR 28 should be merged | The newsletter is Bulgarian for everyone; PR 28 left open |
 | D8 | Click tracking: this application has no click redirect of its own; clicks would come from the provider's per-domain tracking | Off per clinic; "clicked" is hidden while off |
@@ -177,6 +179,67 @@ Nothing below has been done. Each line needs Martin's go-ahead where it says so.
 - [ ] Written go / no-go. **Only then, with explicit approval:** `NEWSLETTER_SENDING=true`, allow sending for SNAP, lift the global stop.
 
 To stop everything at once: the global stop on `/admin/education`, or unset `NEWSLETTER_SENDING`. To remove the module from a clinic: switch it off there; its data stays.
+
+## 12. Decisions and additions, 22 November 2026 (later the same day)
+
+### Provider: shared Resend account, clinic-isolated here
+
+Martin chose arrangement B. `lib/newsletter/provider.ts` now holds the adapter:
+
+- One request per recipient to `POST https://api.resend.com/emails`, from the clinic's own verified sender, with `List-Unsubscribe: <…/api/v1/newsletter/unsubscribe/<token>>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, and an idempotency key per person per issue. Nothing else is handed over: no audience, contact, segment or topic. A test pins the exact request.
+- It returns no provider unless `NEWSLETTER_SENDING` is exactly `true` and a key exists (`NEWSLETTER_RESEND_API_KEY`, else `RESEND_API_KEY`). Both conditions are false everywhere. The real call has never run.
+- Resend's Acceptable Use Policy and Terms were read (22 November 2026). Neither forbids a newsletter through the send API or requires Broadcasts. They do require: recipients who "explicitly opted in"; an opt-out honoured "within 7 days" (ours is immediate); a bounce rate under 4% and a complaint rate under 0.08%, or the account "may be shut down without warning". Nothing in them addresses sending for several client businesses from one account - **not found either way**, worth one question to Resend before the pilot.
+- **Consequence taken in code:** only the person's own opt-in makes a subscriber. A basis someone documented instead (`legal_basis_documented`) is kept on file and is not sent to (`needs_opt_in`).
+- **Consequence to watch:** the two limits are counted for the whole account. With small lists one complaint is far over 0.08% (1 in 34 is 2.9%). The clinic's Analytics and the agency page now show both rates against the limits. A separate sending subdomain per clinic protects each clinic's domain reputation but not the account.
+
+### The form: what the existing checkbox is, and what was built
+
+Read from `snap-invisalign-lp` (SNAP's landing page):
+
+- The contact step has **one checkbox, and it is required**: "I agree that my personal data be processed by … in order to be contacted about a consultation. I have read the Privacy Policy." The enquiry cannot be sent without it.
+- `consent_marketing` is **not a checkbox**. It is the visitor's choice in the cookie dialog ("Marketing: Meta Pixel and related campaign measurement"). It travels with the enquiry and gates advertising identifiers and delivery to Meta.
+- The page's own privacy notice gives the basis for handling an enquiry as steps at the person's request (GDPR art. 6(1)(b)), and says the tick "confirms that you have read this information and want to be contacted" - an acknowledgement, not a consent the processing rests on.
+
+So: the cookie choice is untouched and is never read as a newsletter permission; and the required tick cannot double as the newsletter opt-in, because a newsletter must be optional and that tick is not.
+
+**Platform (this repository), done:**
+
+- `POST /api/v1/leads` accepts `newsletter: { consent: true, wording, wording_version, form, url }`. It is independent of `consent_marketing` in both directions, needs an e-mail address, and is ignored unless `consent` is exactly `true` and the wording, version and form are present.
+- A valid request creates or updates **that clinic's** subscriber and writes a permission event with the exact wording, its version, the form, the page address and the time. Nothing is written to `leads`, no `tracking_events` row is produced, and nothing goes to an ad platform.
+- It never lifts a stop: someone who unsubscribed and ticks the box again has the new request on file and stays unsubscribed until a person at the clinic lifts it.
+- It can never cost an enquiry: any failure is logged without the person and the lead is saved as usual. With the clinic's module off, nothing is recorded.
+- A repeat post of the same enquiry carrying the request (the thank-you step) attaches it to the existing lead.
+- `GET /api/v1/config` now also returns `newsletter: { enabled, clinic_name }`, so a form shows the opt-in only for a clinic that runs a newsletter.
+- Historical leads are untouched. Nothing subscribes anyone retroactively.
+
+**Landing page (`snap-invisalign-lp`, branch `newsletter-optin`, not merged, not deployed):**
+
+- Wording, version `bg-2026-11-22`, as Martin proposed: "А за още по-здрава усмивка? 🦷 Получавайте веднъж седмично полезни дентални съвети и интересни новини от SNAP Dental Care директно по имейл. Можете да се отпишете по всяко време." The server keeps its own copy of the sentence per version and sends that as evidence; the browser sends only "yes" and the version.
+- The opt-in appears only while the platform says the clinic's newsletter is on. Until then the form is byte-for-byte as before.
+- Two placements, one line of configuration apart:
+  - **`form` (the branch's setting):** the contact step shows ONE checkbox - the optional, unticked newsletter box. The former required tick becomes a sentence under the button ("By sending the form you confirm you have read the Privacy Policy and want SNAP Dental Care to contact you…"). This is the single-checkbox form Martin asked for. It removes a tick the visitor used to have to make, which is consistent with the privacy notice's own stated basis - **and is a change to a consent-like control that a lawyer should confirm before it goes live.**
+  - **`thanks`:** the contact step is unchanged (required tick stays) and the single optional box is offered on the thank-you screen, after the enquiry is already sent. No legal change to the existing form; a lower opt-in rate is likely because fewer people read that screen.
+- A draft paragraph on the newsletter was added to `privacy.html`. It is a draft for legal review, like the rest.
+
+### Analytics additions
+
+- Where new subscribers came from (the clinic's form / recorded by the team) on the clinic's Analytics, in its CSV, and per clinic on the agency page.
+- Bounce and complaint rates against the provider's limits, per clinic and account-wide.
+- The Overview now opens with the whole answer in one sentence (what, when, to how many, from whom, and whether it will actually go).
+
+### Verified locally, in a browser, with invented people
+
+Local Supabase (Docker) with all 36 migrations; the platform on `localhost:3100`; the landing page on `localhost:3200` talking to it with a locally minted key.
+
+| Journey | Result |
+|---|---|
+| Phone, placement `form`, box left unticked | Enquiry saved; no subscriber |
+| Desktop, placement `form`, box ticked | Enquiry saved; subscriber "subscribed"; evidence = the sentence, version `bg-2026-11-22`, form `snap-invisalign-lp/contact-step`, time |
+| Phone, placement `thanks`: required tick enforced, then the box on the thank-you screen | Enquiry saved once; subscriber attached to the same lead; form `snap-invisalign-lp/thank-you-step` |
+| All three | `consent_marketing` false (cookies not accepted) and unaffected; 3 leads, 3 `lead_created` events, none extra; the second clinic's list unchanged |
+| Platform screens afterwards | Subscriber page shows source, form, wording and version; Analytics shows "from the clinic's form"; complaint rate flagged over the limit |
+
+Not verified: a real phone; the real Resend call; the landing page on Vercel; the form with marketing cookies accepted and a pixel configured (the local clinic has no pixel).
 
 ## 11. Files
 

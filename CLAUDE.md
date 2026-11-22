@@ -183,9 +183,17 @@ merged, not migrated, not switched on. Keep it that narrow:
   platform admin: only when assigned (`newsletter_agency_assignments`). Across clinics they
   get counts from `newsletter_agency_summary`. Do not widen an RLS policy to
   `app.is_platform_admin()` on a table that holds subscribers or deliveries.
-- No provider is connected and none may be added without Martin's decision (NEWSLETTER.md,
-  "Provider decision"): Resend Broadcasts in one team cannot keep two clinics' unsubscribes
-  apart. Do not wire `/emails` or Broadcasts into `lib/newsletter/provider.ts` as a default.
+- The provider is one shared Resend account, each message sent on its own through the
+  send API, with this application as every clinic's list (Martin's decision, 22 November
+  2026; NEWSLETTER.md section 12). Never use Resend Broadcasts, contacts, segments or
+  topics for this: their unsubscribe is account-wide and would join clinics together.
+  One recipient per request, always, with that person's own one-click unsubscribe address.
+- A newsletter request from a form (`newsletter` on `POST /api/v1/leads`) is its own
+  consent with its own evidence. It is never derived from `consent_marketing` (the cookie
+  choice that gates advertising identifiers) and never changes it. It never lifts a stop,
+  and it can never cause an enquiry to be refused or lost.
+- Only the person's own opt-in makes a subscriber. Do not make `legal_basis_documented`,
+  an import, or any status eligible for sending.
 - Off by default, several times over: `NEWSLETTER_SENDING` exactly `true`, the global
   switch un-paused, the clinic's module and sending switches, a verified sender, a named
   clinician's review, the clinic's approval of that exact version, and a schedule. Nothing
