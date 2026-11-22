@@ -160,6 +160,60 @@ built on a branch and is not deployed, migrated or switched on. Keep it that nar
   specification asks for several of these; `FOLLOWUPS.md` lists each collision. If the
   module seems to need one, **stop and ask**.
 
+**Unlocked 2026-11-22 by Martin: patient education, the clinic's weekly newsletter.** A
+clinic owns a list of subscribers and sends them one educational issue a week under its
+own name; Clear Advance writes the articles and a clinician reviews them (`lib/newsletter/`,
+`NEWSLETTER.md`, migration 0036). Built to the specification Martin supplied ("Rebuild Plan
+v2.1"). It is a further exception to "Automations and workflow builders", and - for this
+module only - to "Attribution reporting, dashboards with charts, exports, filters" and to
+the agency account-manager roles the follow-up unlock left locked. It is on a branch: not
+merged, not migrated, not switched on. Keep it that narrow:
+
+- A subscription is its own fact. Newsletter code never reads a lead's status to decide who
+  is written to, never writes `leads`, `appointments` or `sales`, and nothing it does may
+  produce a `tracking_events` row. `leads.consent_marketing` is about advertising match
+  data and is never treated as a newsletter permission.
+- Nobody is subscribed by code. "Subscribed" needs evidence a person typed or a form
+  supplied; bringing enquiries in creates "no permission - review" and nothing else.
+  Do not add a path that makes anyone eligible from a status, a questionnaire or silence.
+- One clinic's list is that clinic's. The same address on two lists is two unrelated rows,
+  and an unsubscribe, bounce or complaint touches one of them. Do not introduce a shared
+  contact, a global suppression list or a cross-clinic lookup by address.
+- A platform admin does not see a clinic's subscribers, issues or deliveries by being a
+  platform admin: only when assigned (`newsletter_agency_assignments`). Across clinics they
+  get counts from `newsletter_agency_summary`. Do not widen an RLS policy to
+  `app.is_platform_admin()` on a table that holds subscribers or deliveries.
+- The provider is one shared Resend account, each message sent on its own through the
+  send API, with this application as every clinic's list (Martin's decision, 22 November
+  2026; NEWSLETTER.md section 12). Never use Resend Broadcasts, contacts, segments or
+  topics for this: their unsubscribe is account-wide and would join clinics together.
+  One recipient per request, always, with that person's own one-click unsubscribe address.
+- A newsletter request from a form (`newsletter` on `POST /api/v1/leads`) is its own
+  consent with its own evidence. It is never derived from `consent_marketing` (the cookie
+  choice that gates advertising identifiers) and never changes it. It never lifts a stop,
+  and it can never cause an enquiry to be refused or lost.
+- Only the person's own opt-in makes a subscriber. Do not make `legal_basis_documented`,
+  an import, or any status eligible for sending.
+- Off by default, several times over: `NEWSLETTER_SENDING` exactly `true`, the global
+  switch un-paused, the clinic's module and sending switches, a verified sender, a named
+  clinician's review, the clinic's approval of that exact version, and a schedule. Nothing
+  in code may turn one of them on, seed one as on, mark a sender verified, record a review,
+  or approve an issue. Applying 0036 to production, enabling a clinic and setting the
+  environment flag each need Martin's separate approval.
+- The article is the library's reviewed text; a clinic edits its own introduction and
+  sign-off. No AI drafting, rewriting or personalisation of what is sent.
+- "Accepted by the provider" is never shown, stored or counted as "delivered".
+- Analytics show newsletter figures only, each rate with what it is a share of. No
+  appointment, treatment or revenue figure is placed beside them, and nothing is attributed
+  to an e-mail. No cost figures.
+- Names, addresses and message text are never logged; `newsletter_audit_events.detail`
+  holds codes and numbers.
+- The service-role client is used for the worker route, the provider webhook and the
+  subscriber's own page, and nowhere else in this module.
+- Still locked: SMS and Viber, AI of any kind in this module, billing or usage metering,
+  a visual workflow builder, attribution of outcomes to messages, and dashboards, exports
+  or filters anywhere outside `/education`. If the module seems to need one, **stop and ask**.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits

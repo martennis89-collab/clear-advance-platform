@@ -3,7 +3,35 @@ import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import type { ResolvedKey } from '@/lib/ingest/apiKeys'
 import { notifyNewLead } from '@/lib/notify'
 import { sendLeadConfirmation } from '@/lib/patient-email'
-import { validateLeadPayload, type LeadPayload, type Touch } from '@/lib/validate'
+import { validateLeadPayload, type LeadPayload, type NewsletterConsent, type Touch } from '@/lib/validate'
+import { subscribeFromForm } from '@/lib/newsletter/service'
+
+/**
+ * The visitor asked for the clinic's newsletter on the form. Recorded beside
+ * the enquiry and never part of it: no column of `leads` is written, nothing
+ * here touches `consent_marketing`, and a failure is logged and swallowed - an
+ * enquiry is never lost because a newsletter could not be recorded.
+ */
+async function recordNewsletterRequest(
+  admin: SupabaseClient,
+  organization: { slug: string },
+  organizationId: string,
+  person: { email: string | null; name: string; leadId: string },
+  consent: NewsletterConsent | null,
+): Promise<void> {
+  if (!consent || !person.email) return
+  try {
+    await subscribeFromForm(
+      admin,
+      organizationId,
+      { email: person.email, first_name: person.name.trim().split(/\s+/)[0], lead_id: person.leadId, wording: consent.wording, wording_version: consent.wording_version, form: consent.form, url: consent.url },
+      new Date().toISOString(),
+    )
+  } catch (err) {
+    // The tenant and what failed, never the person.
+    console.error('[leads] newsletter request not recorded', { organization: organization.slug }, err instanceof Error ? err.message : err)
+  }
+}
 
 /**
  * The one way a lead is created.
@@ -186,6 +214,8 @@ export async function createLead(
             .eq('id', existing.id)
             .eq('organization_id', organizationId)
         }
+        // The same for a newsletter request made on the thank-you step, after the enquiry was saved.
+        await recordNewsletterRequest(admin, organization, organizationId, { email: lead.email, name: lead.name, leadId: existing.id }, lead.newsletter)
         return {
           ok: true,
           leadId: existing.id,
@@ -223,6 +253,8 @@ export async function createLead(
       qualification: lead.qualification,
     },
   })
+
+  await recordNewsletterRequest(admin, organization, organizationId, { email: lead.email, name: lead.name, leadId: String(data.id) }, lead.newsletter)
 
   return {
     ok: true,

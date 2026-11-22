@@ -48,7 +48,7 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
   class Query {
     private filters: string[] = []
     private args: unknown[] = []
-    private operation: 'select' | 'insert' | 'update' = 'select'
+    private operation: 'select' | 'insert' | 'update' | 'delete' = 'select'
     private values: Record<string, unknown>[] = []
     private returning = false
     private one = false
@@ -62,12 +62,17 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
     insert(row: Record<string, unknown> | Record<string, unknown>[]) { this.operation = 'insert'; this.values = Array.isArray(row) ? row : [row]; return this }
     update(row: Record<string, unknown>) { this.operation = 'update'; this.values = [row]; return this }
     eq(key: string, value: unknown) { this.filters.push(`${quote(key)} = ${this.bind(value)}`); return this }
+    delete() { this.operation = 'delete'; return this }
+    lte(key: string, value: unknown) { this.filters.push(`${quote(key)} <= ${this.bind(value)}`); return this }
+    gte(key: string, value: unknown) { this.filters.push(`${quote(key)} >= ${this.bind(value)}`); return this }
+    not(key: string, _op: 'is', value: null) { void value; this.filters.push(`${quote(key)} is not null`); return this }
     lt(key: string, value: unknown) { this.filters.push(`${quote(key)} < ${this.bind(value)}`); return this }
     is(key: string, value: null) { void value; this.filters.push(`${quote(key)} is null`); return this }
     in(key: string, values: unknown[]) { this.filters.push(values.length ? `${quote(key)} in (${values.map((v) => this.bind(v)).join(',')})` : 'false'); return this }
     order(key: string, o: { ascending?: boolean } = {}) { this.tail += `${this.tail.includes('order by') ? ',' : ' order by'} ${quote(key)} ${o.ascending === false ? 'desc' : 'asc'}`; return this }
     limit(n: number) { this.tail += ` limit ${Math.trunc(n)}`; return this }
     maybeSingle() { this.one = true; return this }
+    single() { this.one = true; return this }
     async execute() {
       let sql: string
       if (this.operation === 'insert') {
@@ -78,7 +83,9 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
         // SET placeholders are bound after the filters were; numbering does not care about order.
         const set = this.operation === 'update' ? Object.entries(this.values[0]).map(([k, v]) => `${quote(k)} = ${this.bind(v)}`).join(', ') : ''
         const where = this.filters.length ? ` where ${this.filters.join(' and ')}` : ''
-        sql = this.operation === 'update'
+        sql = this.operation === 'delete'
+          ? `delete from public.${quote(this.table)}${where}${this.returning ? ' returning *' : ''}`
+          : this.operation === 'update'
           ? `update public.${quote(this.table)} set ${set}${where}${this.returning ? ' returning *' : ''}`
           : `select * from public.${quote(this.table)}${where}${this.tail}`
       }

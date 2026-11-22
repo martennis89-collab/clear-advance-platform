@@ -55,6 +55,12 @@ export default async function FollowupLayout({
 
   return (
     <div className="flex flex-col gap-6">
+      <p className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-3 text-xs text-[var(--color-muted)]">
+        {t(
+          'Това е по-ранният модул: задачи за екипа, отбелязване на резултата от консултация и оперативни съобщения за записан час. Нищо тук не е бюлетин и нищо не се изпраща, докато поредица не бъде включена. Образователният бюлетин е в „Обучение на пациентите“.',
+          'This is the earlier module: tasks for the team, recording what came of a consultation, and operational messages about a booked appointment. Nothing here is a newsletter, and nothing is sent unless a sequence is switched on. The educational newsletter is under “Patient education”.',
+        )}
+      </p>
       <nav aria-label={t('Проследяване', 'Follow-ups')} className="flex flex-wrap gap-4 border-b border-[var(--color-line)] pb-3 text-sm">
         <span className="font-medium">{t('Проследяване', 'Follow-ups')}</span>
         {links.map((link) => (
