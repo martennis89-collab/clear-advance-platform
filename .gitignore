@@ -51,3 +51,4 @@ next-env.d.ts
 
 # Generated preview artefacts from scripts/render-commerce-preview.tsx
 .verification/
+.newsletter-demo.local.json

@@ -288,6 +288,24 @@ export function nextSlot(nowIso: string, weekday: number, minutes: number, timeZ
   throw new Error('newsletter: no slot found')
 }
 
+/** Two issues this close together are the same slot: a clinic sends one issue a week. */
+export const SLOT_CLASH_MS = 6 * 3_600_000
+
+/**
+ * The clinic's next weekly slot that no other issue already holds. What an
+ * unscheduled issue is offered, so the offer is one that can be accepted.
+ */
+export function nextFreeSlot(nowIso: string, weekday: number, minutes: number, timeZone: string, taken: (string | null)[]): string {
+  const held = taken.filter((t): t is string => !!t).map((t) => Date.parse(t))
+  let cursor = nowIso
+  for (let week = 0; week < 60; week++) {
+    const slot = nextSlot(cursor, weekday, minutes, timeZone)
+    if (!held.some((t) => Math.abs(t - Date.parse(slot)) < SLOT_CLASH_MS)) return slot
+    cursor = slot
+  }
+  return nextSlot(nowIso, weekday, minutes, timeZone)
+}
+
 /** "вторник, 24 ноември 2026 г., 10:00 ч. (Europe/Sofia)" - always with the zone, so nobody has to guess. */
 export function formatWhen(iso: string, timeZone: string, locale: Locale): string {
   const text = new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : 'bg-BG', {

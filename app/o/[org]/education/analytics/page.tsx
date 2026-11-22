@@ -160,7 +160,8 @@ export default async function AnalyticsPage({ params, searchParams }: { params: 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className={PANEL}>
           <h2 className="text-sm font-medium">{t('Доставени по седмици', 'Delivered by week')}</h2>
-          <table className={`${TABLE} mt-3`}>
+          <div className="mt-3 overflow-x-auto">
+          <table className={TABLE}>
             <thead>
               <tr>
                 <th className={TH}>{t('Седмица от', 'Week of')}</th>
@@ -183,6 +184,7 @@ export default async function AnalyticsPage({ params, searchParams }: { params: 
               ))}
             </tbody>
           </table>
+          </div>
         </div>
 
         <div className={PANEL}>

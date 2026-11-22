@@ -12,7 +12,7 @@
 import { FollowupError as NewsletterError, getOrg, type Db, type OrgInfo } from '../followups/store'
 import { zonedLocalToUtcIso } from '../datetime'
 import { DEFAULT_DISCLAIMER, DEFAULT_INTRO, DEFAULT_SIGNOFF, DRAFT_ISSUES } from './content'
-import { isEmail, nextSlot, normalizeEmail, type IssueRow, type L, type Locale, type NewsletterSettings, type SubscriberState } from './domain'
+import { SLOT_CLASH_MS, isEmail, nextFreeSlot, normalizeEmail, type IssueRow, type L, type Locale, type NewsletterSettings, type SubscriberState } from './domain'
 import { textErrors } from './render'
 
 export { NewsletterError, getOrg }
@@ -475,11 +475,15 @@ export async function scheduleIssue(db: Db, orgId: string, id: string, local: st
   }
   const org = await getOrg(db, orgId)
   const settings = await getSettings(db, orgId)
-  const sendAt = local ? zonedLocalToUtcIso(local, org.timezone) : nextSlot(nowIso, settings?.weekday ?? 2, settings?.send_minutes ?? 600, org.timezone)
+  const others = (await listIssues(db, orgId)).filter((other) => other.id !== id && other.status === 'scheduled' && other.send_at)
+  // With no time given: the clinic's next weekly slot that nothing else holds.
+  const sendAt = local
+    ? zonedLocalToUtcIso(local, org.timezone)
+    : nextFreeSlot(nowIso, settings?.weekday ?? 2, settings?.send_minutes ?? 600, org.timezone, others.map((other) => other.send_at))
   if (!sendAt || Date.parse(sendAt) <= Date.parse(nowIso)) {
     throw new NewsletterError({ bg: 'Изберете дата и час в бъдещето.', en: 'Choose a date and time in the future.' })
   }
-  const clash = (await listIssues(db, orgId)).find((other) => other.id !== id && other.status === 'scheduled' && other.send_at && Math.abs(Date.parse(other.send_at) - Date.parse(sendAt)) < 6 * 3_600_000)
+  const clash = others.find((other) => Math.abs(Date.parse(other.send_at!) - Date.parse(sendAt)) < SLOT_CLASH_MS)
   if (clash) {
     throw new NewsletterError({ bg: `По това време вече е насрочено издание №${clash.number}.`, en: `Issue no. ${clash.number} is already scheduled around that time.` })
   }

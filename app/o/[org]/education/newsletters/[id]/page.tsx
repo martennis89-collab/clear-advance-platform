@@ -7,10 +7,10 @@ import { utcIsoToZonedLocalInput } from '@/lib/datetime'
 import { educationContext } from '@/lib/newsletter/access'
 import { topicLabel } from '@/lib/newsletter/content'
 import { BLOCKER_LABELS, REASON_LABELS, formatWhen, issueActions, sendBlockers, showRate, totals, type DeliveryRow, type IssueRow, type Reason } from '@/lib/newsletter/domain'
-import { dressingFor, plannedSendAt, project, tally, valuesFor } from '@/lib/newsletter/dispatch'
+import { dressingFor, plannedSendAt, project, takenSlots, tally, valuesFor } from '@/lib/newsletter/dispatch'
 import { newsletterProvider, newsletterSendingEnabledInEnv } from '@/lib/newsletter/provider'
 import { SAMPLE_VALUES, TAGS, renderIssue } from '@/lib/newsletter/render'
-import { getOrg, globalPaused } from '@/lib/newsletter/service'
+import { getOrg, globalPaused, listIssues } from '@/lib/newsletter/service'
 import {
   approveIssueAction,
   cancelIssueAction,
@@ -41,7 +41,7 @@ export default async function IssuePage({ params }: { params: Promise<{ org: str
   if (!issue) notFound()
 
   const info = await getOrg(db, organization.id)
-  const sendAt = plannedSendAt(issue, settings, organization, now)
+  const sendAt = plannedSendAt(issue, settings, organization, now, takenSlots(await listIssues(db, organization.id), issue.id))
   const can = issueActions(issue.status)
   const sent = issue.status === 'sent' || issue.status === 'failed' || issue.status === 'sending'
   const blockers = sent ? [] : sendBlockers({ issue, settings, globalPaused: await globalPaused(db), envOn: newsletterSendingEnabledInEnv(), providerReady: !!newsletterProvider() })
@@ -86,7 +86,7 @@ export default async function IssuePage({ params }: { params: Promise<{ org: str
             {issue.sent_at ? formatWhen(issue.sent_at, organization.timezone, locale) : formatWhen(sendAt, organization.timezone, locale)}
             <br />
             <span className="text-xs text-[var(--color-muted)]">
-              {issue.sent_at ? t('Изпратено', 'Sent') : issue.send_at ? t('Насрочено', 'Scheduled') : t('Обичайният час — още не е насрочено', 'The usual slot — not scheduled yet')}
+              {issue.sent_at ? t('Изпратено', 'Sent') : issue.send_at ? t('Насрочено', 'Scheduled') : t('Следващият свободен обичаен час — още не е насрочено', 'The next free usual slot — not scheduled yet')}
             </span>
           </Fact>
           <Fact label={t('От кого', 'From')}>

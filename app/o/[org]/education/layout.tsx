@@ -82,12 +82,13 @@ export default async function EducationLayout({ children, params }: { children: 
       )}
 
       {c.isAgency && !c.assigned ? (
+        // The screens are not rendered at all: with nothing readable they would show zeros that look like facts.
         <p className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-3 text-sm text-[var(--color-muted)]">
-          You are signed in as Clear Advance staff and are not assigned to this clinic&apos;s newsletter, so its subscribers, issues and activity are not shown to you. An assignment is made in the platform console.
+          You are signed in as Clear Advance staff and are not assigned to this clinic&apos;s newsletter, so its subscribers, issues and activity are not shown to you. An assignment is made in the platform console, under Patient education.
         </p>
-      ) : null}
-
-      {children}
+      ) : (
+        children
+      )}
     </div>
   )
 }

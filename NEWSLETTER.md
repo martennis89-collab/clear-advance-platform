@@ -121,12 +121,23 @@ Not done: removing the conversion and "long-term education" sequences from what 
 - Time zones across both daylight-saving changes; fortnightly rhythm; rendering, escaping and missing-field handling.
 - Report figures, denominators, filters, previous period, minimum cohort, and agreement with the agency summary.
 
+**Verified in a browser, 22 November 2026**, against a local Supabase (real Postgres, PostgREST and Auth) with every migration applied and invented people from `scripts/newsletter-demo.mts`:
+
+- Migration 0036 applies on Supabase Postgres, and the whole flow in the demo script - library, review, hand-over, approval, scheduling, one issue sent through a stand-in provider, provider events, unsubscribe - runs through real user sessions and RLS.
+- As a clinic owner: all six sections render with correct figures and no console errors. Approving a draft, scheduling it (including the "another issue holds that time" refusal), editing the introduction (HTML refused, a plain edit makes version 2), stopping a subscriber in two clicks, opening one delivery with the exact message and its provider events.
+- The subscriber's page: "every other week", then "unsubscribe"; the same address on the second clinic stayed subscribed. One-click endpoint: POST works, GET is refused. Worker and webhook refuse unauthenticated calls.
+- As an assigned agency manager: the console, the library, recording a review, handing an article to both clinics (the clinic's own edited introduction was kept).
+- As an unassigned agency user: only the notice. As another clinic's owner: 404 on the first clinic's screens and export; own clinic in English.
+- At 375 px: no sideways scrolling on any clinic screen.
+
+Found and fixed during that walk-through: an unscheduled issue was offered a slot another issue already held; an unassigned agency user was shown zeros that looked like facts; two screens scrolled sideways on a phone.
+
 **Not verified:**
 
-- **The screens have not been opened in a browser.** They type-check and build. There is no database with migration 0036 to point them at: it has been applied nowhere, and the Vercel preview of this branch reads the production database, where they show "not switched on".
 - No real provider, so no real send, no real webhook, no real unsubscribe from a mail program.
-- The migration has run only in pglite, not on Supabase Postgres.
-- Mobile layout, keyboard and screen-reader use: built with labels, headings, table headers and text beside every colour, and never checked on a device.
+- Production and any hosted Supabase project: migration 0036 has been applied to neither.
+- Keyboard-only and screen-reader use: built with labels, headings, table headers and text beside every colour, and not checked with assistive technology. Phone layout was checked at one width (375 px) in an emulated viewport, not on a device.
+- The agency screens at phone width (their tables scroll inside their panels; not looked at).
 - The Bulgarian wording of the screens and of the twelve articles: first drafts. No clinician has read an article.
 - Performance beyond a few thousand subscribers per clinic: the lists read up to 5,000 rows and sending is one message at a time.
 
@@ -152,7 +163,7 @@ Asked for in the specification and not built: an image block and a block editor 
 Nothing below has been done. Each line needs Martin's go-ahead where it says so.
 
 - [ ] D1 decided; provider adapter written and tested against a sandbox; Resend terms read.
-- [ ] Apply `0036_newsletter.sql` to a **non-production** Supabase project; run the screens there with invented people; fix what a browser shows.
+- [x] Apply `0036_newsletter.sql` to a non-production database and run the screens there with invented people (done locally, 22 November 2026; see section 8).
 - [ ] Apply `0036` to production. *(Martin's approval.)*
 - [ ] `/admin/education`: switch the module on for SNAP; assign the manager; load the twelve drafts.
 - [ ] A named clinician reviews the first issues; the review is recorded per article.
@@ -185,4 +196,5 @@ app/admin/education/**          agency screens and actions
 app/n/[token]/**                the subscriber's own page
 app/api/v1/newsletter/{run,resend,unsubscribe/[token]}/route.ts
 tests/newsletter.test.mts, tests/newsletter-analytics.test.mts
+scripts/newsletter-demo.mts     invented clinic for a LOCAL database; refuses any other
 ```

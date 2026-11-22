@@ -7,6 +7,7 @@ import {
   decide,
   fortnightlyDue,
   growth,
+  nextFreeSlot,
   nextSlot,
   previousRange,
   rate,
@@ -122,6 +123,11 @@ test('“Tuesday at ten in Sofia” keeps the wall clock across daylight saving'
   assert.equal(nextSlot('2027-10-27T12:00:00.000Z', 2, 600, 'Europe/Sofia'), '2027-11-02T08:00:00.000Z')
   // A clinic in another zone gets its own clock.
   assert.equal(nextSlot('2026-11-23T10:00:00.000Z', 2, 600, 'Europe/London'), '2026-11-24T10:00:00.000Z')
+  // An unscheduled issue is offered the first week nothing else holds.
+  const now = '2026-11-23T10:00:00.000Z'
+  assert.equal(nextFreeSlot(now, 2, 600, 'Europe/Sofia', []), '2026-11-24T08:00:00.000Z')
+  assert.equal(nextFreeSlot(now, 2, 600, 'Europe/Sofia', ['2026-11-24T08:00:00.000Z', null, '2026-12-01T08:00:00.000Z']), '2026-12-08T08:00:00.000Z')
+  assert.equal(nextFreeSlot(now, 2, 600, 'Europe/Sofia', ['2026-11-26T08:00:00.000Z']), '2026-11-24T08:00:00.000Z', 'an issue on another day does not hold the slot')
 })
 
 const text = { subject: 'Защо кървят венците? — {{clinic.name}}', preview: 'Кратко обяснение', intro: 'Здравейте, {{patient.first_name}},', body: '## Причина\n\nПлака по ръба на венеца.\n\n- Мека четка\n- **Всеки ден**', sources: [{ label: 'За проверка', note: 'вътрешна бележка', internal: true }], disclaimer: 'Общообразователна информация.', signoff: 'Поздрави,\nЕкипът на {{clinic.name}}\n{{clinic.phone}}\n{{clinic.website_url}}' }

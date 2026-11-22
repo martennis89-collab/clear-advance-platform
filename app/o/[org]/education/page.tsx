@@ -5,7 +5,7 @@ import { Empty, Fact, Figure, IssueTag, LINK, Tag } from '@/components/newslette
 import { educationContext } from '@/lib/newsletter/access'
 import { topicLabel } from '@/lib/newsletter/content'
 import { BLOCKER_LABELS, REASON_LABELS, formatWhen, issueActions, sendBlockers, showRate, totals, type DeliveryRow, type IssueRow } from '@/lib/newsletter/domain'
-import { plannedSendAt, project, tally } from '@/lib/newsletter/dispatch'
+import { plannedSendAt, project, takenSlots, tally } from '@/lib/newsletter/dispatch'
 import { newsletterProvider, newsletterSendingEnabledInEnv } from '@/lib/newsletter/provider'
 import { globalPaused, listIssues, listSubscribers } from '@/lib/newsletter/service'
 import { approveIssueAction, pauseIssueAction, scheduleIssueAction } from './actions'
@@ -45,7 +45,7 @@ export default async function EducationOverviewPage({ params }: { params: Promis
   const subscribed = subscribers.filter((s) => s.status === 'subscribed').length
   const review = subscribers.filter((s) => s.status === 'review_required').length
 
-  const sendAt = issue ? plannedSendAt(issue, settings, organization, now) : null
+  const sendAt = issue ? plannedSendAt(issue, settings, organization, now, takenSlots(issues, issue.id)) : null
   const audience = issue && sendAt ? tally(await project(db, organization.id, issue, sendAt)) : null
   const blockers = issue ? sendBlockers({ issue, settings, globalPaused: paused, envOn: newsletterSendingEnabledInEnv(), providerReady: !!newsletterProvider() }) : []
   const can = issue ? issueActions(issue.status) : null
@@ -101,7 +101,7 @@ export default async function EducationOverviewPage({ params }: { params: Promis
               {sendAt ? formatWhen(sendAt, organization.timezone, locale) : '—'}
               <br />
               <span className="text-xs text-[var(--color-muted)]">
-                {issue.send_at ? t('Насрочено от клиниката', 'Scheduled by the clinic') : t('Обичайният Ви ден и час — още не е насрочено', 'Your usual day and time — not scheduled yet')}
+                {issue.send_at ? t('Насрочено от клиниката', 'Scheduled by the clinic') : t('Следващият свободен обичаен час — още не е насрочено', 'The next free usual slot — not scheduled yet')}
               </span>
             </Fact>
             <Fact label={t('От кого', 'From')}>

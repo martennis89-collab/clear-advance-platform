@@ -14,7 +14,7 @@
  * The worker runs as the service role, so every query here carries the
  * organisation it is about.
  */
-import { BLOCKER_LABELS, decide, nextSlot, sendBlockers, type Blocker, type DeliveryRow, type IssueRow, type NewsletterSettings, type Reason, type SubscriberState } from './domain'
+import { BLOCKER_LABELS, decide, nextFreeSlot, sendBlockers, type Blocker, type DeliveryRow, type IssueRow, type NewsletterSettings, type Reason, type SubscriberState } from './domain'
 import { publicBaseUrl, type NewsletterProvider } from './provider'
 import { renderHash, renderIssue, type Dressing } from './render'
 import { SYSTEM, audit, getOrg, getSettings, globalPaused, insertOnce, listSubscribers, must, stopSubscriber, type Actor, type Db, type OrgInfo } from './service'
@@ -33,10 +33,17 @@ export interface Projection {
   reason: Reason
 }
 
-/** The instant an issue would go out: its own time, or the clinic's next weekly slot. */
-export function plannedSendAt(issue: Pick<IssueRow, 'send_at'>, settings: NewsletterSettings | null, org: Pick<OrgInfo, 'timezone'>, nowIso: string): string {
-  return issue.send_at ?? nextSlot(nowIso, settings?.weekday ?? 2, settings?.send_minutes ?? 600, org.timezone)
+/**
+ * The instant an issue would go out: its own time, or the clinic's next weekly
+ * slot that is not already held by another scheduled issue (`taken`).
+ */
+export function plannedSendAt(issue: Pick<IssueRow, 'send_at'>, settings: NewsletterSettings | null, org: Pick<OrgInfo, 'timezone'>, nowIso: string, taken: (string | null)[] = []): string {
+  return issue.send_at ?? nextFreeSlot(nowIso, settings?.weekday ?? 2, settings?.send_minutes ?? 600, org.timezone, taken)
 }
+
+/** The times other scheduled issues of the clinic hold. */
+export const takenSlots = (issues: Pick<IssueRow, 'id' | 'status' | 'send_at'>[], exceptId?: string): string[] =>
+  issues.filter((i) => i.id !== exceptId && i.status === 'scheduled' && i.send_at).map((i) => i.send_at!)
 
 /**
  * Who would receive this issue if it went at its planned time. An estimate:
