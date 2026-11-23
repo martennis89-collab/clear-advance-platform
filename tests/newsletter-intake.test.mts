@@ -28,7 +28,8 @@ const enquiry = (o: Record<string, unknown> = {}) => {
 async function setup(module = true): Promise<{ db: Database; admin: ReturnType<typeof followupClient>; c: Clinic; organization: LeadOrganization }> {
   const db = await database()
   const c = await clinic(db, { module: false })
-  if (module) await db.query(`insert into public.newsletter_settings (organization_id, enabled) values ($1, true)`, [c.id])
+  // A clinic is born with the module on (migration 0037); "off" is an operator's later choice.
+  if (!module) await db.query(`update public.newsletter_settings set enabled = false where organization_id = $1`, [c.id])
   const organization: LeadOrganization = { slug: c.slug, name: 'Клиника Тест', timezone: 'Europe/Sofia', locale: 'bg', default_phone_country: 'BG', client_type: 'lead_generation', notification_email: null, patient_email_from: null, patient_email_reply_to: null }
   return { db, admin: followupClient(db), c, organization }
 }
@@ -141,6 +142,27 @@ test('ticking the box does not undo an unsubscribe: the new request is on file a
   assert.deepEqual(after.map((s) => [s.status, s.suppression, s.permission]), [['unsubscribed', 'unsubscribed', 'opt_in']])
   assert.deepEqual(await rows(db, `select event_type from newsletter_permission_events where subscriber_id = $1 order by created_at`, [person.id]), [{ event_type: 'opt_in' }, { event_type: 'withdrawn' }, { event_type: 'opt_in' }])
   assert.deepEqual(await rows(db, `select count(*)::int as n from newsletter_suppressions where organization_id = $1 and lifted_at is null`, [c.id]), [{ n: 1 }])
+})
+
+test('every clinic starts with the module on and nothing that sends: no sending, no sender, nothing verified', async () => {
+  const db = await database()
+  const c = await clinic(db, { module: false })
+  assert.deepEqual(
+    await rows(db, `select enabled, sending_enabled, paused, sender_from, sender_verified, approval_policy from newsletter_settings where organization_id = $1`, [c.id]),
+    [{ enabled: true, sending_enabled: false, paused: false, sender_from: null, sender_verified: false, approval_policy: 'clinic' }],
+  )
+  assert.deepEqual(await rows(db, `select sending_paused from newsletter_global`), [{ sending_paused: true }], 'the global stop is not lifted by anything here')
+  // A shop has no patients: no row.
+  const { rows: shop } = await db.query<{ id: string }>(
+    `insert into public.organizations (name, slug, industry, currency, timezone, locale, default_phone_country, client_type) values ('Shop', $1, 'retail', 'EUR', 'Europe/Sofia', 'bg', 'BG', 'ecommerce') returning id`,
+    [`shop-${crypto.randomUUID().slice(0, 8)}`],
+  )
+  assert.deepEqual(await rows(db, `select 1 from newsletter_settings where organization_id = $1`, [shop[0].id]), [])
+  // An operator's "off" survives the migration being run again.
+  await db.query(`update public.newsletter_settings set enabled = false where organization_id = $1`, [c.id])
+  const { readFile } = await import('node:fs/promises')
+  await db.exec(await readFile('supabase/migrations/0037_newsletter_default_on.sql', 'utf8'))
+  assert.deepEqual(await rows(db, `select enabled from newsletter_settings where organization_id = $1`, [c.id]), [{ enabled: false }])
 })
 
 test('historical enquiries are never subscribed by the arrival of this feature', async () => {

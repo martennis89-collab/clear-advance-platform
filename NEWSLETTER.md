@@ -2,6 +2,8 @@
 
 **Status, 22 November 2026:** built on the branch `education/newsletter`. Not merged, not deployed, migration `0036` applied to no hosted database, nothing scheduled. The provider adapter exists and is **off**: nothing is sent unless `NEWSLETTER_SENDING` is exactly `true`, which it is nowhere. Behind a per-clinic feature flag that is off for every clinic.
 
+**Live since 22 November 2026:** migrations 0036 and 0037 are applied to production and the code is deployed. The module is on for every clinic by default (section 13); sending is off everywhere.
+
 Read section 12 first: it records what was decided and added after the first write-up, and it supersedes the "no provider" statements in sections 3 and 8-10.
 
 Specification: "ClearAdvance Weekly Dental Education — Rebuild Plan v2.1" and its master prompt, supplied by Martin on 22 November 2026. The unlock and its limits are in `CLAUDE.md`.
@@ -240,6 +242,20 @@ Local Supabase (Docker) with all 36 migrations; the platform on `localhost:3100`
 | Platform screens afterwards | Subscriber page shows source, form, wording and version; Analytics shows "from the clinic's form"; complaint rate flagged over the limit |
 
 Not verified: a real phone; the real Resend call; the landing page on Vercel; the form with marketing cookies accepted and a pixel configured (the local clinic has no pixel).
+
+## 13. Live, and on by default (22 November 2026)
+
+On Martin's instruction ("make everything live", then "active by default to all clients"):
+
+- Migration 0036 applied to production; PR 29 merged and deployed; the twelve draft articles loaded into the production library (all "not reviewed"); Martin's own account assigned to SNAP.
+- `snap-invisalign-lp` PR 1 merged and deployed: SNAP's live questionnaire shows the one optional newsletter box on the contact step. **This went live without the legal check** of dropping the required tick, of the wording and of the privacy paragraph; that check is still owed.
+- Migration 0037: the module is on for every clinic (not e-commerce clients), existing and future. An operator's later "off" for one clinic is kept.
+
+What "on by default" does and does not do:
+
+- Every clinic's users see Patient education, and `/api/v1/config` tells each clinic's form that a newsletter exists. A form shows the box only if its own code has it: today that is SNAP's page only. The other landing pages (Kamborlieva, Anton Petev, …) are separate repositories and are unchanged.
+- **Nothing is sent.** `NEWSLETTER_SENDING` is unset, the global switch is paused, every clinic's sending switch is off, no clinic has a newsletter sender address, no article is reviewed, and the worker is not scheduled.
+- People who tick the box from now on are recorded as subscribers with their evidence. They will receive nothing until all of the above is done, so the list can grow before the first issue.
 
 ## 11. Files
 

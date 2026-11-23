@@ -363,6 +363,38 @@ export async function seedLibrary(db: Db, actor: Actor): Promise<number> {
   return added
 }
 
+/**
+ * Start a new article in the library: the next number, a draft, not reviewed.
+ * It holds a placeholder body until someone writes it, and like every article
+ * it can reach nobody until a named clinician has reviewed the finished text.
+ */
+export async function createMaster(db: Db, i: { title: string; topic: string }, actor: Actor): Promise<string> {
+  const title = i.title.trim()
+  if (title.length < 3) throw new NewsletterError({ bg: 'Напишете заглавие.', en: 'Write a title.' })
+  const number = (await listMasters(db)).reduce((max, m) => Math.max(max, m.number), 0) + 1
+  const key = `article_${number}_${Math.random().toString(36).slice(2, 8)}`
+  await must(
+    db.from('newsletter_master_issues').insert({
+      key,
+      number,
+      locale: 'bg',
+      topic: i.topic,
+      title: title.slice(0, 200),
+      subject: title.slice(0, 150),
+      preview: '',
+      intro: DEFAULT_INTRO,
+      body: 'Напишете статията тук. Празен ред започва нов абзац.',
+      sources: [],
+      disclaimer: DEFAULT_DISCLAIMER,
+      updated_by: actor.userId,
+    }),
+    'library write',
+  )
+  const row = await must<{ id: string }>(db.from('newsletter_master_issues').select('*').eq('key', key).maybeSingle(), 'library read')
+  if (!row) throw new Error('newsletter: article not found after write')
+  return row.id
+}
+
 export async function listMasters(db: Db): Promise<MasterRow[]> {
   return (await must<MasterRow[]>(db.from('newsletter_master_issues').select('*').order('number', { ascending: true }), 'library read')) ?? []
 }

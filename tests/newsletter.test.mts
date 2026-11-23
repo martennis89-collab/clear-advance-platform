@@ -366,7 +366,9 @@ async function nlClinic(db: Database, o: { sending?: boolean; verified?: boolean
   const c = await clinic(db, { module: false })
   await db.query(
     `insert into public.newsletter_settings (organization_id, enabled, sending_enabled, sender_from, sender_reply_to, sender_verified, brand)
-     values ($1, true, $2, $3, $4, $5, $6)`,
+     values ($1, true, $2, $3, $4, $5, $6)
+     on conflict (organization_id) do update set enabled = true, sending_enabled = excluded.sending_enabled, sender_from = excluded.sender_from,
+       sender_reply_to = excluded.sender_reply_to, sender_verified = excluded.sender_verified, brand = excluded.brand`,
     [c.id, o.sending ?? true, `Клиника <news@${c.slug}.example.test>`, `office@${c.slug}.example.test`, o.verified ?? true, JSON.stringify({ phone: '+359 2 000 0000', website: 'https://clinic.example.test', address: 'София, ул. Примерна 1' })],
   )
   return c

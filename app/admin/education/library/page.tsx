@@ -1,8 +1,8 @@
 import Link from 'next/link'
-import { OUTLINE, topicLabel } from '@/lib/newsletter/content'
+import { OUTLINE, TOPICS, topicLabel } from '@/lib/newsletter/content'
 import { listMasters } from '@/lib/newsletter/service'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
-import { loadDraftLibrary } from '../actions'
+import { loadDraftLibrary, newArticle } from '../actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -52,6 +52,22 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
           <p className="text-sm">The twelve starting articles are not all in the library.</p>
           <p className="mt-1 text-xs text-[var(--color-muted)]">Loading them writes each one as a draft that no clinician has reviewed. Articles already there are left as they are.</p>
           <button type="submit" className={`${BUTTON} mt-3`}>Load the twelve drafts</button>
+        </form>
+      ) : null}
+
+      {!missing ? (
+        <form action={newArticle} className="flex flex-wrap items-end gap-3 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-4">
+          <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs text-[var(--color-muted)]">
+            New article: title
+            <input type="text" name="title" required minLength={3} maxLength={200} className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-2 py-1.5 text-sm text-[var(--color-ink)]" />
+          </label>
+          <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
+            Topic
+            <select name="topic" className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-2 py-1.5 text-sm text-[var(--color-ink)]">
+              {Object.entries(TOPICS).map(([key, label]) => <option key={key} value={key}>{label.en}</option>)}
+            </select>
+          </label>
+          <button type="submit" className="rounded bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white">Create and write it</button>
         </form>
       ) : null}
 
