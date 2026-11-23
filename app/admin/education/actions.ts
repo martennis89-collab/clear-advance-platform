@@ -4,7 +4,8 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { isEmail } from '@/lib/newsletter/domain'
-import { NewsletterError, adoptMaster, audit, must, mustChange, saveMaster, seedLibrary, setMasterReview, setMasterStatus, type Actor } from '@/lib/newsletter/service'
+import { TOPICS } from '@/lib/newsletter/content'
+import { NewsletterError, adoptMaster, audit, createMaster, must, mustChange, saveMaster, seedLibrary, setMasterReview, setMasterStatus, type Actor } from '@/lib/newsletter/service'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
 /**
@@ -130,6 +131,25 @@ export async function loadDraftLibrary() {
   await guarded('/admin/education/library', async () => {
     await seedLibrary(db, actor)
   })
+}
+
+/** Start a new article and open it for writing. */
+export async function newArticle(form: FormData) {
+  const { db, actor } = await operator()
+  let id = ''
+  let error = ''
+  try {
+    const topic = text(form, 'topic')
+    id = await createMaster(db, { title: text(form, 'title'), topic: topic in TOPICS ? topic : 'oral_hygiene' }, actor)
+  } catch (err) {
+    if (err instanceof NewsletterError) error = err.text.en
+    else {
+      console.error('[newsletter] new article failed', err instanceof Error ? err.message : err)
+      error = 'The article could not be created.'
+    }
+  }
+  revalidatePath('/admin/education', 'layout')
+  redirect(id ? `/admin/education/library/${id}` : `/admin/education/library?error=${encodeURIComponent(error)}`)
 }
 
 export async function saveArticle(form: FormData) {

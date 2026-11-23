@@ -85,7 +85,8 @@ const asReception: Actor = { userId: reception.id, source: 'staff' }
 
 // The operator's part: module on, sender set and verified, the manager assigned to one clinic only.
 for (const [org, from] of [[a, 'Дентален център Демо <news@demo-dental.example.test>'], [b, 'Demo Ortho Studio <news@demo-ortho.example.test>']] as const) {
-  await manager.db.from('newsletter_settings').insert({ organization_id: org, enabled: true, sender_from: from, updated_by: manager.id })
+  // The row already exists: every clinic is created with the module on (migration 0037).
+  await manager.db.from('newsletter_settings').update({ enabled: true, sender_from: from, updated_by: manager.id }).eq('organization_id', org)
 }
 await manager.db.from('newsletter_settings').update({ sender_verified: true, sending_enabled: true }).eq('organization_id', a)
 await manager.db.from('newsletter_agency_assignments').insert({ organization_id: a, user_id: manager.id })

@@ -4,7 +4,7 @@ import { clinicReport, csv } from '../lib/newsletter/analytics.ts'
 import { MIN_COHORT, dateRange, type IssueRow } from '../lib/newsletter/domain.ts'
 import { dispatchIssue, recordProviderEvent, unsubscribeByToken, type DispatchContext } from '../lib/newsletter/dispatch.ts'
 import type { NewsletterMessage, NewsletterProvider } from '../lib/newsletter/provider.ts'
-import { NewsletterError, addSubscriber, adoptMaster, approveIssue, getIssue, listIssues, listMasters, scheduleIssue, seedLibrary, setMasterReview, type Actor } from '../lib/newsletter/service.ts'
+import { NewsletterError, addSubscriber, adoptMaster, approveIssue, createMaster, getIssue, getMaster, listIssues, listMasters, scheduleIssue, seedLibrary, setMasterReview, type Actor } from '../lib/newsletter/service.ts'
 import { NOW, clinic, database, followupClient, rows, user, type Clinic } from './followup-harness.mts'
 
 type Database = Awaited<ReturnType<typeof database>>
@@ -43,7 +43,8 @@ async function setup() {
 async function nlClinic(db: Database, tracking = true): Promise<Clinic> {
   const c = await clinic(db, { module: false })
   await db.query(
-    `insert into public.newsletter_settings (organization_id, enabled, sending_enabled, sender_from, sender_verified, click_tracking) values ($1, true, true, $2, true, $3)`,
+    `insert into public.newsletter_settings (organization_id, enabled, sending_enabled, sender_from, sender_verified, click_tracking) values ($1, true, true, $2, true, $3)
+     on conflict (organization_id) do update set enabled = true, sending_enabled = true, sender_from = excluded.sender_from, sender_verified = true, click_tracking = excluded.click_tracking`,
     [c.id, `Клиника <news@${c.slug}.example.test>`, tracking],
   )
   return c
@@ -157,6 +158,17 @@ test('an agency user hands an article to a clinic without being able to read tha
   // A handed-over article that is already sent keeps the text it has.
   await send(w, c, 1)
   await assert.rejects(adoptMaster(w.adminDb, c.id, master.id, { userId: w.admin, source: 'agency' }), NewsletterError)
+})
+
+test('a new article starts as an unreviewed draft with the next number, and only the agency can start one', async () => {
+  const w = await setup()
+  const before = await listMasters(w.adminDb)
+  const id = await createMaster(w.adminDb, { title: 'Електрическа или обикновена четка?', topic: 'oral_hygiene' }, { userId: w.admin, source: 'agency' })
+  const m = await getMaster(w.adminDb, id)
+  assert.deepEqual([m.number, m.editorial_status, m.medical_review_status, m.subject], [Math.max(...before.map((x) => x.number)) + 1, 'draft', 'not_reviewed', 'Електрическа или обикновена четка?'])
+  await assert.rejects(createMaster(w.adminDb, { title: 'A', topic: 'diet' }, { userId: w.admin, source: 'agency' }), NewsletterError)
+  const c = await nlClinic(w.db)
+  await assert.rejects(createMaster(followupClient(w.db, c.owner), { title: 'Статия на клиника', topic: 'diet' }, owner(c)))
 })
 
 test('a downloaded file cannot run as a formula, and quotes survive', () => {

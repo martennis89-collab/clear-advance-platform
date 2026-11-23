@@ -194,12 +194,15 @@ merged, not migrated, not switched on. Keep it that narrow:
   and it can never cause an enquiry to be refused or lost.
 - Only the person's own opt-in makes a subscriber. Do not make `legal_basis_documented`,
   an import, or any status eligible for sending.
-- Off by default, several times over: `NEWSLETTER_SENDING` exactly `true`, the global
-  switch un-paused, the clinic's module and sending switches, a verified sender, a named
+- The module itself - the screens and the form opt-in - is ON for every clinic by default
+  (Martin, 22 November 2026; migration 0037 backfills existing clinics and a trigger gives
+  every new one its row). An operator may switch it off for one clinic and that is kept.
+- SENDING is off by default, several times over: `NEWSLETTER_SENDING` exactly `true`, the
+  global switch un-paused, the clinic's sending switch, a verified sender, a named
   clinician's review, the clinic's approval of that exact version, and a schedule. Nothing
-  in code may turn one of them on, seed one as on, mark a sender verified, record a review,
-  or approve an issue. Applying 0036 to production, enabling a clinic and setting the
-  environment flag each need Martin's separate approval.
+  in code may turn one of those on, seed one as on, mark a sender verified, record a
+  review, or approve an issue. Setting the environment flag, lifting the global stop and
+  allowing sending for a clinic each need Martin's separate approval.
 - The article is the library's reviewed text; a clinic edits its own introduction and
   sign-off. No AI drafting, rewriting or personalisation of what is sent.
 - "Accepted by the provider" is never shown, stored or counted as "delivered".
