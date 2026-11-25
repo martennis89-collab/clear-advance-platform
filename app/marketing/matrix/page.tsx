@@ -218,7 +218,7 @@ export default async function MatrixPage({ searchParams }: { searchParams: Promi
         <Empty action={<Link href={`/marketing/matrix?treatment=${treatment.treatment.code}`} className={LINK}>Reset the filters</Link>}>No angle or concept matches these filters.</Empty>
       ) : (
         <div className={TABLE_WRAP}>
-          <table className={`${TABLE} border-separate border-spacing-0`}>
+          <table className="w-full border-separate border-spacing-0 text-sm">
             <thead>
               <tr>
                 <th scope="col" className={`${TH} ${STICKY}`}>Angle / concept</th>

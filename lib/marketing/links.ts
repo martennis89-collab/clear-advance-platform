@@ -4,9 +4,9 @@ export function hrefFor(kind: string, id: string, ref?: string | null): string {
     case 'client': return `/marketing/clients/${ref ?? id}`
     case 'treatment': return `/marketing/playbooks/${ref ?? id}`
     case 'playbook': return `/marketing/playbooks/${ref ?? id}`
-    case 'angle': return `/marketing/playbooks/${(ref ?? '').split('-')[0]}#${ref ?? id}`
+    case 'angle': return `/marketing/playbooks/${(ref ?? '').split('-')[0]}?tab=angles#${ref ?? id}`
     case 'concept': return `/marketing/playbooks/${(ref ?? '').split('-')[0]}/concepts/${id}`
-    case 'hook': return `/marketing/playbooks/${(ref ?? '').split('-')[0]}#${ref ?? id}`
+    case 'hook': return `/marketing/playbooks/${(ref ?? '').split('-')[0]}?tab=angles#${ref ?? id}`
     case 'knowledge': return `/marketing/intelligence/${id}`
     case 'brief': return `/marketing/studio/${id}`
     case 'asset': return `/marketing/library/${id}`

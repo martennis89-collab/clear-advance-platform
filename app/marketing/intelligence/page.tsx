@@ -111,7 +111,7 @@ export default async function Intelligence({ searchParams }: { searchParams: Pro
         </div>
       ) : libraryEmpty ? (
         <Empty action={<Link href="/marketing/playbooks" className={BUTTON}>Go to treatment playbooks</Link>}>
-          The library holds nothing yet. The starting set of principles, rules and frameworks is loaded together with the treatment playbooks, as drafts to be reviewed; or add the first item by hand.
+          The library holds nothing yet. The starting set of principles, rules and frameworks is loaded together with the treatment playbooks: what the agency itself stated as its method arrives approved, everything else as a draft to be reviewed. Or add the first item by hand.
         </Empty>
       ) : (
         <Empty action={<Link href="/marketing/intelligence" className={BUTTON}>Clear the filters</Link>}>No item matches these filters.</Empty>

@@ -16,7 +16,9 @@ export function StrategyAnchor({ fallback }: { fallback?: string }) {
       if (!id) return
       const target = document.getElementById(id)
       if (!target) {
-        if (fallback) window.location.replace(`${fallback}#${encodeURIComponent(id)}`)
+        // Straight after an action the target may be gone on purpose (just archived); stay and show what the action said.
+        const answered = /[?&](ok|error)=/.test(window.location.search)
+        if (fallback && !answered) window.location.replace(`${fallback}#${encodeURIComponent(id)}`)
         return
       }
       for (let el: HTMLElement | null = target; el; el = el.parentElement) {

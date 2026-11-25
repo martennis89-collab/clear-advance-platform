@@ -60,7 +60,7 @@ export default async function OnboardingPage({ params, searchParams }: { params:
         ) : (
           <form action={saveOnboardingStep} className="flex flex-col gap-4">
             <input type="hidden" name="client_id" value={client.id} />
-            <input type="hidden" name="code" value={client.code} />
+            <input type="hidden" name="at" value={client.code} />
             <input type="hidden" name="step" value={step} />
             {step === 1 ? <Identity db={db} client={client} /> : null}
             {step === 2 ? <FormGrid><BrandFields client={client} /></FormGrid> : null}

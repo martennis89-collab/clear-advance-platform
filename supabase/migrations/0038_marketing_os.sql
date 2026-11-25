@@ -1187,7 +1187,8 @@ language sql
 stable
 set search_path = public
 as $$
-  with needle as (select '%' || replace(replace(btrim(q), '%', ''), '_', '') || '%' as p where length(btrim(q)) >= 2)
+  -- Wildcards are taken out BEFORE the length is checked: "%%" is not a two-letter query, it is every row.
+  with needle as (select '%' || s.term || '%' as p from (select replace(replace(btrim(q), '%', ''), '_', '') as term) s where length(s.term) >= 2)
   select * from (
     select 'client', c.id, c.name, c.code, c.code from public.mkt_clients c, needle n where c.name ilike n.p or c.code ilike n.p
     union all

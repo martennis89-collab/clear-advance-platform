@@ -157,7 +157,8 @@ const STEP_GROUP: Record<number, string> = { 2: 'brand', 3: 'clinical', 4: 'comm
 /** Save one step as a draft. "Save and continue" also moves the place the wizard resumes from. */
 export async function saveOnboardingStep(form: FormData) {
   const step = Number(text(form, 'step'))
-  const back = `/marketing/clients/${text(form, 'code')}/onboarding?step=${step}`
+  // Step 1 has a visible "code" field of its own, so the address to return to travels under another name.
+  const back = `/marketing/clients/${text(form, 'at')}/onboarding?step=${step}`
   await run(back, 'write', async ({ db }) => {
     const client = await clientById(db, text(form, 'client_id'))
     if (!Number.isInteger(step) || step < 1 || step > 6) throw new MarketingError('Unknown step.')

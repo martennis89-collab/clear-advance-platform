@@ -1,5 +1,4 @@
 import Link from 'next/link'
-import { StrategyAnchor } from '@/components/marketing/strategy-anchor'
 import { ConfidenceTag } from '@/components/marketing/strategy-tags'
 import { BUTTON, BUTTON_DANGER, BUTTON_PRIMARY, BUTTON_SMALL, CODE, Empty, Fact, Field, GRID2, INPUT, LINK, Notice, PageHeader, Panel, StatusTag, TEXTAREA, Tag, fmtDate } from '@/components/marketing/ui'
 import { requireMarketing } from '@/lib/marketing/access'
@@ -60,8 +59,6 @@ export default async function Learnings({ searchParams }: { searchParams: Promis
         lead="What the agency's own work has shown. A learning from one clinic is an observation until it is reviewed: it says what happened there, with its evidence and its limits. It becomes master intelligence, applied to other clients, only when someone with that permission approves it."
       />
       <Notice error={q.error} ok={q.ok} />
-      {/* Rows sit inside closed groups; a link to one learning opens its way in. */}
-      <StrategyAnchor />
 
       {can('write') ? (
         <details className="rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
