@@ -59,7 +59,8 @@ export async function requireMarketing(permission?: MktPermission): Promise<Mark
   const context = await getMarketingContext()
   if (context === 'no-session') redirect('/login?next=/marketing')
   if (context === 'not-staff') notFound()
-  if (context === 'not-migrated') redirect('/admin?error=' + encodeURIComponent('Migration 0038 (Marketing OS) is not applied to this database.'))
+  // Deployed code can arrive before its migration. Say so where an operator will see it.
+  if (context === 'not-migrated') redirect('/admin?marketing=not-migrated')
   if (permission && !context.can(permission)) throw new Error('forbidden')
   return context
 }

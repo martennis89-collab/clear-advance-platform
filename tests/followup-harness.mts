@@ -45,16 +45,30 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
     }
   }
 
+  // A text[] or smallint[] column takes a PostgreSQL array, where a jsonb column takes the JSON text `bind` makes. Which columns are arrays is read from the catalogue once per table.
+  const arrayColumns = new Map<string, Promise<Set<string>>>()
+  const arraysOf = (table: string) => {
+    if (!arrayColumns.has(table)) {
+      arrayColumns.set(table, db.query<{ column_name: string }>(
+        `select column_name from information_schema.columns where table_schema = 'public' and table_name = $1 and data_type = 'ARRAY'`, [table],
+      ).then((r) => new Set(r.rows.map((x) => x.column_name))))
+    }
+    return arrayColumns.get(table)!
+  }
+  const arrayLiteral = (values: unknown[]) => `{${values.map((v) => (v === null ? 'NULL' : `"${String(v).replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"`)).join(',')}}`
+
   class Query {
     private filters: string[] = []
     private args: unknown[] = []
+    private lists: { index: number; column: string; value: unknown[] }[] = []
     private operation: 'select' | 'insert' | 'update' | 'delete' = 'select'
     private values: Record<string, unknown>[] = []
     private returning = false
     private one = false
     private tail = ''
     constructor(private table: string) {}
-    private bind(value: unknown) {
+    private bind(value: unknown, column?: string) {
+      if (column && Array.isArray(value)) this.lists.push({ index: this.args.length, column, value })
       this.args.push(value !== null && typeof value === 'object' && !(value instanceof Date) ? JSON.stringify(value) : value)
       return `$${this.args.length}`
     }
@@ -77,17 +91,21 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
       let sql: string
       if (this.operation === 'insert') {
         const columns = Object.keys(this.values[0])
-        const tuples = this.values.map((row) => `(${columns.map((c) => this.bind(row[c])).join(',')})`)
+        const tuples = this.values.map((row) => `(${columns.map((c) => this.bind(row[c], c)).join(',')})`)
         sql = `insert into public.${quote(this.table)} (${columns.map(quote).join(',')}) values ${tuples.join(',')}${this.returning ? ' returning *' : ''}`
       } else {
         // SET placeholders are bound after the filters were; numbering does not care about order.
-        const set = this.operation === 'update' ? Object.entries(this.values[0]).map(([k, v]) => `${quote(k)} = ${this.bind(v)}`).join(', ') : ''
+        const set = this.operation === 'update' ? Object.entries(this.values[0]).map(([k, v]) => `${quote(k)} = ${this.bind(v, k)}`).join(', ') : ''
         const where = this.filters.length ? ` where ${this.filters.join(' and ')}` : ''
         sql = this.operation === 'delete'
           ? `delete from public.${quote(this.table)}${where}${this.returning ? ' returning *' : ''}`
           : this.operation === 'update'
           ? `update public.${quote(this.table)} set ${set}${where}${this.returning ? ' returning *' : ''}`
           : `select * from public.${quote(this.table)}${where}${this.tail}`
+      }
+      if (this.lists.length) {
+        const arrays = await arraysOf(this.table)
+        for (const l of this.lists) if (arrays.has(l.column)) this.args[l.index] = arrayLiteral(l.value)
       }
       const { rows, error } = await run(sql, this.args)
       if (error) return { data: null, error }

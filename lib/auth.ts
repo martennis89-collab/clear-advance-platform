@@ -131,7 +131,17 @@ export async function landingPathFor(session: SessionUser): Promise<string> {
     .limit(1)
 
   const slug = data?.[0]?.slug
-  return slug ? `/o/${slug}` : '/no-access'
+  if (slug) return `/o/${slug}`
+
+  // Agency marketing staff who are not platform admins and belong to no clinic:
+  // their place is the Marketing OS. Someone who is not marketing staff reads
+  // no row here, and an error (the table not migrated yet) is also "no".
+  const { data: staff } = await supabase
+    .from('mkt_staff')
+    .select('active')
+    .eq('user_id', session.id)
+    .maybeSingle()
+  return staff?.active ? '/marketing' : '/no-access'
 }
 
 /**
