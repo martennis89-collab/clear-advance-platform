@@ -1,4 +1,5 @@
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { Caveat, Field, GRID2, INPUT, TEXTAREA } from '@/components/marketing/ui'
 import { REQUIRE_LABELS } from '@/lib/marketing/status'
 import type { Client } from '@/lib/marketing/types'
@@ -142,7 +143,7 @@ export function ChannelFields({ client }: { client: Draft }) {
   )
 }
 
-export function FormGrid({ children }: { children: React.ReactNode }) {
+export function FormGrid({ children }: { children: ReactNode }) {
   return <div className={GRID2}>{children}</div>
 }
 

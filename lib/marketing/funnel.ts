@@ -257,6 +257,21 @@ async function everyRow(db: Db, clientId: string, from: string, to: string): Pro
   }
 }
 
+/** Delivery rows for a handful of ads in a window: what an experiment's variants are read from. */
+export async function loadAdRows(db: Db, adIds: string[], from: string, to: string): Promise<PerfRow[]> {
+  if (!adIds.length) return []
+  const out: PerfRow[] = []
+  for (let offset = 0; ; offset += PAGE) {
+    const page = await list<PerfRow>(
+      db.from('mkt_performance').select('id, campaign_id, ad_id, day, spend, impressions, reach, clicks, landing_views, platform_leads, source')
+        .in('ad_id', adIds).gte('day', from).lte('day', to).order('day').order('id').range(offset, offset + PAGE - 1),
+      'performance',
+    )
+    out.push(...page)
+    if (page.length < PAGE) return out
+  }
+}
+
 /**
  * The counts for one organisation's enquiries created in [from, to]. Days are
  * taken as UTC days, as the delivery rows are. Null when the function refuses

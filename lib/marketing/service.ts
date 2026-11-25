@@ -55,6 +55,7 @@ export async function log(
 
 export async function saveVersion(db: Db, entityType: string, entityId: string, version: number, snapshot: unknown, note?: string): Promise<void> {
   const { error } = await db.from('mkt_versions').insert({ entity_type: entityType, entity_id: entityId, version, snapshot, note: note ?? null })
+  if (error?.code === '42501') throw new MarketingError('You do not have permission to do that.')
   if (error && error.code !== '23505') throw new Error(`version history: ${error.message}`)
 }
 
@@ -375,10 +376,14 @@ export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
     getSettings(db),
   ])
   if (!client || !ct || !concept || ct.client_id !== client.id) throw new MarketingError('Choose a client, a treatment and a concept.')
+  // A concept one client's work produced is that client's only, and a brief is named after the treatment its concept belongs to.
+  if (concept.client_id && concept.client_id !== client.id) throw new MarketingError('That concept belongs to another client.')
+  if (ct.playbook_id && concept.playbook_id !== ct.playbook_id) throw new MarketingError('That concept is not part of this treatment\'s playbook.')
   const treatment = (await must(db.from('mkt_treatments').select('*').eq('id', ct.treatment_id).maybeSingle(), 'treatment')) as unknown as Treatment
   const one = async <T,>(table: string, id: string | null): Promise<T | null> => (id ? ((await must(db.from(table).select('*').eq('id', id).maybeSingle(), table)) as unknown as T | null) : null)
   const [angle, hook, offer] = await Promise.all([one<Angle>('mkt_angles', input.angleId), one<Hook>('mkt_hooks', input.hookId), one<BriefInput['offer'] & { id: string; client_id: string; status: string }>('mkt_offers', input.offerId)])
   if (offer && offer.client_id !== client.id) throw new MarketingError('That offer belongs to another client.')
+  if (hook && hook.concept_id !== concept.id) throw new MarketingError('That hook belongs to another concept.')
   const items = ct.playbook_id ? await list<PlaybookItem>(db.from('mkt_playbook_items').select('*').eq('playbook_id', ct.playbook_id), 'items') : []
   const item = (kind: string, code?: string | null) => items.find((i) => i.kind === kind && i.code === code) ?? null
   const override = (await must(db.from('mkt_client_overrides').select('fields').eq('client_treatment_id', ct.id).eq('entity_type', 'concept').eq('entity_id', concept.id).maybeSingle(), 'override')) as { fields: Record<string, string> } | null
@@ -445,8 +450,10 @@ export interface NewAsset {
 export async function recordAsset(db: Db, input: NewAsset): Promise<{ asset: Asset; duplicateOf: Asset | null }> {
   if (!input.storagePath && !input.externalUrl) throw new MarketingError('Upload a file or give a link to it.')
   if (input.sha256) {
-    const same = await list<Asset>(db.from('mkt_assets').select('*').eq('sha256', input.sha256).limit(5), 'duplicate check')
-    const hit = same.find((a) => a.client_id === input.clientId && a.status !== 'archived')
+    // Asked of this client's files only: the same bytes at five other clients must not hide the copy that matters.
+    const mine = db.from('mkt_assets').select('*').eq('sha256', input.sha256)
+    const same = await list<Asset>(input.clientId ? mine.eq('client_id', input.clientId) : mine.is('client_id', null), 'duplicate check')
+    const hit = same.find((a) => a.status !== 'archived')
     if (hit) return { asset: hit, duplicateOf: hit }
   }
   const brief = input.briefId ? ((await must(db.from('mkt_briefs').select('*').eq('id', input.briefId).maybeSingle(), 'brief')) as unknown as Brief | null) : null
@@ -507,11 +514,17 @@ export async function importPerformance(db: Db, clientId: string, plan: ImportPl
   let adsCreated = 0
 
   for (const row of plan.rows) {
-    let campaign = campaigns.find((c) => (row.campaignId && c.external_id === row.campaignId) || (!row.campaignId && row.campaign && c.name === row.campaign))
+    // A row that names an ad and no campaign belongs to the campaign that ad is already in, or to one holding
+    // campaign for such rows. Without this every such row made a campaign of its own, and a second run doubled the figures.
+    const orphan = !row.campaign && !row.campaignId
+    const knownAd = orphan ? ads.find((a) => (row.adId && a.external_id === row.adId) || (!row.adId && a.name === row.ad)) : undefined
+    const campaignName = row.campaign ?? (orphan ? 'Imported campaign' : null)
+    let campaign = (knownAd ? campaigns.find((c) => c.id === knownAd.campaign_id) : undefined)
+      ?? campaigns.find((c) => (row.campaignId && c.external_id === row.campaignId) || (!row.campaignId && campaignName && c.name === campaignName))
       ?? (row.campaignId ? campaigns.find((c) => !c.external_id && c.name === row.campaign) : undefined)
     if (!campaign) {
       campaign = (await must(db.from('mkt_campaigns').insert({
-        client_id: clientId, name: row.campaign ?? row.campaignId ?? 'Imported campaign', external_id: row.campaignId, data_source: 'import', import_id: imported.id, status: 'live',
+        client_id: clientId, name: campaignName ?? row.campaignId!, external_id: row.campaignId, data_source: 'import', import_id: imported.id, status: 'live',
       }).select('id, name, external_id').single(), 'campaign')) as unknown as typeof campaigns[number]
       campaigns.push(campaign)
       campaignsCreated++
@@ -588,13 +601,17 @@ async function conceptIndex(db: Db, clientId: string): Promise<(name: string) =>
  * Set each ad's delivery from the figures on file: impressions on a day are
  * delivery on that day. An ad nobody has confirmed by hand moves from
  * "unknown" to "delivering" or "stopped"; a status a person confirmed is not
- * overwritten by an import.
+ * overwritten by an import. A status derived here is recorded as derived
+ * (`status_source` stops being 'manual'), so the next import can move an ad
+ * from "delivering" to "stopped" instead of taking the first answer for a
+ * person's.
  */
 export async function markDelivery(db: Db, clientId: string, today = new Date().toISOString().slice(0, 10)): Promise<void> {
   const ads = await list<{ id: string; delivery_status: string; status_source: string; first_delivery_on: string | null }>(db.from('mkt_ads').select('id, delivery_status, status_source, first_delivery_on').eq('client_id', clientId), 'ads')
-  const figures = await list<{ ad_id: string; day: string; impressions: number }>(db.from('mkt_performance').select('ad_id, day, impressions').eq('client_id', clientId).not('ad_id', 'is', null), 'figures')
+  const figures = await list<{ ad_id: string; day: string; impressions: number; source: string }>(db.from('mkt_performance').select('ad_id, day, impressions, source').eq('client_id', clientId).not('ad_id', 'is', null), 'figures')
   for (const ad of ads) {
-    const days = figures.filter((f) => f.ad_id === ad.id && Number(f.impressions) > 0).map((f) => f.day).sort()
+    const served = figures.filter((f) => f.ad_id === ad.id && Number(f.impressions) > 0).sort((a, b) => (a.day < b.day ? -1 : 1))
+    const days = served.map((f) => f.day)
     if (!days.length) continue
     const first = days[0]
     const last = days.at(-1)!
@@ -603,6 +620,7 @@ export async function markDelivery(db: Db, clientId: string, today = new Date().
     if (ad.status_source !== 'manual' || ad.delivery_status === 'unknown') {
       patch.delivery_status = recent ? 'delivering' : 'stopped'
       if (recent) patch.publication_status = 'published'
+      if (ad.status_source === 'manual') patch.status_source = served.at(-1)!.source === 'sync' ? 'sync' : 'import'
     }
     await must(db.from('mkt_ads').update(patch).eq('id', ad.id).select(), 'ad delivery')
   }
@@ -652,12 +670,17 @@ export async function evaluateExperiment(db: Db, experimentId: string, e: Evalua
     const ct = experiment.client_treatment_id
       ? ((await must(db.from('mkt_client_treatments').select('treatment_id').eq('id', experiment.client_treatment_id).maybeSingle(), 'client treatment')) as { treatment_id: string } | null)
       : null
-    const row = (await must(db.from('mkt_learnings').insert({
+    const fields = {
       experiment_id: experiment.id, client_id: experiment.client_id, treatment_id: ct?.treatment_id ?? null, angle_id: experiment.angle_id, concept_id: experiment.concept_id,
       title: experiment.title, outcome: e.result, evidence: e.decision, confidence: e.confidence, application: e.nextAction,
       limitations: [experiment.design === 'observational' ? 'Observational: delivery was chosen by the platform, not randomised.' : '', experiment.confounders].filter(Boolean).join(' '),
       dimensions: { category: experiment.category, design: experiment.design, evidence_status: e.evidenceStatus },
-    }).select('id').single(), 'learning')) as { id: string }
+    }
+    // Evaluating again corrects the observation already on file; it does not leave two that disagree. One that was approved or rejected is a decision and is left alone.
+    const [had] = await list<{ id: string }>(db.from('mkt_learnings').select('id').eq('experiment_id', experiment.id).in('status', ['observation', 'proposed']).order('created_at').limit(1), 'learning')
+    const row = had
+      ? ((await must(db.from('mkt_learnings').update(fields).eq('id', had.id).select('id').single(), 'learning')) as { id: string })
+      : ((await must(db.from('mkt_learnings').insert(fields).select('id').single(), 'learning')) as { id: string })
     learningId = row.id
   }
   if (e.nextAction.trim()) {

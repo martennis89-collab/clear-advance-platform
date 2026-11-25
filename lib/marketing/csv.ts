@@ -41,8 +41,8 @@ export function parseCsv(text: string): string[][] {
 export function toCsv(rows: (string | number | null | undefined)[][]): string {
   const cell = (v: string | number | null | undefined) => {
     let s = v === null || v === undefined ? '' : String(v)
-    // A cell a spreadsheet would run as a formula is made inert.
-    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+    // A cell a spreadsheet would run as a formula is made inert. A number is a number: -5 stays a figure a spreadsheet can add up.
+    if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = `'${s}`
     return /[",\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
   }
   return rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n'
@@ -96,11 +96,19 @@ function number(raw: string | undefined): number | null {
   if (raw === undefined) return null
   let s = raw.trim().replace(/[€$£\s ]|лв\.?|BGN|EUR/gi, '')
   if (s === '' || s === '-') return null
-  // "1.234,56" and "1,234.56" both occur; the last separator is the decimal one.
+  // "1.234,56" and "1,234.56" both occur; with both separators present the last one is the decimal one.
   const comma = s.lastIndexOf(',')
   const dot = s.lastIndexOf('.')
-  if (comma > dot) s = s.replaceAll('.', '').replace(',', '.')
-  else s = s.replaceAll(',', '')
+  if (comma >= 0 && dot >= 0) {
+    if (comma > dot) s = s.replaceAll('.', '').replace(',', '.')
+    else s = s.replaceAll(',', '')
+  } else if (comma >= 0 || dot >= 0) {
+    // One kind of separator only. Repeated ("1.234.567"), or once before exactly three digits after a short
+    // non-zero group ("12.345", "1,234"), it groups thousands: read as a decimal, 12,345 impressions would be 12.
+    const sep = comma >= 0 ? ',' : '.'
+    const grouping = s.split(sep).length > 2 || /^-?[1-9]\d{0,2}[.,]\d{3}$/.test(s)
+    s = grouping ? s.replaceAll(sep, '') : s.replace(',', '.')
+  }
   const n = Number(s)
   return Number.isFinite(n) ? n : NaN
 }

@@ -128,7 +128,7 @@ export const fmtRate = (value: number | null | undefined): string =>
   value === null || value === undefined || Number.isNaN(value) ? '—' : `${(value * 100).toFixed(value < 0.1 ? 1 : 0)}%`
 
 export const fmtCount = (value: number | null | undefined): string =>
-  value === null || value === undefined ? '—' : new Intl.NumberFormat('en-IE').format(Math.round(value))
+  value === null || value === undefined || Number.isNaN(value) ? '—' : new Intl.NumberFormat('en-IE').format(Math.round(value))
 
 /** The stage at which a funnel loses most against the configured floors, or null when nothing can be said. */
 export function bottleneck(m: Record<string, number | null>, t: Record<string, number>): { stage: string; text: string } | null {

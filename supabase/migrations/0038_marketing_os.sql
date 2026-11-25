@@ -12,9 +12,10 @@
 -- can be marketing staff WITHOUT being a platform admin, which matters: a
 -- marketing director needs the creative matrix, not every clinic's patients.
 --
--- No patient is in here. The only bridge to the CRM is two functions that
--- return COUNTS per campaign and ad (mkt_funnel, mkt_funnel_by_ad). No name,
--- phone, e-mail, note or lead id crosses into a mkt_ table.
+-- No patient is in here. The only bridge to the CRM is two functions: one
+-- returns COUNTS per campaign and ad (mkt_funnel), the other the names of the
+-- organisations a client can be linked to (mkt_organizations). No name, phone,
+-- e-mail, note or lead id crosses into a mkt_ table.
 --
 -- Master knowledge is referenced, never copied. A client treatment points at a
 -- playbook and pins a published version; what a client changes is one row in
@@ -111,6 +112,10 @@ create policy "mkt staff changed by platform admins" on public.mkt_staff for upd
 drop policy if exists "mkt staff removed by platform admins" on public.mkt_staff;
 create policy "mkt staff removed by platform admins" on public.mkt_staff for delete to authenticated
   using (app.is_platform_admin());
+-- Said for this table as it is for every other one below: where new tables are
+-- granted to anon by default, row level security alone would be the only thing
+-- between a signed-out visitor and the staff list.
+revoke all on table public.mkt_staff from anon;
 grant select, insert, update, delete on table public.mkt_staff to authenticated;
 
 -- ------------------------------------------------------------- settings
@@ -967,6 +972,13 @@ drop policy if exists "mkt_notifications sent by marketing writers" on public.mk
 create policy "mkt_notifications sent by marketing writers" on public.mkt_notifications for insert to authenticated
   with check (app.mkt_can('write'));
 
+-- A playbook snapshot IS the published version. Only someone who may publish
+-- writes one, so a refused attempt cannot leave a snapshot behind that a later,
+-- permitted publication of the same version number would silently keep.
+drop policy if exists "mkt_versions added by marketing writers" on public.mkt_versions;
+create policy "mkt_versions added by marketing writers" on public.mkt_versions for insert to authenticated
+  with check (app.mkt_can('write') and (entity_type <> 'playbook' or app.mkt_can('publish_master')));
+
 -- ------------------------------------------------------- approval guards
 -- Row level security says who may edit a row; it cannot say who may APPROVE
 -- one. These triggers do. A call with no user (the service role, in the worker)
@@ -1002,6 +1014,28 @@ begin
     execute format('create trigger mkt_guard_approval before insert or update on public.%I for each row execute function app.mkt_guard_approval(%L)', pair[1], pair[2]);
   end loop;
 end $$;
+
+-- The status guard sees a playbook's FIRST publication only: after it the
+-- status stays 'published' and publishing again just counts the version up.
+-- The version number is therefore guarded in its own right.
+create or replace function app.mkt_guard_playbook_version()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is null then return new; end if;
+  if ((tg_op = 'INSERT' and new.published_version <> 0)
+      or (tg_op = 'UPDATE' and new.published_version is distinct from old.published_version))
+     and not app.mkt_can('publish_master') then
+    raise exception 'marketing: publishing a playbook version needs the publish_master permission' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists mkt_guard_playbook_version on public.mkt_playbooks;
+create trigger mkt_guard_playbook_version before insert or update on public.mkt_playbooks for each row execute function app.mkt_guard_playbook_version();
 
 -- Promoting a learning into master intelligence is a master change.
 create or replace function app.mkt_guard_learning()
@@ -1169,7 +1203,7 @@ as $$
     union all
     select 'brief', b.id, b.title, b.code, b.id::text from public.mkt_briefs b, needle n where b.title ilike n.p or b.code ilike n.p
     union all
-    select 'asset', a.id, a.title, coalesce(a.code, a.kind), a.id::text from public.mkt_assets a, needle n where a.title ilike n.p or a.code ilike n.p or n.p ilike any (select '%' || x || '%' from unnest(a.tags) x)
+    select 'asset', a.id, a.title, coalesce(a.code, a.kind), a.id::text from public.mkt_assets a, needle n where a.title ilike n.p or a.code ilike n.p or exists (select 1 from unnest(a.tags) x where x ilike n.p)
     union all
     select 'campaign', c.id, c.name, c.status, c.id::text from public.mkt_campaigns c, needle n where c.name ilike n.p or c.external_id ilike n.p
     union all

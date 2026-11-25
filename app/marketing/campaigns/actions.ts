@@ -163,16 +163,29 @@ async function classification(db: Db, clientId: string, form: FormData): Promise
     if (asset.status !== 'approved' && asset.status !== 'ready') throw new MarketingError('Only an approved creative can be put on an ad. Approve it in the creative library first.')
     return { links: { asset_id: asset.id, brief_id: asset.brief_id, concept_id: asset.concept_id, angle_id: asset.angle_id, hook_id: asset.hook_id }, suggestedName: asset.code ?? asset.title }
   }
-  const conceptId = uuidOrNull(text(form, 'concept_id'))
-  const hookId = uuidOrNull(text(form, 'hook_id'))
-  if (!conceptId) {
-    if (hookId) throw new MarketingError('Choose the concept the hook belongs to.')
-    return { links: { asset_id: null, brief_id: null, concept_id: null, angle_id: null, hook_id: null }, suggestedName: null }
+  // Concepts and hooks are named by their codes: a page with twenty ads cannot carry twenty selects of every hook.
+  const conceptCode = text(form, 'concept_code').toUpperCase()
+  const hookCode = text(form, 'hook_code').toUpperCase()
+  let conceptId: string | null = null
+  let hookId: string | null = null
+  const conceptByCode = async (code: string) => {
+    const row = (await must(db.from('mkt_concepts').select('id, client_id').eq('code', code).maybeSingle(), 'concept')) as { id: string; client_id: string | null } | null
+    if (!row || (row.client_id && row.client_id !== clientId)) throw new MarketingError(`There is no concept with the code "${code}" for this client.`)
+    return row.id
   }
-  if (hookId) {
-    const hook = (await must(db.from('mkt_hooks').select('*').eq('id', hookId).maybeSingle(), 'hook')) as unknown as Hook | null
-    if (!hook || hook.concept_id !== conceptId) throw new MarketingError('That hook belongs to a different concept.')
+  if (conceptCode) conceptId = await conceptByCode(conceptCode)
+  if (hookCode) {
+    const cut = hookCode.lastIndexOf('-')
+    if (cut < 1) throw new MarketingError(`"${hookCode}" is not a hook code. A hook code is its concept's code and the hook's own, for example INV-A04-C02-H01.`)
+    // A hook has exactly one concept, so choosing the hook alone is enough.
+    const ofConcept = await conceptByCode(hookCode.slice(0, cut))
+    if (conceptId && conceptId !== ofConcept) throw new MarketingError('That hook belongs to a different concept.')
+    const hook = (await must(db.from('mkt_hooks').select('*').eq('concept_id', ofConcept).eq('short_code', hookCode.slice(cut + 1)).maybeSingle(), 'hook')) as unknown as Hook | null
+    if (!hook) throw new MarketingError(`There is no hook with the code "${hookCode}".`)
+    conceptId = ofConcept
+    hookId = hook.id
   }
+  if (!conceptId) return { links: { asset_id: null, brief_id: null, concept_id: null, angle_id: null, hook_id: null }, suggestedName: null }
   const angles = await list<ConceptAngle>(db.from('mkt_concept_angles').select('*').eq('concept_id', conceptId), 'concept angles')
   return {
     links: { asset_id: null, brief_id: null, concept_id: conceptId, hook_id: hookId, angle_id: (angles.find((l) => l.is_primary) ?? angles[0])?.angle_id ?? null },

@@ -43,10 +43,12 @@ export function operationalStatus(r: ConceptRecords): OperationalStatus {
   if (assets.some((a) => a.status === 'approved')) return 'approved'
   if (assets.some((a) => a.status === 'in_review')) return 'awaiting_review'
   if (assets.some((a) => a.status === 'draft' || a.status === 'revision_requested')) return 'in_production'
-  // Everything that ran has been paused, and nothing newer is being made.
-  if (live.some((a) => a.publication_status === 'paused')) return 'paused'
+  // Everything that ran has been paused or has stopped delivering, and nothing newer is being made.
+  if (live.some((a) => a.publication_status === 'paused' || a.delivery_status === 'stopped')) return 'paused'
   if (briefs.some((b) => b.status === 'approved')) return 'in_production'
   if (briefs.length > 0) return 'brief_created'
+  // An ad that exists and was never seen published or delivering (set up by hand, or imported with its state unknown) is a plan. It is not an archive: nothing was archived.
+  if (live.length > 0) return 'planned'
 
   if (r.ads.length + r.assets.length + r.briefs.length > 0) return 'archived'
   return r.planned ? 'planned' : 'not_planned'
@@ -153,14 +155,15 @@ const OPERATIONAL_RANK: OperationalStatus[] = [
   'active_delivery', 'published', 'ready_to_publish', 'approved', 'awaiting_review', 'in_production', 'brief_created', 'planned', 'paused', 'archived', 'not_planned',
 ]
 const EVIDENCE_RANK: EvidenceStatus[] = [
-  'validated', 'promising', 'needs_retesting', 'inconclusive', 'unsuccessful', 'insufficient_data', 'untested',
+  'validated', 'promising', 'needs_retesting', 'inconclusive', 'insufficient_data', 'untested', 'unsuccessful',
 ]
 
 /**
  * An angle is summarised from its concepts: the furthest-along operational
  * status, and the strongest evidence any of its concepts has. "Unsuccessful"
- * ranks below "inconclusive" on purpose: one failed concept does not make an
- * angle a failure while another of its concepts is still open.
+ * ranks last on purpose: one failed concept does not make an angle a failure
+ * while another of its concepts is still open (untested, or being tested). An
+ * angle is unsuccessful only when every concept of it that was judged failed.
  */
 export function summariseAngle(cells: CellSummary[]): CellSummary {
   const relevant = cells.filter((c) => c.applicability !== 'not_applicable')

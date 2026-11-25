@@ -85,7 +85,7 @@ export function buildBrief(i: BriefInput): Record<string, string> {
     awareness: i.awareness ? `${i.awareness}. ${AWARENESS[i.awareness]}` : '',
     motivation: i.motivation?.title ?? i.angle?.motivation ?? '',
     objection: i.objection ? lines(i.objection.title, i.objection.body) : '',
-    core_message: o.core_message || i.concept.headline || hook,
+    core_message: o.core_message || o.headline || i.concept.headline || hook,
     hook,
     offer: i.offer ? lines(`${i.offer.title} (v${i.offer.version})`, offerBody) : 'No offer selected. Do not state price, financing or a promotion.',
     cta: i.cta || i.concept.cta || '',
@@ -186,14 +186,14 @@ export const COMPLIANCE_CHECKLIST: [string, string][] = [
 ]
 
 const FLAGS: [RegExp, string][] = [
-  [/гаранц|guarantee|100\s?%/i, 'Possible guarantee'],
+  [/гаран[тц]|guarantee|100\s?%/i, 'Possible guarantee'],
   [/само\s+днес|последни\s+места|ограничен\s+брой|only\s+today|last\s+(spots|places)|limited\s+spots/i, 'Possible false urgency or scarcity'],
   [/най-добр|номер\s*1|№\s*1|\bbest\b|number\s*one|#1/i, 'Superlative that needs substantiation'],
   [/безболезнен|без\s+болка|painless|pain-free/i, 'Absolute comfort claim'],
   [/твоите\s+(криви|грозни|жълти)|вашите\s+(криви|грозни|жълти)|your\s+(crooked|ugly|yellow)/i, 'Addresses the viewer\'s own appearance or condition'],
   [/завинаги|перфектн|perfect|forever|permanent/i, 'Absolute outcome wording'],
   [/пациент(ка|ът|и)?\s+(каза|сподел)|testimonial|отзив/i, 'Testimonial: must be real and authorised'],
-  [/лизинг|вноск|разсрочен|0\s?%|financ|instal+ment/i, 'Financing claim: must be verified with the clinic'],
+  [/лизинг|вноск|разсрочен|(?<![\d.,])0\s?%|financ|instal+ment/i, 'Financing claim: must be verified with the clinic'],
   [/\d+\s*(месец|седмиц|дни|months?|weeks?|days?)/i, 'Stated duration: must not read as a promise'],
 ]
 

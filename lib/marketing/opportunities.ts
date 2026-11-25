@@ -47,7 +47,9 @@ export async function computeOpportunities(db: Db, today = new Date().toISOStrin
     for (const col of t.columns) {
       const { client, ct } = col
       const base = `/marketing/clients/${client.code}`
-      const cells = t.angles.flatMap((a) => a.concepts.map((c) => ({ angle: a.angle, concept: c.concept, cell: c.cells[client.id] }))).filter((x) => x.cell)
+      // A concept that serves two angles is one concept: counted once, under the first angle it appears in.
+      const cells = t.angles.flatMap((a) => a.concepts.map((c) => ({ angle: a.angle, concept: c.concept, cell: c.cells[client.id] })))
+        .filter((x, i, all) => x.cell && all.findIndex((y) => y.concept.id === x.concept.id) === i)
 
       // Angles nobody has touched for this client, most important first.
       const untouched = t.angles.filter((a) => a.cells[client.id]?.applicability !== 'not_applicable' && a.cells[client.id]?.operational === 'not_planned' && a.cells[client.id]?.evidence === 'untested')

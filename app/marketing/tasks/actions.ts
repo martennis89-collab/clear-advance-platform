@@ -5,7 +5,7 @@ import { hrefFor } from '@/lib/marketing/links'
 import { MarketingError, list, log, must, type Db } from '@/lib/marketing/service'
 import type { Task } from '@/lib/marketing/types'
 import {
-  OPEN_STATUSES, RECURRENCES, TASK_CATEGORIES, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES,
+  RECURRENCES, TASK_CATEGORIES, TASK_KINDS, TASK_PRIORITIES, TASK_STATUSES,
   entityFromAddress, loadStaff, mentioned, moveTask, notify, oneOf, sofiaToday, type ClientLite,
 } from './shared'
 
@@ -171,7 +171,7 @@ export async function addTaskComment(form: FormData) {
   })
 }
 
-/** Used by the "blocked by" picker's own safety: only an open task can block. Kept here so the rule has one home. */
+/** Remove a dependency without opening the edit form: the one-click way out of "Blocked by". */
 export async function clearBlocker(form: FormData) {
   const id = text(form, 'id')
   await run(back(form), 'write', async ({ db }) => {
@@ -181,6 +181,3 @@ export async function clearBlocker(form: FormData) {
     return { ok: 'The dependency was removed.' }
   })
 }
-
-// Referenced so the list of open statuses stays the single definition of "open" for this file's callers.
-void OPEN_STATUSES
