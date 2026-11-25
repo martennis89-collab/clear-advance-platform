@@ -1,0 +1,690 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
+import { buildBrief, productionPrompt, type BriefInput } from './brief'
+import type { ImportPlan } from './csv'
+import { creativeName, nextShort, parseCreativeName, shortOf } from './naming'
+import type { Angle, Asset, Brief, Client, ClientTreatment, Concept, ConceptAngle, Experiment, Hook, Playbook, PlaybookItem, Settings, Treatment } from './types'
+
+/**
+ * The Marketing OS's writes that are more than one statement, or that a test
+ * needs to call. Every function takes the caller's own Supabase client, so in
+ * the application it runs as the signed-in member of staff under row level
+ * security, and in the tests as whoever the test says.
+ *
+ * Several writes cannot be one transaction through the Supabase client. Each
+ * function is therefore ordered so that stopping half-way leaves something a
+ * person can see and finish, never something silently wrong, and each is safe
+ * to run again.
+ */
+
+export type Db = SupabaseClient
+
+export class MarketingError extends Error {}
+
+// Deliberately loose: a narrow `select('a, b')` is typed by supabase-js as exactly those columns, and callers say what they treat the rows as.
+type Result = PromiseLike<{ data: unknown; error: { message?: string; code?: string } | null }>
+
+export async function must<T = unknown>(query: Result, what: string): Promise<T> {
+  const { data, error } = await query
+  if (error) {
+    if (error.code === '42501') throw new MarketingError('You do not have permission to do that.')
+    if (error.code === '23514' && error.message?.startsWith('marketing:')) throw new MarketingError(error.message.replace(/^marketing:\s*/, '').replace(/^./, (c) => c.toUpperCase()))
+    if (error.code === '23505') throw new MarketingError('That already exists.')
+    throw new Error(`${what}: ${error.message ?? error.code ?? 'failed'}`)
+  }
+  return data as T
+}
+
+export async function list<T>(query: Result, what: string): Promise<T[]> {
+  return (await must<T[] | null>(query, what)) ?? []
+}
+
+/** The audit trail. Codes and ids; never a patient, never a secret. */
+export async function log(
+  db: Db,
+  action: string,
+  entity: { type?: string; id?: string; clientId?: string | null } = {},
+  detail: Record<string, unknown> = {},
+  actorKind: 'user' | 'automation' | 'sync' | 'ai' = 'user',
+): Promise<void> {
+  const { error } = await db.from('mkt_activity').insert({
+    action, actor_kind: actorKind, entity_type: entity.type ?? null, entity_id: entity.id ?? null, client_id: entity.clientId ?? null, detail,
+  })
+  // An audit row that cannot be written must not undo the work it describes, but it must be noticed.
+  if (error) console.error('[marketing] activity not recorded', action, error.code)
+}
+
+export async function saveVersion(db: Db, entityType: string, entityId: string, version: number, snapshot: unknown, note?: string): Promise<void> {
+  const { error } = await db.from('mkt_versions').insert({ entity_type: entityType, entity_id: entityId, version, snapshot, note: note ?? null })
+  if (error && error.code !== '23505') throw new Error(`version history: ${error.message}`)
+}
+
+export async function getSettings(db: Db): Promise<Settings> {
+  const row = await must(db.from('mkt_settings').select('*').eq('id', true).maybeSingle(), 'settings')
+  return row as unknown as Settings
+}
+
+// ------------------------------------------------------------- the library
+export interface SeedHook { text: string; awareness?: number[] }
+export interface SeedConcept {
+  code: string; title: string; idea: string; visual: string; formats: string[]
+  primary_text?: string; headline?: string; cta?: string; restrictions?: string; hypothesis?: string; landing?: string; production?: string
+  personas?: string[]; motivations?: string[]; objections?: string[]; awareness?: number[]; requires?: string[]
+  /** Other angles this concept also serves, by code. */
+  also_angles?: string[]
+  hooks: SeedHook[]
+}
+export interface SeedAngle {
+  code: string; title: string; motivation: string; description: string; example_hook?: string; restrictions?: string
+  awareness: number[]; requires?: string[]; priority?: number
+  /** True for angles the agency itself defined; starter angles are held for review. */
+  reviewed?: boolean
+  concepts: SeedConcept[]
+}
+export interface SeedItem { kind: PlaybookItem['kind']; code: string; title: string; body?: string; data?: Record<string, unknown>; reviewed?: boolean }
+export interface SeedPlaybook {
+  treatment: { code: string; name: string; name_bg?: string; kind?: 'treatment' | 'b2b'; sort?: number }
+  title: string
+  maturity: 'starter' | 'developed'
+  sections: Record<string, string>
+  items: SeedItem[]
+  angles: SeedAngle[]
+}
+export interface SeedKnowledge {
+  code: string; title: string; body: string; category: string; tags?: string[]; source?: string; source_url?: string
+  evidence_class: string; confidence?: 'low' | 'medium' | 'high'; treatments?: string[]; markets?: string[]
+  /** Only what the agency itself stated as its method is loaded as approved. */
+  approved?: boolean
+}
+export interface SeedPrompt { code: string; title: string; purpose: string; body: string }
+export interface SeedContent {
+  playbooks: SeedPlaybook[]
+  knowledge: SeedKnowledge[]
+  prompts: SeedPrompt[]
+  treatments?: SeedPlaybook['treatment'][]
+  weeklyRhythm?: Settings['weekly_rhythm']
+}
+
+/**
+ * Load the master library. Adds what is missing and touches nothing that is
+ * there: a row is recognised by its stable code, and an existing row - which
+ * someone may have edited - is left exactly as it is. Safe to run after every
+ * deploy.
+ */
+export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<string, number>> {
+  const added = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0 }
+
+  const treatments = new Map((await list<Treatment>(db.from('mkt_treatments').select('*'), 'treatments')).map((t) => [t.code, t]))
+  for (const t of [...(content.treatments ?? []), ...content.playbooks.map((p) => p.treatment)]) {
+    if (treatments.has(t.code)) continue
+    const row = await must(db.from('mkt_treatments').insert({ code: t.code, name: t.name, name_bg: t.name_bg ?? null, kind: t.kind ?? 'treatment', sort: t.sort ?? 100 }).select().single(), 'treatment')
+    treatments.set(t.code, row as unknown as Treatment)
+    added.treatments++
+  }
+
+  for (const pb of content.playbooks) {
+    const treatment = treatments.get(pb.treatment.code)!
+    let playbook = (await must(db.from('mkt_playbooks').select('*').eq('treatment_id', treatment.id).maybeSingle(), 'playbook')) as unknown as Playbook | null
+    if (!playbook) {
+      playbook = (await must(db.from('mkt_playbooks').insert({ treatment_id: treatment.id, title: pb.title, sections: pb.sections, maturity: pb.maturity }).select().single(), 'playbook')) as unknown as Playbook
+      added.playbooks++
+    }
+
+    const items = new Set((await list<PlaybookItem>(db.from('mkt_playbook_items').select('*').eq('playbook_id', playbook.id), 'items')).map((i) => `${i.kind}:${i.code}`))
+    const newItems = pb.items.filter((i) => !items.has(`${i.kind}:${i.code}`))
+    if (newItems.length) {
+      await must(db.from('mkt_playbook_items').insert(newItems.map((i, n) => ({
+        playbook_id: playbook!.id, kind: i.kind, code: i.code, title: i.title, body: i.body ?? '', data: i.data ?? {},
+        review_state: i.reviewed ? 'reviewed' : 'needs_review', sort: 100 + n,
+      }))), 'items')
+      added.items += newItems.length
+    }
+
+    const angles = new Map((await list<Angle>(db.from('mkt_angles').select('*').eq('playbook_id', playbook.id), 'angles')).map((a) => [a.code, a]))
+    for (const [n, a] of pb.angles.entries()) {
+      if (angles.has(a.code)) continue
+      const row = await must(db.from('mkt_angles').insert({
+        playbook_id: playbook.id, code: a.code, short_code: shortOf(a.code), title: a.title, motivation: a.motivation, description: a.description,
+        example_hook: a.example_hook ?? null, restrictions: a.restrictions ?? null, awareness: a.awareness, requires: a.requires ?? [],
+        priority: a.priority ?? (n + 1) * 10, review_state: a.reviewed ? 'reviewed' : 'needs_review',
+      }).select().single(), 'angle')
+      angles.set(a.code, row as unknown as Angle)
+      added.angles++
+    }
+
+    const concepts = new Set((await list<Concept>(db.from('mkt_concepts').select('code').eq('playbook_id', playbook.id), 'concepts')).map((c) => c.code))
+    for (const a of pb.angles) {
+      for (const c of a.concepts) {
+        if (concepts.has(c.code)) continue
+        const row = (await must(db.from('mkt_concepts').insert({
+          playbook_id: playbook.id, code: c.code, short_code: shortOf(c.code), title: c.title, idea: c.idea, visual: c.visual, formats: c.formats,
+          primary_text: c.primary_text ?? null, headline: c.headline ?? null, cta: c.cta ?? null, restrictions: c.restrictions ?? null,
+          hypothesis: c.hypothesis ?? null, landing: c.landing ?? null, production: c.production ?? null,
+          personas: c.personas ?? [], motivations: c.motivations ?? [], objections: c.objections ?? [],
+          awareness: c.awareness ?? a.awareness, requires: [...new Set([...(a.requires ?? []), ...(c.requires ?? [])])], origin: 'starter',
+        }).select().single(), 'concept')) as unknown as Concept
+        const links = [{ concept_id: row.id, angle_id: angles.get(a.code)!.id, is_primary: true }]
+        for (const other of c.also_angles ?? []) {
+          const angle = angles.get(other)
+          if (angle && other !== a.code) links.push({ concept_id: row.id, angle_id: angle.id, is_primary: false })
+        }
+        await must(db.from('mkt_concept_angles').insert(links), 'concept angles')
+        if (c.hooks.length) {
+          await must(db.from('mkt_hooks').insert(c.hooks.map((h, i) => ({
+            concept_id: row.id, short_code: `H${String(i + 1).padStart(2, '0')}`, text: h.text, awareness: h.awareness ?? c.awareness ?? a.awareness, origin: 'starter',
+          }))), 'hooks')
+        }
+        added.concepts++
+        added.hooks += c.hooks.length
+      }
+    }
+  }
+
+  const knowledge = new Set((await list<{ code: string }>(db.from('mkt_knowledge').select('code'), 'knowledge')).map((k) => k.code))
+  const newKnowledge = content.knowledge.filter((k) => !knowledge.has(k.code))
+  if (newKnowledge.length) {
+    await must(db.from('mkt_knowledge').insert(newKnowledge.map((k) => ({
+      code: k.code, title: k.title, body: k.body, category: k.category, tags: k.tags ?? [], source: k.source ?? null, source_url: k.source_url ?? null,
+      evidence_class: k.evidence_class, confidence: k.confidence ?? 'medium', treatments: k.treatments ?? [], markets: k.markets ?? [],
+      status: k.approved ? 'approved' : 'draft',
+    }))), 'knowledge')
+    added.knowledge = newKnowledge.length
+  }
+
+  const prompts = new Set((await list<{ code: string }>(db.from('mkt_prompts').select('code'), 'prompts')).map((p) => p.code))
+  const newPrompts = content.prompts.filter((p) => !prompts.has(p.code))
+  if (newPrompts.length) {
+    await must(db.from('mkt_prompts').insert(newPrompts.map((p) => ({ code: p.code, title: p.title, purpose: p.purpose, body: p.body, status: 'draft' }))), 'prompts')
+    added.prompts = newPrompts.length
+  }
+
+  if (content.weeklyRhythm?.length) {
+    const settings = await getSettings(db)
+    if (!settings.weekly_rhythm?.length) await must(db.from('mkt_settings').update({ weekly_rhythm: content.weeklyRhythm }).eq('id', true).select(), 'rhythm')
+  }
+
+  await log(db, 'library.seeded', {}, added)
+  return added
+}
+
+// --------------------------------------------------------------- playbooks
+export interface PlaybookSnapshot {
+  playbook: Pick<Playbook, 'title' | 'sections' | 'maturity'>
+  items: PlaybookItem[]
+  angles: Angle[]
+  concepts: Concept[]
+  conceptAngles: ConceptAngle[]
+  hooks: Hook[]
+}
+
+export async function loadPlaybook(db: Db, playbookId: string): Promise<PlaybookSnapshot & { row: Playbook }> {
+  const row = (await must(db.from('mkt_playbooks').select('*').eq('id', playbookId).maybeSingle(), 'playbook')) as unknown as Playbook | null
+  if (!row) throw new MarketingError('That playbook does not exist.')
+  const [items, angles, concepts] = await Promise.all([
+    list<PlaybookItem>(db.from('mkt_playbook_items').select('*').eq('playbook_id', playbookId).order('sort'), 'items'),
+    list<Angle>(db.from('mkt_angles').select('*').eq('playbook_id', playbookId).order('priority'), 'angles'),
+    list<Concept>(db.from('mkt_concepts').select('*').eq('playbook_id', playbookId).order('code'), 'concepts'),
+  ])
+  const ids = concepts.map((c) => c.id)
+  const [conceptAngles, hooks] = ids.length
+    ? await Promise.all([
+        list<ConceptAngle>(db.from('mkt_concept_angles').select('*').in('concept_id', ids), 'concept angles'),
+        list<Hook>(db.from('mkt_hooks').select('*').in('concept_id', ids).order('short_code'), 'hooks'),
+      ])
+    : [[], []]
+  return { row, playbook: { title: row.title, sections: row.sections, maturity: row.maturity }, items, angles, concepts, conceptAngles, hooks }
+}
+
+/**
+ * Publish the playbook as it stands as the next version. The snapshot is the
+ * whole master library for that treatment at that moment (client-made concepts
+ * are left out: they are not master). Clients are NOT moved to it; each is
+ * shown the difference and accepts it or does not.
+ */
+export async function publishPlaybook(db: Db, playbookId: string, note: string): Promise<number> {
+  const current = await loadPlaybook(db, playbookId)
+  const version = current.row.published_version + 1
+  const master = current.concepts.filter((c) => !c.client_id)
+  const masterIds = new Set(master.map((c) => c.id))
+  const snapshot: PlaybookSnapshot = {
+    playbook: current.playbook, items: current.items, angles: current.angles, concepts: master,
+    conceptAngles: current.conceptAngles.filter((x) => masterIds.has(x.concept_id)), hooks: current.hooks.filter((h) => masterIds.has(h.concept_id)),
+  }
+  await saveVersion(db, 'playbook', playbookId, version, snapshot, note)
+  await must(db.from('mkt_playbooks').update({ published_version: version, status: 'published', updated_at: new Date().toISOString() }).eq('id', playbookId).select(), 'publish')
+  await log(db, 'playbook.published', { type: 'playbook', id: playbookId }, { version })
+  return version
+}
+
+export interface PlaybookDiff {
+  added: { type: string; code: string; title: string }[]
+  removed: { type: string; code: string; title: string }[]
+  changed: { type: string; code: string; title: string; fields: string[] }[]
+}
+
+/** What is different between two published versions, in terms a strategist reads. */
+export function diffPlaybooks(from: PlaybookSnapshot | null, to: PlaybookSnapshot): PlaybookDiff {
+  const out: PlaybookDiff = { added: [], removed: [], changed: [] }
+  const compare = <T extends { id: string }>(type: string, a: T[], b: T[], code: (x: T) => string, title: (x: T) => string, skip: string[]) => {
+    const before = new Map(a.map((x) => [x.id, x]))
+    const after = new Map(b.map((x) => [x.id, x]))
+    for (const [id, x] of after) {
+      const old = before.get(id)
+      if (!old) { out.added.push({ type, code: code(x), title: title(x) }); continue }
+      const fields = Object.keys(x).filter((k) => !skip.includes(k) && JSON.stringify((x as Record<string, unknown>)[k]) !== JSON.stringify((old as Record<string, unknown>)[k]))
+      if (fields.length) out.changed.push({ type, code: code(x), title: title(x), fields })
+    }
+    for (const [id, x] of before) if (!after.has(id)) out.removed.push({ type, code: code(x), title: title(x) })
+  }
+  const skip = ['search', 'created_at', 'updated_at', 'created_by']
+  compare('angle', from?.angles ?? [], to.angles, (x) => x.code, (x) => x.title, skip)
+  compare('concept', from?.concepts ?? [], to.concepts, (x) => x.code, (x) => x.title, skip)
+  const conceptCode = new Map(to.concepts.concat(from?.concepts ?? []).map((c) => [c.id, c.code]))
+  compare('hook', from?.hooks ?? [], to.hooks, (x) => `${conceptCode.get(x.concept_id) ?? '?'}-${x.short_code}`, (x) => x.text, skip)
+  compare('item', from?.items ?? [], to.items, (x) => `${x.kind}:${x.code}`, (x) => x.title, skip)
+  if (from && JSON.stringify(from.playbook.sections) !== JSON.stringify(to.playbook.sections)) {
+    const keys = new Set([...Object.keys(from.playbook.sections), ...Object.keys(to.playbook.sections)])
+    out.changed.push({ type: 'playbook', code: 'sections', title: to.playbook.title, fields: [...keys].filter((k) => from.playbook.sections[k] !== to.playbook.sections[k]) })
+  }
+  return out
+}
+
+export async function loadPlaybookVersion(db: Db, playbookId: string, version: number): Promise<PlaybookSnapshot | null> {
+  if (version < 1) return null
+  const row = await must(db.from('mkt_versions').select('snapshot').eq('entity_type', 'playbook').eq('entity_id', playbookId).eq('version', version).maybeSingle(), 'playbook version')
+  return (row as { snapshot: PlaybookSnapshot } | null)?.snapshot ?? null
+}
+
+// ------------------------------------------------------------------ clients
+const ONBOARDING_TASKS: [string, string, number][] = [
+  ['Confirm the brand profile and tone with the clinic', 'onboarding', 3],
+  ['Verify clinicians, qualifications and equipment', 'onboarding', 5],
+  ['Verify pricing, financing and what the consultation includes', 'onboarding', 5],
+  ['Review inherited angles and concepts: mark what does not apply, and why', 'playbook', 7],
+  ['Collect existing creatives and campaigns for reconciliation', 'onboarding', 7],
+  ['Draft the consultation offer', 'offer', 10],
+  ['Plan the first campaign and choose the initial concepts', 'launch', 14],
+]
+
+const addDays = (iso: string, days: number): string => new Date(Date.parse(iso) + days * 86_400_000).toISOString().slice(0, 10)
+
+/**
+ * Give a client a treatment: a row that points at the playbook and pins its
+ * current published version. Nothing is copied. An unpublished playbook is
+ * published first, because a client must stand on a version that exists.
+ */
+export async function assignTreatment(db: Db, clientId: string, treatmentId: string, today: string, options: { tasks?: boolean } = {}): Promise<ClientTreatment> {
+  const existing = (await must(db.from('mkt_client_treatments').select('*').eq('client_id', clientId).eq('treatment_id', treatmentId).maybeSingle(), 'client treatment')) as unknown as ClientTreatment | null
+  if (existing) return existing
+  const playbook = (await must(db.from('mkt_playbooks').select('*').eq('treatment_id', treatmentId).maybeSingle(), 'playbook')) as unknown as Playbook | null
+  let version = playbook?.published_version ?? 0
+  if (playbook && version === 0) version = await publishPlaybook(db, playbook.id, 'First published version')
+  const row = (await must(db.from('mkt_client_treatments').insert({
+    client_id: clientId, treatment_id: treatmentId, playbook_id: playbook?.id ?? null, playbook_version: version,
+  }).select().single(), 'client treatment')) as unknown as ClientTreatment
+  await log(db, 'client.treatment_assigned', { type: 'client_treatment', id: row.id, clientId }, { playbook_version: version })
+
+  if (options.tasks !== false) {
+    const rows = ONBOARDING_TASKS.map(([title, category, days]) => ({
+      client_id: clientId, title, category, due_date: addDays(today, days), entity_type: 'client_treatment', entity_id: row.id,
+      dedupe_key: `onboard:${row.id}:${title.slice(0, 40)}`,
+    }))
+    // Each task is inserted on its own so that one that already exists does not lose the rest.
+    for (const task of rows) {
+      const { error } = await db.from('mkt_tasks').insert(task)
+      if (error && error.code !== '23505') throw new Error(`onboarding task: ${error.message}`)
+    }
+  }
+  return row
+}
+
+/** Move a client treatment to the playbook's latest published version. Briefs and experiments keep the version they recorded. */
+export async function acceptPlaybookUpdate(db: Db, clientTreatmentId: string): Promise<number> {
+  const ct = (await must(db.from('mkt_client_treatments').select('*').eq('id', clientTreatmentId).maybeSingle(), 'client treatment')) as unknown as ClientTreatment | null
+  if (!ct?.playbook_id) throw new MarketingError('This treatment has no playbook.')
+  const playbook = (await must(db.from('mkt_playbooks').select('published_version').eq('id', ct.playbook_id).maybeSingle(), 'playbook')) as unknown as { published_version: number }
+  if (playbook.published_version === ct.playbook_version) return ct.playbook_version
+  await must(db.from('mkt_client_treatments').update({ playbook_version: playbook.published_version }).eq('id', ct.id).select(), 'update')
+  await log(db, 'client.playbook_update_accepted', { type: 'client_treatment', id: ct.id, clientId: ct.client_id }, { from: ct.playbook_version, to: playbook.published_version })
+  return playbook.published_version
+}
+
+// ------------------------------------------------------------------ briefs
+export interface NewBrief {
+  clientId: string
+  clientTreatmentId: string
+  conceptId: string
+  angleId: string | null
+  hookId: string | null
+  hookText?: string
+  offerId: string | null
+  personaCode?: string | null
+  motivationCode?: string | null
+  objectionCode?: string | null
+  awareness: number | null
+  format: string
+  cta: string
+  visualDirection: string
+  objective: string
+}
+
+export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
+  const [client, ct, concept, settings] = await Promise.all([
+    must(db.from('mkt_clients').select('*').eq('id', input.clientId).maybeSingle(), 'client') as unknown as Promise<Client | null>,
+    must(db.from('mkt_client_treatments').select('*').eq('id', input.clientTreatmentId).maybeSingle(), 'client treatment') as unknown as Promise<ClientTreatment | null>,
+    must(db.from('mkt_concepts').select('*').eq('id', input.conceptId).maybeSingle(), 'concept') as unknown as Promise<Concept | null>,
+    getSettings(db),
+  ])
+  if (!client || !ct || !concept || ct.client_id !== client.id) throw new MarketingError('Choose a client, a treatment and a concept.')
+  const treatment = (await must(db.from('mkt_treatments').select('*').eq('id', ct.treatment_id).maybeSingle(), 'treatment')) as unknown as Treatment
+  const one = async <T,>(table: string, id: string | null): Promise<T | null> => (id ? ((await must(db.from(table).select('*').eq('id', id).maybeSingle(), table)) as unknown as T | null) : null)
+  const [angle, hook, offer] = await Promise.all([one<Angle>('mkt_angles', input.angleId), one<Hook>('mkt_hooks', input.hookId), one<BriefInput['offer'] & { id: string; client_id: string; status: string }>('mkt_offers', input.offerId)])
+  if (offer && offer.client_id !== client.id) throw new MarketingError('That offer belongs to another client.')
+  const items = ct.playbook_id ? await list<PlaybookItem>(db.from('mkt_playbook_items').select('*').eq('playbook_id', ct.playbook_id), 'items') : []
+  const item = (kind: string, code?: string | null) => items.find((i) => i.kind === kind && i.code === code) ?? null
+  const override = (await must(db.from('mkt_client_overrides').select('fields').eq('client_treatment_id', ct.id).eq('entity_type', 'concept').eq('entity_id', concept.id).maybeSingle(), 'override')) as { fields: Record<string, string> } | null
+  const prompt = (await must(db.from('mkt_prompts').select('body, version, status').eq('code', 'production_standard').maybeSingle(), 'prompt')) as { body: string; version: number; status: string } | null
+
+  const content = buildBrief({
+    client, treatmentName: treatment.name, angle, concept, hook, hookText: input.hookText, offer,
+    persona: item('persona', input.personaCode), motivation: item('motivation', input.motivationCode), objection: item('objection', input.objectionCode),
+    awareness: input.awareness, format: input.format, cta: input.cta, visualDirection: input.visualDirection, objective: input.objective,
+    overrides: override?.fields,
+  })
+  // Only an approved production prompt replaces the built-in standard.
+  const standard = prompt?.status === 'approved' ? prompt.body : undefined
+
+  const existing = await list<{ code: string }>(db.from('mkt_briefs').select('code').eq('client_id', client.id).eq('concept_id', concept.id), 'briefs')
+  const base = { agency: settings.agency_code, client: client.code, treatment: treatment.code, angle: angle?.short_code, concept: concept.short_code, hook: hook?.short_code, format: input.format }
+  let version = 1
+  while (existing.some((b) => b.code === creativeName({ ...base, version }))) version++
+  const code = creativeName({ ...base, version })
+
+  const row = (await must(db.from('mkt_briefs').insert({
+    client_id: client.id, client_treatment_id: ct.id, angle_id: angle?.id ?? null, concept_id: concept.id, hook_id: hook?.id ?? null, offer_id: offer?.id ?? null,
+    code, title: `${concept.title} — ${content.format}`, format: input.format, content, prompt: productionPrompt(content, input.format, standard),
+    prompt_code: standard ? 'production_standard' : null, prompt_version: standard ? prompt!.version : null,
+    playbook_version: ct.playbook_version, offer_version: offer?.version ?? null,
+  }).select().single(), 'brief')) as unknown as Brief
+  await saveVersion(db, 'brief', row.id, 1, { content: row.content, prompt: row.prompt })
+  await log(db, 'brief.created', { type: 'brief', id: row.id, clientId: client.id }, { code })
+  return row
+}
+
+/** An edit to a brief is a new version, and an approved brief that is edited is a draft again. */
+export async function editBrief(db: Db, briefId: string, content: Record<string, string>, regeneratePrompt: boolean, prompt?: string): Promise<Brief> {
+  const brief = (await must(db.from('mkt_briefs').select('*').eq('id', briefId).maybeSingle(), 'brief')) as unknown as Brief | null
+  if (!brief) throw new MarketingError('That brief does not exist.')
+  const nextPrompt = regeneratePrompt ? productionPrompt(content, brief.format) : (prompt ?? brief.prompt)
+  if (JSON.stringify(content) === JSON.stringify(brief.content) && nextPrompt === brief.prompt) return brief
+  const version = brief.version + 1
+  const row = (await must(db.from('mkt_briefs').update({
+    content, prompt: nextPrompt, version, status: brief.status === 'approved' || brief.status === 'in_review' ? 'draft' : brief.status, approved_by: null, updated_at: new Date().toISOString(),
+  }).eq('id', briefId).select().single(), 'brief')) as unknown as Brief
+  await saveVersion(db, 'brief', briefId, version, { content, prompt: nextPrompt })
+  await log(db, 'brief.edited', { type: 'brief', id: briefId, clientId: brief.client_id }, { version })
+  return row
+}
+
+// ------------------------------------------------------------------ assets
+export interface NewAsset {
+  clientId: string | null; briefId?: string | null; title: string; kind: string; format?: string | null
+  storagePath?: string | null; externalUrl?: string | null; mime?: string | null; bytes?: number | null
+  width?: number | null; height?: number | null; durationS?: number | null; sha256?: string | null
+  source: Asset['source']; provider?: string | null; model?: string | null; externalJobId?: string | null; prompt?: string | null
+  rights?: string | null; rightsConfirmed?: boolean; containsPatient?: boolean; patientConsentRef?: string | null
+  conceptId?: string | null; angleId?: string | null; hookId?: string | null; treatmentId?: string | null; tags?: string[]
+  /** A new version of this asset: the code is kept and the version counted up. */
+  parentId?: string | null
+}
+
+/**
+ * Record a file. Linked to a brief, it inherits the brief's concept, angle,
+ * hook and name, so nobody tags it by hand. The same bytes already on file
+ * for the same client are reported instead of stored twice.
+ */
+export async function recordAsset(db: Db, input: NewAsset): Promise<{ asset: Asset; duplicateOf: Asset | null }> {
+  if (!input.storagePath && !input.externalUrl) throw new MarketingError('Upload a file or give a link to it.')
+  if (input.sha256) {
+    const same = await list<Asset>(db.from('mkt_assets').select('*').eq('sha256', input.sha256).limit(5), 'duplicate check')
+    const hit = same.find((a) => a.client_id === input.clientId && a.status !== 'archived')
+    if (hit) return { asset: hit, duplicateOf: hit }
+  }
+  const brief = input.briefId ? ((await must(db.from('mkt_briefs').select('*').eq('id', input.briefId).maybeSingle(), 'brief')) as unknown as Brief | null) : null
+  const parent = input.parentId ? ((await must(db.from('mkt_assets').select('*').eq('id', input.parentId).maybeSingle(), 'asset')) as unknown as Asset | null) : null
+  let version = 1
+  let code: string | null = parent?.code ?? null
+  if (parent) version = parent.version + 1
+  if (brief && !parent) {
+    const siblings = await list<{ id: string }>(db.from('mkt_assets').select('id').eq('brief_id', brief.id), 'siblings')
+    version = siblings.length + 1
+  }
+  if (brief) {
+    const parsed = parseCreativeName(brief.code)
+    code = parsed ? creativeName({ ...parsed, version }) : `${brief.code}_${version}`
+  } else if (parent?.code) {
+    const parsed = parseCreativeName(parent.code)
+    code = parsed ? creativeName({ ...parsed, version }) : parent.code
+  }
+  const asset = (await must(db.from('mkt_assets').insert({
+    client_id: input.clientId, brief_id: brief?.id ?? parent?.brief_id ?? null,
+    concept_id: input.conceptId ?? brief?.concept_id ?? parent?.concept_id ?? null,
+    angle_id: input.angleId ?? brief?.angle_id ?? parent?.angle_id ?? null,
+    hook_id: input.hookId ?? brief?.hook_id ?? parent?.hook_id ?? null,
+    treatment_id: input.treatmentId ?? parent?.treatment_id ?? null,
+    kind: input.kind, code, title: input.title, format: input.format ?? brief?.format ?? parent?.format ?? null,
+    storage_path: input.storagePath ?? null, external_url: input.externalUrl ?? null, mime: input.mime ?? null, bytes: input.bytes ?? null,
+    width: input.width ?? null, height: input.height ?? null, duration_s: input.durationS ?? null, sha256: input.sha256 ?? null,
+    source: input.source, provider: input.provider ?? null, model: input.model ?? null, external_job_id: input.externalJobId ?? null,
+    prompt: input.prompt ?? brief?.prompt ?? null, rights: input.rights ?? null, rights_confirmed: Boolean(input.rightsConfirmed),
+    contains_patient: Boolean(input.containsPatient), patient_consent_ref: input.patientConsentRef ?? null,
+    version, parent_id: parent?.id ?? null, tags: input.tags ?? [],
+  }).select().single(), 'asset')) as unknown as Asset
+  await log(db, 'asset.recorded', { type: 'asset', id: asset.id, clientId: asset.client_id }, { code, source: input.source, version })
+  return { asset, duplicateOf: null }
+}
+
+// ------------------------------------------------------------ performance
+export interface ImportResult { importId: string; campaignsCreated: number; adsCreated: number; rows: number; errors: number }
+
+/**
+ * Apply a previewed performance import. Campaigns and ads the file names and
+ * we do not know are created as imported records, so nothing is dropped and
+ * nothing is assigned to an existing campaign by guesswork; an ad whose name
+ * follows our naming convention is linked to its concept, hook and angle.
+ * Running the same file again replaces the same days.
+ */
+export async function importPerformance(db: Db, clientId: string, plan: ImportPlan, filename: string): Promise<ImportResult> {
+  const client = (await must(db.from('mkt_clients').select('*').eq('id', clientId).maybeSingle(), 'client')) as unknown as Client | null
+  if (!client) throw new MarketingError('Choose a client.')
+  const imported = (await must(db.from('mkt_imports').insert({
+    kind: 'performance', client_id: clientId, filename, rows_total: plan.rows.length + plan.errors.length, rows_ok: plan.rows.length, rows_error: plan.errors.length, errors: plan.errors.slice(0, 200),
+  }).select().single(), 'import')) as unknown as { id: string }
+
+  const campaigns = await list<{ id: string; name: string; external_id: string | null }>(db.from('mkt_campaigns').select('id, name, external_id').eq('client_id', clientId), 'campaigns')
+  const ads = await list<{ id: string; name: string; external_id: string | null; campaign_id: string }>(db.from('mkt_ads').select('id, name, external_id, campaign_id').eq('client_id', clientId), 'ads')
+  const concepts = await conceptIndex(db, clientId)
+  let campaignsCreated = 0
+  let adsCreated = 0
+
+  for (const row of plan.rows) {
+    let campaign = campaigns.find((c) => (row.campaignId && c.external_id === row.campaignId) || (!row.campaignId && row.campaign && c.name === row.campaign))
+      ?? (row.campaignId ? campaigns.find((c) => !c.external_id && c.name === row.campaign) : undefined)
+    if (!campaign) {
+      campaign = (await must(db.from('mkt_campaigns').insert({
+        client_id: clientId, name: row.campaign ?? row.campaignId ?? 'Imported campaign', external_id: row.campaignId, data_source: 'import', import_id: imported.id, status: 'live',
+      }).select('id, name, external_id').single(), 'campaign')) as unknown as typeof campaigns[number]
+      campaigns.push(campaign)
+      campaignsCreated++
+    } else if (row.campaignId && !campaign.external_id) {
+      await must(db.from('mkt_campaigns').update({ external_id: row.campaignId }).eq('id', campaign.id).select(), 'campaign id')
+      campaign.external_id = row.campaignId
+    }
+
+    let adId: string | null = null
+    if (row.ad || row.adId) {
+      let ad = ads.find((a) => (row.adId && a.external_id === row.adId) || (!row.adId && a.name === row.ad && a.campaign_id === campaign!.id))
+        ?? (row.adId ? ads.find((a) => !a.external_id && a.name === row.ad && a.campaign_id === campaign!.id) : undefined)
+      if (!ad) {
+        const match = row.ad ? concepts(row.ad) : null
+        ad = (await must(db.from('mkt_ads').insert({
+          client_id: clientId, campaign_id: campaign.id, adset_name: row.adset, name: row.ad ?? row.adId!, external_id: row.adId,
+          concept_id: match?.conceptId ?? null, angle_id: match?.angleId ?? null, hook_id: match?.hookId ?? null,
+          // The file shows it was served on this day; that is all it shows.
+          publication_status: 'unknown', delivery_status: 'unknown', status_source: 'import', import_id: imported.id,
+        }).select('id, name, external_id, campaign_id').single(), 'ad')) as unknown as typeof ads[number]
+        ads.push(ad)
+        adsCreated++
+      } else if (row.adId && !ad.external_id) {
+        await must(db.from('mkt_ads').update({ external_id: row.adId }).eq('id', ad.id).select(), 'ad id')
+        ad.external_id = row.adId
+      }
+      adId = ad.id
+    }
+
+    const figures = {
+      client_id: clientId, campaign_id: campaign.id, ad_id: adId, day: row.day, spend: row.spend, impressions: row.impressions, reach: row.reach,
+      clicks: row.clicks, landing_views: row.landingViews, platform_leads: row.platformLeads, source: 'import', import_id: imported.id,
+    }
+    let existing = db.from('mkt_performance').select('id').eq('day', row.day)
+    existing = adId ? existing.eq('ad_id', adId) : existing.eq('campaign_id', campaign.id).is('ad_id', null)
+    const had = (await must(existing.maybeSingle(), 'existing figure')) as { id: string } | null
+    if (had) await must(db.from('mkt_performance').update(figures).eq('id', had.id).select(), 'figure')
+    else await must(db.from('mkt_performance').insert(figures), 'figure')
+  }
+
+  await markDelivery(db, clientId)
+  await log(db, 'performance.imported', { type: 'import', id: imported.id, clientId }, { rows: plan.rows.length, errors: plan.errors.length, campaignsCreated, adsCreated })
+  return { importId: imported.id, campaignsCreated, adsCreated, rows: plan.rows.length, errors: plan.errors.length }
+}
+
+/** Match an ad's name to a concept through the naming convention. Returns null rather than guess. */
+async function conceptIndex(db: Db, clientId: string): Promise<(name: string) => { conceptId: string; angleId: string | null; hookId: string | null } | null> {
+  const cts = await list<ClientTreatment>(db.from('mkt_client_treatments').select('*').eq('client_id', clientId), 'client treatments')
+  const playbookIds = cts.map((c) => c.playbook_id).filter((x): x is string => Boolean(x))
+  if (!playbookIds.length) return () => null
+  const [treatments, angles, concepts] = await Promise.all([
+    list<Treatment>(db.from('mkt_treatments').select('*'), 'treatments'),
+    list<Angle>(db.from('mkt_angles').select('*').in('playbook_id', playbookIds), 'angles'),
+    list<Concept>(db.from('mkt_concepts').select('*').in('playbook_id', playbookIds), 'concepts'),
+  ])
+  const links = concepts.length ? await list<ConceptAngle>(db.from('mkt_concept_angles').select('*').in('concept_id', concepts.map((c) => c.id)), 'links') : []
+  const hooks = concepts.length ? await list<Hook>(db.from('mkt_hooks').select('*').in('concept_id', concepts.map((c) => c.id)), 'hooks') : []
+  return (name) => {
+    const parsed = parseCreativeName(name)
+    if (!parsed?.angle || !parsed.concept) return null
+    const treatment = treatments.find((t) => t.code === parsed.treatment)
+    const ct = cts.find((c) => c.treatment_id === treatment?.id)
+    if (!ct) return null
+    const angle = angles.find((a) => a.playbook_id === ct.playbook_id && a.short_code === parsed.angle)
+    if (!angle) return null
+    const concept = concepts.find((c) => c.short_code === parsed.concept && links.some((l) => l.concept_id === c.id && l.angle_id === angle.id) && (!c.client_id || c.client_id === clientId))
+    if (!concept) return null
+    const hook = parsed.hook ? hooks.find((h) => h.concept_id === concept.id && h.short_code === parsed.hook) : null
+    return { conceptId: concept.id, angleId: angle.id, hookId: hook?.id ?? null }
+  }
+}
+
+/**
+ * Set each ad's delivery from the figures on file: impressions on a day are
+ * delivery on that day. An ad nobody has confirmed by hand moves from
+ * "unknown" to "delivering" or "stopped"; a status a person confirmed is not
+ * overwritten by an import.
+ */
+export async function markDelivery(db: Db, clientId: string, today = new Date().toISOString().slice(0, 10)): Promise<void> {
+  const ads = await list<{ id: string; delivery_status: string; status_source: string; first_delivery_on: string | null }>(db.from('mkt_ads').select('id, delivery_status, status_source, first_delivery_on').eq('client_id', clientId), 'ads')
+  const figures = await list<{ ad_id: string; day: string; impressions: number }>(db.from('mkt_performance').select('ad_id, day, impressions').eq('client_id', clientId).not('ad_id', 'is', null), 'figures')
+  for (const ad of ads) {
+    const days = figures.filter((f) => f.ad_id === ad.id && Number(f.impressions) > 0).map((f) => f.day).sort()
+    if (!days.length) continue
+    const first = days[0]
+    const last = days.at(-1)!
+    const recent = (Date.parse(today) - Date.parse(last)) / 86_400_000 <= 3
+    const patch: Record<string, unknown> = { first_delivery_on: ad.first_delivery_on && ad.first_delivery_on < first ? ad.first_delivery_on : first, last_delivery_on: last }
+    if (ad.status_source !== 'manual' || ad.delivery_status === 'unknown') {
+      patch.delivery_status = recent ? 'delivering' : 'stopped'
+      if (recent) patch.publication_status = 'published'
+    }
+    await must(db.from('mkt_ads').update(patch).eq('id', ad.id).select(), 'ad delivery')
+  }
+}
+
+/** Undo an import: its figures and the campaigns and ads it created go; what it merely updated stays. */
+export async function rollbackImport(db: Db, importId: string): Promise<void> {
+  const row = (await must(db.from('mkt_imports').select('*').eq('id', importId).maybeSingle(), 'import')) as { id: string; status: string; client_id: string | null } | null
+  if (!row || row.status === 'rolled_back') return
+  await must(db.from('mkt_performance').delete().eq('import_id', importId), 'figures')
+  await must(db.from('mkt_ads').delete().eq('import_id', importId), 'ads')
+  await must(db.from('mkt_campaigns').delete().eq('import_id', importId), 'campaigns')
+  await must(db.from('mkt_research').delete().eq('import_id', importId), 'research')
+  await must(db.from('mkt_imports').update({ status: 'rolled_back' }).eq('id', importId).select(), 'import')
+  await log(db, 'import.rolled_back', { type: 'import', id: importId, clientId: row.client_id })
+}
+
+// -------------------------------------------------------------- experiments
+export interface Evaluation {
+  result: string
+  evidenceStatus: NonNullable<Experiment['evidence_status']>
+  confidence: 'low' | 'medium' | 'high'
+  decision: string
+  learning: string
+  nextAction: string
+  /** The figures the judgement was made on, frozen. */
+  figures: Record<string, unknown>
+}
+
+/**
+ * Record an evaluation. The experiment is completed, the figures it was judged
+ * on are kept with it, and a learning is written as an OBSERVATION: it becomes
+ * master intelligence only when someone with that permission approves it.
+ */
+export async function evaluateExperiment(db: Db, experimentId: string, e: Evaluation, userId: string | null): Promise<{ learningId: string | null }> {
+  const experiment = (await must(db.from('mkt_experiments').select('*').eq('id', experimentId).maybeSingle(), 'experiment')) as unknown as Experiment | null
+  if (!experiment) throw new MarketingError('That experiment does not exist.')
+  if (!e.result.trim()) throw new MarketingError('Say what happened before recording an evaluation.')
+  const now = new Date().toISOString()
+  await must(db.from('mkt_experiments').update({
+    status: 'completed', result: e.result, evidence_status: e.evidenceStatus, confidence: e.confidence, decision: e.decision, learning: e.learning,
+    next_action: e.nextAction, evaluation: e.figures, evaluated_by: userId, evaluated_at: now, updated_at: now,
+  }).eq('id', experimentId).select(), 'evaluation')
+
+  let learningId: string | null = null
+  if (e.learning.trim()) {
+    const ct = experiment.client_treatment_id
+      ? ((await must(db.from('mkt_client_treatments').select('treatment_id').eq('id', experiment.client_treatment_id).maybeSingle(), 'client treatment')) as { treatment_id: string } | null)
+      : null
+    const row = (await must(db.from('mkt_learnings').insert({
+      experiment_id: experiment.id, client_id: experiment.client_id, treatment_id: ct?.treatment_id ?? null, angle_id: experiment.angle_id, concept_id: experiment.concept_id,
+      title: experiment.title, outcome: e.result, evidence: e.decision, confidence: e.confidence, application: e.nextAction,
+      limitations: [experiment.design === 'observational' ? 'Observational: delivery was chosen by the platform, not randomised.' : '', experiment.confounders].filter(Boolean).join(' '),
+      dimensions: { category: experiment.category, design: experiment.design, evidence_status: e.evidenceStatus },
+    }).select('id').single(), 'learning')) as { id: string }
+    learningId = row.id
+  }
+  if (e.nextAction.trim()) {
+    const { error } = await db.from('mkt_tasks').insert({
+      client_id: experiment.client_id, title: `Next action: ${e.nextAction.slice(0, 140)}`, category: 'experiment', entity_type: 'experiment', entity_id: experiment.id,
+      assignee_id: experiment.owner_id, dedupe_key: `experiment-next:${experiment.id}`,
+    })
+    if (error && error.code !== '23505') throw new Error(`next action task: ${error.message}`)
+  }
+  await log(db, 'experiment.evaluated', { type: 'experiment', id: experiment.id, clientId: experiment.client_id }, { evidence_status: e.evidenceStatus, confidence: e.confidence })
+  return { learningId }
+}
+
+/** Approve a learning as master intelligence: it becomes a knowledge item that cites the experiment. */
+export async function promoteLearning(db: Db, learningId: string, userId: string): Promise<string> {
+  const l = (await must(db.from('mkt_learnings').select('*').eq('id', learningId).maybeSingle(), 'learning')) as Record<string, string | null> | null
+  if (!l) throw new MarketingError('That learning does not exist.')
+  if (l.knowledge_id) return l.knowledge_id
+  const code = `LEARN-${String(l.id).slice(0, 8).toUpperCase()}`
+  const knowledge = (await must(db.from('mkt_knowledge').insert({
+    code, title: l.title, category: 'learning', evidence_class: 'validated_finding', confidence: l.confidence, status: 'approved', approved_by: userId,
+    body: [`Outcome: ${l.outcome}`, l.evidence && `Evidence: ${l.evidence}`, l.limitations && `Limitations: ${l.limitations}`, l.application && `Apply: ${l.application}`, l.not_when && `Not when: ${l.not_when}`].filter(Boolean).join('\n\n'),
+    source: 'ClearAdvance experiment', last_reviewed: new Date().toISOString().slice(0, 10),
+  }).select('id').single(), 'knowledge')) as { id: string }
+  await must(db.from('mkt_learnings').update({ status: 'approved', knowledge_id: knowledge.id }).eq('id', learningId).select(), 'learning')
+  await log(db, 'learning.promoted', { type: 'learning', id: learningId }, { knowledge_code: code })
+  return knowledge.id
+}
+
+export { nextShort }
