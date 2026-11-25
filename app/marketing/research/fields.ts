@@ -139,7 +139,7 @@ export function planResearchImport(table: string[][], treatments: Pick<Treatment
       line, kind, advertiser: get('advertiser'), country: get('country'), treatment_id: treatment?.id ?? null, platform: platformKey(get('platform')),
       ...urls, external_ad_id: get('external_ad_id'), ...dates,
       active: activeRaw ? (YES.has(activeRaw) ? true : NO.has(activeRaw) ? false : null) : null,
-      copy: get('copy'), headline: get('headline'), cta: get('cta'), offer: get('offer'), format: formatKey ?? formatRaw, landing_url: urls.landing_url, notes: get('notes'),
+      copy: get('copy'), headline: get('headline'), cta: get('cta'), offer: get('offer'), format: formatKey ?? formatRaw, notes: get('notes'),
     }
     if (!row.advertiser && !row.copy && !row.headline && !row.source_url && !row.notes) return fail('Nothing to save on this row: no advertiser, copy, headline, source link or notes')
     if (row.external_ad_id) {

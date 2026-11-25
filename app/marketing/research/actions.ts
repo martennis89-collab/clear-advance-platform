@@ -2,10 +2,10 @@
 
 import { getMarketingContext } from '@/lib/marketing/access'
 import { date, nullable, run, text } from '@/lib/marketing/actions'
-import { diversity, type DiversitySubject } from '@/lib/marketing/brief'
 import { parseCsv } from '@/lib/marketing/csv'
 import { MarketingError, list, log, must, nextShort, rollbackImport, type Db } from '@/lib/marketing/service'
-import { FORMATS, type Angle, type ClientTreatment, type Concept, type ConceptAngle, type Hook, type Research, type Treatment } from '@/lib/marketing/types'
+import { FORMATS, type Angle, type ClientTreatment, type Concept, type ConceptAngle, type Research, type Treatment } from '@/lib/marketing/types'
+import { compareConceptDraft, type ConceptDraft } from './concept'
 import { ANALYSIS_FIELDS, RESEARCH_KINDS, copiedFromSource, planResearchImport, platformKey, webAddress, type ResearchPlan } from './fields'
 
 /**
@@ -117,18 +117,6 @@ export async function setResearchStatus(form: FormData) {
 }
 
 // ---------------------------------------------------------- research -> concept
-export interface ConceptDraft { angleId: string; title: string; idea: string; visual: string; hook: string; awareness: number | null; format: string | null; rationale: string }
-
-/** The proposed concept beside what the playbook already holds. Read-only; the page shows it before anything is saved. */
-export async function compareConceptDraft(db: Db, angle: Angle, draft: ConceptDraft): Promise<ReturnType<typeof diversity>> {
-  const concepts = await list<Concept>(db.from('mkt_concepts').select('*').eq('playbook_id', angle.playbook_id).eq('archived', false), 'concepts')
-  const hooks = concepts.length ? await list<Hook>(db.from('mkt_hooks').select('*').in('concept_id', concepts.map((c) => c.id)).eq('archived', false).order('short_code'), 'hooks') : []
-  const existing: DiversitySubject[] = concepts.map((c) => ({
-    id: c.id, label: `${c.code} — ${c.title}`, message: c.idea, hook: hooks.find((h) => h.concept_id === c.id)?.text ?? null, visual: c.visual, awareness: c.awareness,
-  }))
-  return diversity({ label: draft.title, message: draft.idea, hook: draft.hook, visual: draft.visual, awareness: draft.awareness }, existing)
-}
-
 export async function createConceptFromResearch(form: FormData) {
   const researchId = id(form, 'id')
   const back = text(form, 'back')
