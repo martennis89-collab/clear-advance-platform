@@ -141,7 +141,8 @@ export function reportBlocks(input: PdfReportInput): Block[] {
     out.push({ kind: 'gap' }, { kind: 'heading', text: title }, {
       kind: 'table',
       columns: [first, 'Spend', 'Impr.', 'Enquiries', 'Qualified', 'Booked', 'Attended', 'Proceeded'],
-      widths: [3.2, 1.3, 1.2, 1.1, 1.1, 1, 1.1, 1.2],
+      // "Proceeded" needs the widest numeric column: at 1.2 it broke as "Proceede / d".
+      widths: [3.0, 1.2, 1.2, 1.1, 1.1, 1, 1.1, 1.5],
       rows: rows.map((r) => [r.detail ? `${r.name} (${r.detail})` : r.name, money(r.spend), fmtCount(r.impressions), c(r.leads), c(r.qualified), c(r.booked), c(r.attended), c(r.won)]),
     })
     if (note) out.push({ kind: 'small', text: note })

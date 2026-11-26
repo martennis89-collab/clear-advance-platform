@@ -33,7 +33,10 @@ export default async function ReconcileClient({ params, searchParams }: { params
   const r = await loadReconciliation(db, client)
   const writable = can('write')
   const base = `/marketing/reconcile/${client.code}`
-  const ai = aiFromEnv() !== null
+  const provider = aiFromEnv()
+  const ai = provider !== null
+  // The test adapter answers by rule. Its suggestions say so, wherever they are shown.
+  const aiFixture = provider?.name === 'fixture'
 
   const view = VIEWS.some(([k]) => k === q.view) ? q.view! : 'unclassified'
   const campaignName = new Map(r.campaigns.map((c) => [c.id, c.name]))
@@ -168,7 +171,7 @@ export default async function ReconcileClient({ params, searchParams }: { params
         }
       >
         <div className="flex flex-col gap-3">
-          {!ai ? <p className="text-xs text-[var(--color-muted)]">AI is not connected, so &ldquo;Suggest with AI&rdquo; is not offered. Rule-based suggestions are available: they read the naming convention and the words an ad name shares with a concept&apos;s title.</p> : <p className="text-xs text-[var(--color-muted)]">&ldquo;Suggest with AI&rdquo; sends only ad names, campaign names and the list of concept codes and titles. No figures and no patient data. Its use is recorded.</p>}
+          {!ai ? <p className="text-xs text-[var(--color-muted)]">AI is not connected, so &ldquo;Suggest with AI&rdquo; is not offered. Rule-based suggestions are available: they read the naming convention and the words an ad name shares with a concept&apos;s title.</p> : <p className="text-xs text-[var(--color-muted)]">&ldquo;Suggest with AI&rdquo; sends only ad names, campaign names and the list of concept codes and titles. No figures and no patient data. Its use is recorded.{aiFixture ? ' Connected to the test adapter, not a real model: its suggestions are made by rule, for testing the screen.' : ''}</p>}
           {q.suggest ? <Caveat>Suggestions are pre-filled in the selects and marked with why they were made. They are not saved. Check each one, tick the rows that are right, and save.</Caveat> : null}
           <nav aria-label="Which ads" className="flex flex-wrap gap-2 text-xs">
             {VIEWS.map(([k, label]) => <Link key={k} href={`${here({ view: k, page: null })}#classify`} aria-current={k === view ? 'page' : undefined} className={`${LINK} ${k === view ? 'font-medium text-[var(--color-ink)]' : 'text-[var(--color-muted)]'}`}>{label} ({r.ads.filter((a) => (k === 'unclassified' ? unclassified(a) : k === 'no_asset' ? !a.asset_id : true)).length})</Link>)}
@@ -192,7 +195,7 @@ export default async function ReconcileClient({ params, searchParams }: { params
                     <th className={TH}><span className="sr-only">Tick to save</span></th><th className={TH}>Ad</th><th className={TH}>Treatment</th><th className={TH}>Concept</th><th className={TH}>Angle</th><th className={TH}>Hook</th><th className={TH}>Creative</th><th className={TH}>Publication</th><th className={TH}>Delivery</th><th className={TH}>Verified</th>
                   </tr></thead>
                   <tbody>
-                    {shown.map((ad) => <AdRowView key={ad.id} ad={ad} index={r.index} assets={r.assets} campaign={campaignName.get(ad.campaign_id) ?? ''} suggestion={suggestions.get(ad.id)} why={noSuggestion.get(ad.id)} writable={writable} />)}
+                    {shown.map((ad) => <AdRowView key={ad.id} ad={ad} index={r.index} assets={r.assets} campaign={campaignName.get(ad.campaign_id) ?? ''} suggestion={suggestions.get(ad.id)} why={noSuggestion.get(ad.id)} writable={writable} aiFixture={aiFixture} />)}
                   </tbody>
                 </table>
               </div>
@@ -397,8 +400,8 @@ function BulkBar({ index, assets }: { index: Index; assets: { id: string; title:
   )
 }
 
-function AdRowView({ ad, index, assets, campaign, suggestion, why, writable }: {
-  ad: AdRow; index: Index; assets: { id: string; title: string; code: string | null; status: string }[]; campaign: string; suggestion?: Suggestion; why?: string; writable: boolean
+function AdRowView({ ad, index, assets, campaign, suggestion, why, writable, aiFixture }: {
+  ad: AdRow; index: Index; assets: { id: string; title: string; code: string | null; status: string }[]; campaign: string; suggestion?: Suggestion; why?: string; writable: boolean; aiFixture: boolean
 }) {
   const conceptId = suggestion?.conceptId ?? ad.concept_id ?? ''
   const concept = index.concepts.find((c) => c.id === conceptId)
@@ -415,7 +418,7 @@ function AdRowView({ ad, index, assets, campaign, suggestion, why, writable }: {
         <span className="block text-xs">{current ? <span className={CODE}>{current.code}</span> : <span className="text-amber-800">No concept</span>}</span>
         {suggestion ? (
           <span className="mt-1 block text-xs text-amber-900">
-            <Tag tone="wait">{suggestion.via === 'ai' ? 'AI suggestion' : suggestion.via === 'naming' ? 'Suggested: naming convention' : 'Suggested: shared words'}</Tag> {suggestion.reason} Not saved until ticked.
+            <Tag tone="wait">{suggestion.via === 'ai' ? (aiFixture ? 'Test adapter suggestion - not a real model' : 'AI suggestion') : suggestion.via === 'naming' ? 'Suggested: naming convention' : 'Suggested: shared words'}</Tag> {suggestion.reason} Not saved until ticked.
           </span>
         ) : why ? <span className="mt-1 block text-xs text-[var(--color-muted)]">No suggestion: {why}</span> : null}
       </td>

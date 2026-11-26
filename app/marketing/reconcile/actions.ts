@@ -70,8 +70,13 @@ export async function saveAssetsAction(form: FormData) {
       return conceptId ? [{ assetId, conceptId }] : []
     })
     if (selected.length && !changes.length) throw new MarketingError('Choose the concept for the ticked creatives.')
+    // A creative's concept is part of what was approved (0039, app.mkt_asset_material): the database takes the approval away. Say so.
+    const statuses = async () => list<{ id: string; status: string }>(db.from('mkt_assets').select('id, status').in('id', changes.map((c) => c.assetId)), 'creatives')
+    const before = changes.length ? await statuses() : []
     const saved = await saveAssetConcepts(db, client, index, changes)
-    return { ok: `Saved the concept on ${saved} creative${saved === 1 ? '' : 's'}.${selected.length > saved ? ` ${selected.length - saved} ticked without a concept were left as they were.` : ''}` }
+    const after = changes.length ? await statuses() : []
+    const lost = before.filter((b) => (b.status === 'approved' || b.status === 'ready') && after.find((a) => a.id === b.id)?.status === 'draft').length
+    return { ok: `Saved the concept on ${saved} creative${saved === 1 ? '' : 's'}.${selected.length > saved ? ` ${selected.length - saved} ticked without a concept were left as they were.` : ''}${lost ? ` ${lost} of them ${lost === 1 ? 'was' : 'were'} approved: the concept is part of what was approved, so ${lost === 1 ? 'it is a draft' : 'they are drafts'} again and need${lost === 1 ? 's' : ''} approval again. An ad keeps the version it carries.` : ''}` }
   })
 }
 

@@ -177,7 +177,8 @@ export function HBarChart({ title, caption, rows, format, empty }: { title: stri
   const max = Math.max(...values)
   const min = Math.min(...values)
   const top = max > 0 ? max : 1
-  const width = (v: number) => (v / top) * (W - LABEL - 150)
+  // Room after the longest bar for its value and note ("€107 · n = 7 · €750 spent · too few to compare"), which was cut off at 150.
+  const width = (v: number) => (v / top) * (W - LABEL - 290)
   const label = `${title}. ${rows.length} rows; smallest ${format(min)}, largest ${format(max)}.`
   return (
     <Frame title={title} caption={caption} id={id} table={table}>

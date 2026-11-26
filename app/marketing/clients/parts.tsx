@@ -151,7 +151,8 @@ export function FormGrid({ children }: { children: ReactNode }) {
 export function StepIndicator({ current, reached, base }: { current: number; reached: number; base: string | null }) {
   return (
     <nav aria-label="Onboarding steps">
-      <ol className="flex gap-1 overflow-x-auto text-xs">
+      {/* relative: the scroll box must contain the absolutely positioned sr-only "(saved)" labels, or they widen the page on a phone. */}
+      <ol className="relative flex gap-1 overflow-x-auto text-xs">
         {STEPS.map(([n, label]) => {
           const shape = `flex items-center gap-1.5 whitespace-nowrap rounded border px-2 py-1 ${n === current ? 'border-[var(--color-accent)] font-medium text-[var(--color-ink)]' : 'border-[var(--color-line)] text-[var(--color-muted)]'}`
           const inner = <><span className="tabular-nums">{n}</span><span>{label}</span>{n < reached && n !== current ? <span className="sr-only"> (saved)</span> : null}</>

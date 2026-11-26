@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic'
  * no record yet. The counts are counts of records that exist; a client with
  * nothing running shows zeros, not a status somebody imagined for it.
  */
-export default async function ClientsPage({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string }> }) {
+export default async function ClientsPage({ searchParams }: { searchParams: Promise<{ status?: string; error?: string; ok?: string }> }) {
   const q = await searchParams
   const { db, can } = await requireMarketing()
 
@@ -32,6 +32,10 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
   const treatmentName = new Map(treatments.map((t) => [t.id, t.name]))
   const missing = KNOWN_CLIENTS.filter((k) => !clients.some((c) => c.code === k.code))
   const linked = clients.map((c) => c.organization_id)
+  // The Command Centre's counters link here with ?status=; an unknown value shows everyone.
+  const STATUS_FILTERS: Client['status'][] = ['onboarding', 'active', 'paused', 'archived']
+  const status = STATUS_FILTERS.find((s) => s === q.status)
+  const shown = status ? clients.filter((c) => c.status === status) : clients
 
   return (
     <div className="flex flex-col gap-4">
@@ -48,6 +52,12 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
           No clients yet. A client is a clinic or brand with its own profile, treatments, offers and work. Start one below from the known list, or create a new one.
         </Empty>
       ) : (
+        <div className="flex flex-col gap-2">
+        {status ? (
+          <p className="text-sm text-[var(--color-muted)]">
+            Showing {shown.length} {status} {shown.length === 1 ? 'client' : 'clients'} of {clients.length}. <Link href="/marketing/clients" className={LINK}>Show all</Link>
+          </p>
+        ) : null}
         <div className={TABLE_WRAP}>
           <table className={TABLE}>
             <thead>
@@ -64,7 +74,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
               </tr>
             </thead>
             <tbody>
-              {clients.map((c) => {
+              {shown.map((c) => {
                 const mine = cts.filter((ct) => ct.client_id === c.id)
                 return (
                   <tr key={c.id}>
@@ -91,6 +101,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
               })}
             </tbody>
           </table>
+        </div>
         </div>
       )}
 

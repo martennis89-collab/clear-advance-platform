@@ -139,6 +139,9 @@ export function planPerformanceImport(table: string[][], mapping: Partial<Record
     const line = index + 2
     const get = (f: PerformanceField) => (mapping[f] === undefined ? undefined : cells[mapping[f]!])
     const text = (f: PerformanceField) => get(f)?.trim() || null
+    // A line cut short is not a day of zeros: the figures are missing, not nought.
+    const short = (['day', 'spend', 'impressions'] as PerformanceField[]).filter((f) => mapping[f]! >= cells.length)
+    if (short.length) return void errors.push({ line, message: `Missing columns: this line has ${cells.length} of the ${table[0].length} columns, so it has no ${short.join(', ').replace('day', 'date')}` })
     const d = day(get('day'))
     if (!d) return void errors.push({ line, message: `Date not understood: "${get('day') ?? ''}"` })
     const spend = number(get('spend')) ?? 0

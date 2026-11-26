@@ -241,7 +241,7 @@ export class FixtureAiProvider implements AiProvider {
   readonly model = 'fixture-v1'
   async complete(request: AiRequest): Promise<AiResult> {
     const last = request.messages.at(-1)?.content ?? ''
-    const text = fixtureAnswer(last)
+    const text = fixtureClassification(last) ?? fixtureAnswer(last)
     return { text, tokensIn: Math.ceil(last.length / 4), tokensOut: Math.ceil(text.length / 4), servedModel: this.model }
   }
 }
@@ -288,6 +288,33 @@ function firstOf<T>(blocks: FixtureBlock[], tool: string, pick: (data: Record<st
     if (v !== undefined) return v
   }
   return undefined
+}
+
+/**
+ * Reconciliation's "Suggest with AI" sends ad names and concept titles as JSON (aiRequestBody in
+ * reconcile.ts) and reads back {"suggestions": [...]}. Without this the test adapter answered it like
+ * the strategist and no suggestion could ever be shown. By rule: the concept title sharing the most
+ * words of four letters or more with the ad name; each reason says it came from the test adapter.
+ */
+export function fixtureClassification(message: string): string | null {
+  let body: unknown
+  try { body = JSON.parse(message) } catch { return null }
+  const { ads, concepts } = (body ?? {}) as { ads?: unknown; concepts?: unknown }
+  if (!Array.isArray(ads) || !Array.isArray(concepts)) return null
+  const words = (s: unknown) => new Set(String(s ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4))
+  const suggestions = ads.flatMap((a) => {
+    const { ref, name } = (a ?? {}) as { ref?: unknown; name?: unknown }
+    const own = words(name)
+    let best: { code: string; title: string; shared: string[] } | null = null
+    for (const c of concepts) {
+      const { code, title } = (c ?? {}) as { code?: unknown; title?: unknown }
+      if (typeof code !== 'string') continue
+      const shared = [...words(title)].filter((w) => own.has(w))
+      if (shared.length && (!best || shared.length > best.shared.length)) best = { code, title: String(title), shared }
+    }
+    return typeof ref === 'string' && best ? [{ ref, concept: best.code, reason: `${FIXTURE_LABEL}: the name shares "${best.shared.join('", "')}" with "${best.title}"` }] : []
+  })
+  return JSON.stringify({ suggestions })
 }
 
 export function fixtureAnswer(message: string): string {

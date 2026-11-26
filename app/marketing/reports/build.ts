@@ -1,7 +1,7 @@
 import { addDays, dataWarnings, groupLines, loadClientPerformance, type ClientPerformance, type Line } from '@/lib/marketing/funnel'
 import { bottleneck, maturityNote, type Delivery, type Outcomes } from '@/lib/marketing/metrics'
 import { getSettings, list, type Db } from '@/lib/marketing/service'
-import type { Client, Concept, DataSource, Experiment } from '@/lib/marketing/types'
+import { CAMPAIGN_STATUS_LABELS, type Client, type Concept, type DataSource, type Experiment } from '@/lib/marketing/types'
 import type { FrozenEvaluation } from '../testing/figures'
 
 /**
@@ -141,7 +141,7 @@ export async function buildReportContent(db: Db, client: Client | null, from: st
     bottleneck: bottleneck(p.metrics, settings.thresholds ?? {}),
     // "Active" means the plan says so; whether its ads were delivering is what the figures show.
     campaigns_active: p.campaigns.filter((c) => c.campaign.status === 'published' || c.rows.length > 0).map((c) => ({ name: c.campaign.name, status: c.campaign.status, platform: c.campaign.platform })),
-    campaigns: p.campaigns.filter((c) => c.hasData).map((c) => row(c.campaign.name, c.campaign.status, c)).sort((a, b) => b.spend - a.spend),
+    campaigns: p.campaigns.filter((c) => c.hasData).map((c) => row(c.campaign.name, (CAMPAIGN_STATUS_LABELS[c.campaign.status] ?? c.campaign.status).toLowerCase(), c)).sort((a, b) => b.spend - a.spend),
     creatives: creatives.sort((a, b) => b.spend - a.spend),
     unattributed: p.unattributed ? { no_identifier: p.unattributed.noIdentifier.leads, unknown_identifier: p.unattributed.unknownIdentifier.leads } : null,
     experiments,

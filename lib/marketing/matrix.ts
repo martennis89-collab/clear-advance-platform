@@ -61,7 +61,23 @@ export async function loadMatrix(db: Db, filter: MatrixFilter = {}, today = new 
   const byBrief = bucket(briefs)
   const byAsset = bucket(assets)
   const byAd = bucket(ads)
-  const byExperiment = bucket(experiments)
+  // A concept that ran only as a comparison variant in someone else's test was
+  // still tested. It took part, but the verdict was about the experiment's own
+  // concept, so its participation counts as running while the test runs and as
+  // "inconclusive" afterwards: never as untested, and never as that verdict.
+  const variants = experiments.length
+    ? await list<{ experiment_id: string; concept_id: string | null }>(db.from('mkt_experiment_variants').select('experiment_id, concept_id').in('experiment_id', experiments.map((e) => e.id)), 'variants')
+    : []
+  const experimentById = new Map(experiments.map((e) => [e.id, e]))
+  const seenParticipation = new Set(experiments.map((e) => `${e.id}:${e.concept_id}`))
+  const participations: Experiment[] = []
+  for (const v of variants) {
+    const e = experimentById.get(v.experiment_id)
+    if (!e || !v.concept_id || seenParticipation.has(`${e.id}:${v.concept_id}`)) continue
+    seenParticipation.add(`${e.id}:${v.concept_id}`)
+    participations.push({ ...e, concept_id: v.concept_id, evidence_status: e.status === 'completed' && e.evidence_status ? 'inconclusive' : null })
+  }
+  const byExperiment = bucket([...experiments, ...participations])
   const overrideOf = new Map(overrides.map((o) => [`${o.client_treatment_id}:${o.entity_id}`, o]))
 
   const result: MatrixTreatment[] = []

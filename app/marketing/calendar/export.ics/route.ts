@@ -18,7 +18,7 @@ export const dynamic = 'force-dynamic'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 /** TEXT values escape backslash, semicolon, comma and newline (RFC 5545 section 3.3.11). */
-const escape = (s: string): string => s.replace(/\\/g, '\\\\').replace(/;/g, '\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
+const escape = (s: string): string => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n')
 
 /** Lines are at most 75 octets; a longer one continues on the next line after a single space. Split on characters so no UTF-8 sequence is cut. */
 function fold(line: string): string {

@@ -203,6 +203,8 @@ async function NewPlan({ clients, chosen, db, me }: { clients: Client[]; chosen:
       <div className="flex flex-col gap-5">
         <form action={createCampaign} className="flex flex-col gap-4">
           <input type="hidden" name="client_id" value={chosen.id} />
+          {/* A refused plan comes back to this client's form, not to "whose campaign is it?". */}
+          <input type="hidden" name="back" value={`/marketing/campaigns?new=1&client=${chosen.code}`} />
           <div className={GRID2}>
             <Field label="Treatment" hint={cts.length ? undefined : 'No treatment is assigned to this client yet; the plan can still be created with a name typed by hand.'}>
               <select name="client_treatment_id" className={INPUT} defaultValue={first?.id ?? ''}>

@@ -35,7 +35,8 @@ const outcomeCells = (line: Line): Cell[] => {
   const o = line.outcomes
   return o ? [o.leads, o.qualified, o.booked, o.attended, o.won] : [NA, NA, NA, NA, NA]
 }
-const deliveryCells = (line: Line): Cell[] => [line.delivery.spend, line.delivery.impressions, line.delivery.clicks, n(line.delivery.landingViews), n(line.delivery.platformLeads)]
+// Spend is summed from cents in floating point; written as cents, not as 1158.4499999999998.
+const deliveryCells = (line: Line): Cell[] => [Math.round(line.delivery.spend * 100) / 100, line.delivery.impressions, line.delivery.clicks, n(line.delivery.landingViews), n(line.delivery.platformLeads)]
 
 export const PERFORMANCE_COLUMNS = {
   campaign: ['client_code', 'currency', 'period_from', 'period_to', 'campaign', 'campaign_external_id', 'platform', 'status', 'origin', 'data_source', ...DELIVERY, ...OUTCOMES, 'delivery_sources'],

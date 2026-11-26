@@ -235,3 +235,28 @@ test('playbook inheritance: overrides survive an update, briefs and experiments 
   const logged = await one<{ detail: Record<string, unknown> }>(db, `select detail from public.mkt_activity where action = 'client.playbook_update_accepted' and entity_id = $1`, [ct.id])
   assert.deepEqual(logged.detail.kept_wording, ['MXP-A01-C01', 'MXP-A01-C02'])
 })
+
+test('a concept that ran only as a comparison variant counts as tested, without borrowing the verdict', async () => {
+  const db = await database()
+  const lib = await library(db, 'VAR')
+  const director = await staff(db, 'director')
+  const me = as(db, director)
+  const client = await mktClient(db)
+  const ct = await assignTreatment(me, client.id, lib.treatmentId, TODAY, { tasks: false })
+  const subject = lib.concept['VAR-A01-C01']
+  const comparison = lib.concept['VAR-A01-C02']
+  const cellOf = async (conceptId: string) => {
+    const m = await loadMatrix(me, { clientId: client.id }, NOW)
+    return m.treatments.flatMap((t) => t.angles).flatMap((a) => a.concepts).find((c) => c.concept.id === conceptId)!.cells[client.id]
+  }
+
+  const { data: exp } = await me.from('mkt_experiments').insert({ client_id: client.id, client_treatment_id: ct.id, concept_id: subject, title: 'Meeting against presentation', category: 'concept', design: 'observational', status: 'running', hypothesis: 'If we show the meeting, then more enquiries qualify, because it is specific.', start_date: '2026-10-01', review_date: '2026-10-20' }).select().single()
+  await me.from('mkt_experiment_variants').insert([{ experiment_id: exp!.id, label: 'A', is_control: true, concept_id: subject }, { experiment_id: exp!.id, label: 'B', is_control: false, concept_id: comparison }])
+  assert.equal((await cellOf(comparison)).evidence, 'insufficient_data')
+  assert.equal((await cellOf(comparison)).runningExperiments, 1)
+
+  await evaluateExperiment(me, exp!.id, { result: 'The meeting brought more qualified enquiries.', evidenceStatus: 'promising', confidence: 'low', decision: 'Keep the meeting.', learning: '', nextAction: '', figures: {} }, director)
+  assert.equal((await cellOf(subject)).evidence, 'promising')
+  // The comparison took part; the verdict was not about it.
+  assert.equal((await cellOf(comparison)).evidence, 'inconclusive')
+})

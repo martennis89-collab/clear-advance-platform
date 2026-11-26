@@ -112,7 +112,10 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
   const lateCampaigns = campaigns.filter((c) => c.status === 'published' && c.review_date && c.review_date < today)
   const latestRun = new Map<string, SyncRun>()
   for (const r of runs) if (!latestRun.has(r.provider)) latestRun.set(r.provider, r)
-  const failedRuns = [...latestRun.values()].filter((r) => r.status === 'failed')
+  // A failed fixture run is a QA exercise, not a broken connector: it stays in Integration health, tagged, and is not raised as an alarm.
+  const latestLive = new Map<string, SyncRun>()
+  for (const r of runs) if (r.mode !== 'fixture' && !latestLive.has(r.provider)) latestLive.set(r.provider, r)
+  const failedRuns = [...latestLive.values()].filter((r) => r.status === 'failed')
   const onboarding = clients.filter((c) => c.status === 'onboarding')
 
   const item = (key: string, href: string, label: ReactNode, tag: string, tone: 'wait' | 'stop' = 'wait') => (

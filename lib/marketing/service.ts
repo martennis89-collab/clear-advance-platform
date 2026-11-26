@@ -304,13 +304,16 @@ export interface PlaybookDiff {
 /** What is different between two published versions, in terms a strategist reads. */
 export function diffPlaybooks(from: PlaybookSnapshot | null, to: PlaybookSnapshot): PlaybookDiff {
   const out: PlaybookDiff = { added: [], removed: [], changed: [] }
-  const compare = <T extends { id: string }>(type: string, a: T[], b: T[], code: (x: T) => string, title: (x: T) => string, skip: string[]) => {
+  // Formats, personas, objections and the like are sets: the edit form saves them in
+  // checkbox order, so a reordering alone must not show as a change a client has to read.
+  const same = (v: unknown) => JSON.stringify(Array.isArray(v) && v.every((e) => typeof e !== 'object') ? [...v].map(String).sort() : v)
+  const compare =<T extends { id: string }>(type: string, a: T[], b: T[], code: (x: T) => string, title: (x: T) => string, skip: string[]) => {
     const before = new Map(a.map((x) => [x.id, x]))
     const after = new Map(b.map((x) => [x.id, x]))
     for (const [id, x] of after) {
       const old = before.get(id)
       if (!old) { out.added.push({ type, code: code(x), title: title(x) }); continue }
-      const fields = Object.keys(x).filter((k) => !skip.includes(k) && JSON.stringify((x as Record<string, unknown>)[k]) !== JSON.stringify((old as Record<string, unknown>)[k]))
+      const fields = Object.keys(x).filter((k) => !skip.includes(k) && same((x as Record<string, unknown>)[k]) !== same((old as Record<string, unknown>)[k]))
       if (fields.length) out.changed.push({ type, code: code(x), title: title(x), fields })
     }
     for (const [id, x] of before) if (!after.has(id)) out.removed.push({ type, code: code(x), title: title(x) })
@@ -932,7 +935,9 @@ export async function evaluateExperiment(db: Db, experimentId: string, e: Evalua
       : null
     const fields = {
       experiment_id: experiment.id, client_id: experiment.client_id, treatment_id: ct?.treatment_id ?? null, angle_id: experiment.angle_id, concept_id: experiment.concept_id,
-      title: experiment.title, outcome: e.result, evidence: e.decision, confidence: e.confidence, application: e.nextAction,
+      // The learning is what the person wrote as the learning; what happened, with its numbers, is the evidence for it.
+      // (Before, the learning text was dropped and the decision was filed as "evidence".)
+      title: experiment.title, outcome: e.learning.trim(), evidence: e.result, confidence: e.confidence, application: e.nextAction,
       limitations: [experiment.design === 'observational' ? 'Observational: delivery was chosen by the platform, not randomised.' : '', experiment.confounders].filter(Boolean).join(' '),
       dimensions: { category: experiment.category, design: experiment.design, evidence_status: e.evidenceStatus },
     }

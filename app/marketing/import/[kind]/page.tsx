@@ -24,7 +24,7 @@ export default async function RecordImportPage({ params, searchParams }: { param
   const kind = RECORD_KINDS.find((k) => k === raw)
   if (!kind) notFound()
   const spec = SPECS[kind]
-  const { db, can } = await requireMarketing()
+  const { db, can, session } = await requireMarketing()
   const clients = (await list<{ id: string; code: string; name: string; status: string }>(db.from('mkt_clients').select('id, code, name, status').order('name'), 'clients'))
   const active = clients.filter((c) => c.status !== 'archived')
   const chosen = active.find((c) => c.code === q.client) ?? null
@@ -83,7 +83,7 @@ export default async function RecordImportPage({ params, searchParams }: { param
       </Panel>
 
       <Panel title="Past imports" note={chosen && spec.client !== 'none' ? `For ${chosen.name}.` : 'Most recent first.'} actions={<Link href="/marketing/import#history" className={`${LINK} text-sm`}>All imports</Link>}>
-        <ImportHistory imports={imports} clientNames={new Map(clients.map((c) => [c.id, c.name]))} canWrite={can('write')} back={back} showKind={false} />
+        <ImportHistory imports={imports} clientNames={new Map(clients.map((c) => [c.id, c.name]))} canWrite={can('write')} canApprove={can('approve')} me={session.id} back={back} showKind={false} />
         <p className="mt-3 text-xs leading-5 text-[var(--color-muted)]">
           Rolling back removes the records that import added. A record someone has since reviewed, linked or built on is kept, and the rollback says how many.
         </p>

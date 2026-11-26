@@ -65,7 +65,7 @@ async function recommendedName(db: Db, client: Client, clientTreatmentId: string
 }
 
 export async function createCampaign(form: FormData) {
-  await run(`${LIST}?new=1`, 'write', async ({ db }) => {
+  await run(safeBack(text(form, 'back'), `${LIST}?new=1`), 'write', async ({ db }) => {
     const client = (await must(db.from('mkt_clients').select('*').eq('id', text(form, 'client_id')).maybeSingle(), 'client')) as unknown as Client | null
     if (!client) throw new MarketingError('Choose a client.')
     const fields = planFields(form)
@@ -187,8 +187,16 @@ async function classification(db: Db, clientId: string, form: FormData): Promise
     const asset = (await must(db.from('mkt_assets').select('*').eq('id', assetId).maybeSingle(), 'asset')) as unknown as Asset | null
     if (!asset || asset.client_id !== clientId) throw new MarketingError('That creative does not belong to this client.')
     if (asset.status !== 'approved' && asset.status !== 'ready') throw new MarketingError('Only an approved creative can be put on an ad. Approve it in the creative library first.')
-    return { links: { asset_id: asset.id, brief_id: asset.brief_id, concept_id: asset.concept_id, angle_id: asset.angle_id, hook_id: asset.hook_id }, suggestedName: asset.code ?? asset.title }
+    if (asset.concept_id) return { links: { asset_id: asset.id, brief_id: asset.brief_id, concept_id: asset.concept_id, angle_id: asset.angle_id, hook_id: asset.hook_id }, suggestedName: asset.code ?? asset.title }
+    // A creative recorded without a brief says nothing about its concept; then the codes the person typed do,
+    // rather than the ad staying unclassified for as long as it carries this creative.
+    const typed = await byCodes(db, clientId, form)
+    return { links: { ...typed, asset_id: asset.id, brief_id: asset.brief_id }, suggestedName: asset.code ?? asset.title }
   }
+  return { links: await byCodes(db, clientId, form), suggestedName: null }
+}
+
+async function byCodes(db: Db, clientId: string, form: FormData): Promise<Partial<Ad>> {
   // Concepts and hooks are named by their codes: a page with twenty ads cannot carry twenty selects of every hook.
   const conceptCode = text(form, 'concept_code').toUpperCase()
   const hookCode = text(form, 'hook_code').toUpperCase()
@@ -211,12 +219,9 @@ async function classification(db: Db, clientId: string, form: FormData): Promise
     conceptId = ofConcept
     hookId = hook.id
   }
-  if (!conceptId) return { links: { asset_id: null, brief_id: null, concept_id: null, angle_id: null, hook_id: null }, suggestedName: null }
+  if (!conceptId) return { asset_id: null, brief_id: null, concept_id: null, angle_id: null, hook_id: null }
   const angles = await list<ConceptAngle>(db.from('mkt_concept_angles').select('*').eq('concept_id', conceptId), 'concept angles')
-  return {
-    links: { asset_id: null, brief_id: null, concept_id: conceptId, hook_id: hookId, angle_id: (angles.find((l) => l.is_primary) ?? angles[0])?.angle_id ?? null },
-    suggestedName: null,
-  }
+  return { asset_id: null, brief_id: null, concept_id: conceptId, hook_id: hookId, angle_id: (angles.find((l) => l.is_primary) ?? angles[0])?.angle_id ?? null }
 }
 
 const adIdentifiers = (form: FormData) => ({
@@ -274,6 +279,18 @@ export async function confirmAdStatus(form: FormData) {
     const delivery = text(form, 'delivery_status')
     if (!PUBLICATION.some(([key]) => key === publication) || !DELIVERY.some(([key]) => key === delivery)) throw new MarketingError('Choose both a publication status and a delivery status.')
     if (delivery === 'delivering' && publication !== 'published') throw new MarketingError('An ad that is delivering is published. Set the publication status to Published as well.')
+    // The database checks the creative only when it is linked; publishing an ad that already carries an unapproved
+    // one is checked here (a campaign recorded from the platform is a record of what already ran, so it is exempt).
+    if (publication === 'published' && ad.publication_status !== 'published' && ad.asset_id) {
+      const [asset, campaign] = await Promise.all([
+        must(db.from('mkt_assets').select('status').eq('id', ad.asset_id).maybeSingle(), 'asset') as Promise<Pick<Asset, 'status'> | null>,
+        ad.campaign_id ? campaignOf(db, ad.campaign_id) : Promise.resolve(null),
+      ])
+      const recorded = campaign?.origin === 'external' && !campaign.adopted_at
+      if (!recorded && asset && asset.status !== 'approved' && asset.status !== 'ready') {
+        throw new MarketingError('This ad carries a creative that is not approved, so it cannot be recorded as published. Approve the creative first, or choose an approved one under "Save classification".')
+      }
+    }
     await must(db.from('mkt_ads').update({
       publication_status: publication, delivery_status: delivery, status_source: 'manual', status_confirmed_by: session.id, status_confirmed_at: new Date().toISOString(),
     }).eq('id', id).select(), 'ad status')

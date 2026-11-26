@@ -138,7 +138,7 @@ export default async function BriefPage({ params, searchParams }: { params: Prom
         <Panel
           id="compare"
           title={`Version ${older.version} compared with the current version ${brief.version}`}
-          note={changed.length || promptChanged ? `${changed.length} section${changed.length === 1 ? '' : 's'} differ${promptChanged ? ', and the production prompt' : ''}.` : 'Nothing differs.'}
+          note={changed.length || promptChanged ? changed.length ? `${changed.length} section${changed.length === 1 ? ' differs' : 's differ'}${promptChanged ? ', and so does the production prompt' : ''}.` : 'The production prompt differs.' : 'Nothing differs.'}
           actions={<Link href={here} className={BUTTON_SMALL}>Close comparison</Link>}
         >
           {changed.length || promptChanged ? (
@@ -326,8 +326,25 @@ export default async function BriefPage({ params, searchParams }: { params: Prom
             </table>
           </div>
         ) : (
-          <Empty>Nothing has been produced from this brief yet. Generate it, then register the file in the Higgsfield panel above.</Empty>
+          <Empty>Nothing has been produced from this brief yet. Generate it and register the file in the Higgsfield panel above, or upload a file made another way below.</Empty>
         )}
+        {/* A designer's own file is an upload, not a generation: it must not be recorded as coming from Higgsfield. */}
+        {can('write') && brief.status !== 'archived' && client ? (
+          <details id="upload" className="mt-3 rounded border border-[var(--color-line)]">
+            <summary className="cursor-pointer px-3 py-2 text-sm font-medium">Upload a file made from this brief</summary>
+            <div className="border-t border-[var(--color-line)] p-3">
+              <AssetUploader
+                back={`${here}#upload`}
+                clients={[{ id: client.id, code: client.code, name: client.name }]}
+                clientId={client.id}
+                lockClient
+                briefId={brief.id}
+                defaults={{ title: brief.title, kind: ['video_9x16', 'doctor_video', 'ugc_video', 'animated_type', 'clinic_footage'].includes(brief.format) ? 'video' : 'image' }}
+                submitLabel="Upload to this brief"
+              />
+            </div>
+          </details>
+        ) : null}
       </Panel>
 
       <Panel id="history" title="Version history" note="Every save is kept. Compare any earlier version with the current one.">

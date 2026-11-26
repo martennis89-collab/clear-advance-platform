@@ -125,6 +125,11 @@ test('a new version of an approved creative starts as a draft; the approved one 
   assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Shortcut', asset_id: v2.id, publication_status: 'published', status_source: 'manual' })).error?.code, REFUSED)
   // An ad not yet published may carry a draft, as a plan.
   assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Planned', asset_id: v2.id, publication_status: 'not_published', status_source: 'manual' })).error, null)
+  // Nor can the planned ad be marked published while its creative is still a draft.
+  const planned = await me.from('mkt_ads').select('id').eq('name', 'Planned').eq('campaign_id', campaign.id).single()
+  const publish = await me.from('mkt_ads').update({ publication_status: 'published' }).eq('id', planned.data!.id).select()
+  assert.equal(publish.error?.code, REFUSED)
+  assert.match(publish.error!.message!, /only an approved creative can be put on a published ad/)
   // Calling the ad "imported" does not get round that on a campaign made here:
   // what counts is where the CAMPAIGN came from, which a person cannot set.
   assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Relabelled', asset_id: v2.id, publication_status: 'published', status_source: 'import' })).error?.code, REFUSED)
@@ -585,4 +590,29 @@ test('marketing data is coupled to tenant data by exactly one link: every foreig
   assert.deepEqual(outside, [{ tbl: 'mkt_clients', col: 'organization_id', target: 'organizations', on_delete: 'n' }])
   // And the one link lets go of the clinic rather than holding it or taking marketing history with it.
   assert.equal(outside[0].on_delete, 'n')
+})
+
+// ============================================ 5. found by browser QA
+test('what the screens required and the database did not: connector runs, a client\'s ad account, and "reviewed"', async () => {
+  const db = await database()
+  const { lib, client, me } = await world(db, 'QAG')
+  const producer = as(db, await staff(db, 'producer'))
+
+  // A producer cannot invent evidence that an integration works.
+  assert.equal((await producer.from('mkt_sync_runs').insert({ provider: 'meta', kind: 'verify', mode: 'live', status: 'ok' })).error?.code, DENIED)
+  assert.equal((await me.from('mkt_sync_runs').insert({ provider: 'meta', kind: 'verify', mode: 'fixture', status: 'ok' })).error, null)
+
+  // Nor point a client's figures at another ad account, or switch its sync.
+  assert.equal((await producer.from('mkt_clients').update({ meta_ad_account: 'act_999' }).eq('id', client.id).select()).error?.code, DENIED)
+  assert.equal((await producer.from('mkt_clients').update({ meta_sync_enabled: false }).eq('id', client.id).select()).error?.code, DENIED)
+  // Ordinary client work, and the Higgsfield link, stay open to anyone who writes.
+  assert.equal((await producer.from('mkt_clients').update({ approved_claims: 'Digital scanning on site.', higgsfield_project_url: 'https://example.test/project' }).eq('id', client.id).select()).error, null)
+  assert.equal((await me.from('mkt_clients').update({ meta_ad_account: 'act_123' }).eq('id', client.id).select()).error, null)
+
+  // "Reviewed" is a judgement: a producer cannot give it, by update or on insert.
+  const conceptId = lib.concept[`${lib.code}-A01-C01`]
+  assert.equal((await producer.from('mkt_concepts').update({ review_state: 'reviewed' }).eq('id', conceptId).select()).error?.code, DENIED)
+  assert.equal((await producer.from('mkt_hooks').insert({ concept_id: conceptId, short_code: 'H90', text: 'Нов вариант.', review_state: 'reviewed' })).error?.code, DENIED)
+  assert.equal((await producer.from('mkt_hooks').insert({ concept_id: conceptId, short_code: 'H91', text: 'Нов вариант за преглед.' })).error, null)
+  assert.equal((await me.from('mkt_concepts').update({ review_state: 'reviewed' }).eq('id', conceptId).select()).error, null)
 })

@@ -706,7 +706,7 @@ test('evaluating an experiment completes it, freezes its figures and records one
   const again = await evaluateExperiment(me, experiment.id, { ...evaluation, result: '22 enquiries, 9 qualified.', evidenceStatus: 'inconclusive' }, director)
   assert.equal(again.learningId, learningId)
   assert.equal(await count(db, `public.mkt_tasks where entity_type = 'experiment' and entity_id = $1`, [experiment.id]), 1)
-  assert.deepEqual(await rows(db, `select outcome, status from public.mkt_learnings where experiment_id = $1`, [experiment.id]), [{ outcome: '22 enquiries, 9 qualified.', status: 'observation' }])
+  assert.deepEqual(await rows(db, `select outcome, evidence, status from public.mkt_learnings where experiment_id = $1`, [experiment.id]), [{ outcome: 'Professional confidence qualifies at 43%.', evidence: '22 enquiries, 9 qualified.', status: 'observation' }])
   assert.equal((await one<{ evidence_status: string }>(db, `select evidence_status from public.mkt_experiments where id = $1`, [experiment.id])).evidence_status, 'inconclusive')
 
   // With no learning and no next action written, neither is invented.
@@ -722,7 +722,7 @@ test('evaluating an experiment completes it, freezes its figures and records one
   const knowledgeId = await promoteLearning(me, learningId!, director)
   const knowledge = await one<Record<string, unknown>>(db, `select * from public.mkt_knowledge where id = $1`, [knowledgeId])
   assert.deepEqual([knowledge.status, knowledge.category, knowledge.evidence_class, knowledge.approved_by, knowledge.title, knowledge.source], ['approved', 'learning', 'validated_finding', director, 'Meeting vs presentation', 'ClearAdvance experiment'])
-  assert.match(String(knowledge.body), /^Outcome: 22 enquiries, 9 qualified\./)
+  assert.match(String(knowledge.body), /^Outcome: Professional confidence qualifies at 43%\.\n\nEvidence: 22 enquiries, 9 qualified\./)
   assert.match(String(knowledge.body), /Limitations: Observational:/)
   assert.deepEqual(await one(db, `select status, knowledge_id from public.mkt_learnings where id = $1`, [learningId]), { status: 'approved', knowledge_id: knowledgeId })
   assert.equal(await promoteLearning(me, learningId!, director), knowledgeId)

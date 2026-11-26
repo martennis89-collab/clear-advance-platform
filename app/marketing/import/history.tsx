@@ -6,6 +6,7 @@ import { rollbackRecordImportAction } from './actions'
 export interface ImportRow {
   id: string; kind: ImportKind; client_id: string | null; filename: string | null; status: string
   rows_total: number; rows_ok: number; rows_error: number; errors: { line: number; message: string }[] | null; created_at: string
+  created_by?: string | null
 }
 
 /**
@@ -13,10 +14,13 @@ export interface ImportRow {
  * performance import is rolled back by its own action, which restores the
  * figures it replaced; the record kinds by theirs.
  */
-export function ImportHistory({ imports, clientNames, canWrite, back, showKind }: {
+export function ImportHistory({ imports, clientNames, canWrite, canApprove, me, back, showKind }: {
   imports: ImportRow[]
   clientNames: Map<string, string>
   canWrite: boolean
+  /** Rolling back is for an approver or for whoever ran the import; the database refuses anyone else, so the button is not offered. */
+  canApprove: boolean
+  me: string
   back: string
   showKind: boolean
 }) {
@@ -52,7 +56,7 @@ export function ImportHistory({ imports, clientNames, canWrite, back, showKind }
                 ) : 0}
               </td>
               <td className={TD}>
-                {canWrite && row.status === 'done' ? (
+                {canWrite && row.status === 'done' && (canApprove || row.created_by === me) ? (
                   <form action={row.kind === 'performance' ? rollbackPerformanceImport : rollbackRecordImportAction}>
                     <input type="hidden" name="id" value={row.id} />
                     <input type="hidden" name="back" value={back} />

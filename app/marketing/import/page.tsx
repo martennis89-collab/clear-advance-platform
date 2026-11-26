@@ -18,7 +18,7 @@ const pageFor = (kind: ImportKind): string => (kind === 'performance' ? '/market
  */
 export default async function ImportHub({ searchParams }: { searchParams: Promise<{ error?: string; ok?: string }> }) {
   const q = await searchParams
-  const { db, can } = await requireMarketing()
+  const { db, can, session } = await requireMarketing()
   const [imports, clients] = await Promise.all([
     list<ImportRow>(db.from('mkt_imports').select('*').order('created_at', { ascending: false }).limit(60), 'imports'),
     list<{ id: string; name: string }>(db.from('mkt_clients').select('id, name'), 'clients'),
@@ -69,7 +69,7 @@ export default async function ImportHub({ searchParams }: { searchParams: Promis
       </Panel>
 
       <Panel id="history" title="Past imports" note="All kinds, most recent first.">
-        <ImportHistory imports={imports} clientNames={new Map(clients.map((c) => [c.id, c.name]))} canWrite={can('write')} back="/marketing/import" showKind />
+        <ImportHistory imports={imports} clientNames={new Map(clients.map((c) => [c.id, c.name]))} canWrite={can('write')} canApprove={can('approve')} me={session.id} back="/marketing/import" showKind />
       </Panel>
     </>
   )

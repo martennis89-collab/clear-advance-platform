@@ -275,6 +275,16 @@ begin
     -- Stamped from the asset, never typed.
     new.asset_version := old.asset_version;
     new.asset_sha256 := old.asset_sha256;
+    -- The other way to the same place: plan an ad with a draft creative, then
+    -- mark the ad published. The check belongs at the moment of publication
+    -- as much as at the moment of linking.
+    if new.publication_status = 'published' and old.publication_status is distinct from 'published'
+       and not exists (select 1 from public.mkt_campaigns c
+                       where c.id = new.campaign_id and c.origin = 'external' and c.adopted_at is null)
+       and (select s.status from public.mkt_assets s where s.id = new.asset_id) not in ('approved', 'ready') then
+      raise exception 'marketing: only an approved creative can be put on a published ad. Approve this version first'
+        using errcode = '23514';
+    end if;
   end if;
 
   -- Who confirmed a status is whoever is signed in.
@@ -878,3 +888,75 @@ alter table public.mkt_settings drop constraint if exists mkt_settings_ai_model_
 alter table public.mkt_settings add constraint mkt_settings_ai_model_check
   check (ai_model is null or ai_model ~ '^[a-z][a-z0-9._-]{1,63}$');
 -- ================================================================ end STRATEGIST
+
+-- ====================================================================
+-- FINAL QA: three permissions the screens enforced and the database did not
+-- ====================================================================
+-- Found by sending requests straight to the API with a producer's token. Each
+-- is now the database's decision, as everything else here is.
+
+-- A connector run is evidence that an integration works. Someone who can only
+-- write working records must not be able to invent one. The worker uses the
+-- service role and is unaffected.
+do $$
+begin
+  drop policy if exists "mkt_sync_runs added by marketing writers" on public.mkt_sync_runs;
+  drop policy if exists "mkt_sync_runs changed by marketing writers" on public.mkt_sync_runs;
+  drop policy if exists "mkt_sync_runs removed by marketing writers" on public.mkt_sync_runs;
+  drop policy if exists "mkt_sync_runs added by marketing admins" on public.mkt_sync_runs;
+  drop policy if exists "mkt_sync_runs changed by marketing admins" on public.mkt_sync_runs;
+  drop policy if exists "mkt_sync_runs removed by marketing admins" on public.mkt_sync_runs;
+  create policy "mkt_sync_runs added by marketing admins" on public.mkt_sync_runs for insert to authenticated with check (app.mkt_can('admin'));
+  create policy "mkt_sync_runs changed by marketing admins" on public.mkt_sync_runs for update to authenticated using (app.mkt_can('admin')) with check (app.mkt_can('admin'));
+  create policy "mkt_sync_runs removed by marketing admins" on public.mkt_sync_runs for delete to authenticated using (app.mkt_can('admin'));
+end $$;
+
+-- Which ad account a client's figures are read from decides whose spend lands
+-- on whose record. Changing it, or switching the sync, is an admin's act. The
+-- Higgsfield project link is only a link and stays editable by anyone who writes.
+create or replace function app.mkt_guard_client_integration()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and not app.mkt_can('admin')
+     and (new.meta_ad_account is distinct from old.meta_ad_account
+          or new.meta_page_id is distinct from old.meta_page_id
+          or new.meta_sync_enabled is distinct from old.meta_sync_enabled) then
+    raise exception 'marketing: changing a client''s ad account, page or sync setting needs the admin permission' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+drop trigger if exists mkt_clients_guard_integration on public.mkt_clients;
+create trigger mkt_clients_guard_integration before update on public.mkt_clients
+  for each row execute function app.mkt_guard_client_integration();
+
+-- "Reviewed" removes the "starter - needs review" label that tells a
+-- strategist not to rely on a piece of the library yet. That is a judgement,
+-- so it needs the permission judgements need.
+create or replace function app.mkt_guard_review_state()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and new.review_state = 'reviewed'
+     and (tg_op = 'INSERT' or old.review_state is distinct from 'reviewed')
+     and not app.mkt_can('approve') then
+    raise exception 'marketing: marking this reviewed needs the approve permission' using errcode = '42501';
+  end if;
+  return new;
+end;
+$$;
+do $$
+declare t text;
+begin
+  foreach t in array array['mkt_angles', 'mkt_concepts', 'mkt_hooks', 'mkt_playbook_items'] loop
+    execute format('drop trigger if exists mkt_guard_review_state on public.%I', t);
+    execute format('create trigger mkt_guard_review_state before insert or update on public.%I for each row execute function app.mkt_guard_review_state()', t);
+  end loop;
+end $$;

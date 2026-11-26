@@ -387,7 +387,7 @@ export async function createOffer(form: FormData) {
     }).select().single(), 'offer')) as Offer
     await saveVersion(db, 'offer', row.id, 1, { title: row.title, body: row.body, score: row.score }, template ? `From template ${template.code}` : 'Created')
     await log(db, 'offer.created', { type: 'offer', id: row.id, clientId: client.id }, { template: template?.code ?? null })
-    return { to: offerBack(client.code, row.id) }
+    return { to: offerBack(client.code, row.id), ok: template ? `Offer created from ${template.code} as a draft, version 1.` : 'Offer created as a draft, version 1.' }
   })
 }
 

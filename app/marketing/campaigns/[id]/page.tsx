@@ -434,7 +434,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
 function ConceptFields({ concept, hook }: { concept?: string; hook?: string }) {
   return (
     <>
-      <Field label="Concept code" hint="For an ad with no creative on file. Start typing a code or a title. Ignored when a creative is chosen.">
+      <Field label="Concept code" hint="Start typing a code or a title. Used when the ad has no creative, or its creative was recorded without a concept; a creative made from a brief brings its own.">
         <input name="concept_code" list="concept-codes" defaultValue={concept ?? ''} placeholder="Unclassified" autoComplete="off" className={INPUT} />
       </Field>
       <Field label="Hook code" hint="Optional. Choosing a hook also sets its concept.">
@@ -463,7 +463,8 @@ function AdRow(p: {
       </div>
       <p className="text-xs leading-5 text-[var(--color-muted)]">
         {p.concept ? <>{p.angle ? <><Link href={hrefFor('angle', p.angle.id, p.angle.code)} className={LINK}>{p.angle.code}</Link> {p.angle.title} › </> : ''}<Link href={hrefFor('concept', p.concept.id, p.concept.code)} className={LINK}>{p.concept.code}</Link> {p.concept.title}{p.hook ? ` › ${p.hook.short_code} “${p.hook.text.slice(0, 80)}”` : ''} · </> : null}
-        {p.asset ? <><Link href={`/marketing/library/${p.asset.id}`} className={LINK}>{p.asset.code ?? p.asset.title}</Link> · </> : null}
+        {/* The version the ad was given, stamped by the database: not the asset's current one, which can move on. */}
+        {p.asset ? <><Link href={`/marketing/library/${p.asset.id}`} className={LINK}>{p.asset.code ?? p.asset.title}</Link>{ad.asset_version ? <span title={ad.asset_sha256 ?? undefined}> (creative version v{ad.asset_version})</span> : null} · </> : null}
         Meta ad id {ad.external_id ? <span className={CODE}>{ad.external_id}</span> : 'not recorded (no CRM outcomes can be matched)'}
         {ad.adset_name ? ` · ad set ${ad.adset_name}` : ''}
         {' · '}first delivery {fmtDate(ad.first_delivery_on)} · last delivery {fmtDate(ad.last_delivery_on)}
