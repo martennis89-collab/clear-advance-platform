@@ -2,6 +2,7 @@ import { scanCopy } from '../brief'
 import { addDays } from '../funnel'
 import { nextShort } from '../naming'
 import { createBrief, list, log, must, MarketingError, type Db } from '../service'
+import { applicability } from '../status'
 import { EXPERIMENT_CATEGORIES, FORMATS, type Angle, type Brief, type Client, type ClientTreatment, type Concept, type Playbook, type Treatment } from '../types'
 
 /**
@@ -189,6 +190,8 @@ export async function checkDraft(db: Db, draft: DraftProposal): Promise<DraftChe
       if (r.client && r.concept && r.treatment) {
         const cts = await list<ClientTreatment>(db.from('mkt_client_treatments').select('*').eq('client_id', r.client.id).eq('treatment_id', r.treatment.id), 'client treatments')
         r.clientTreatment = cts.find((ct) => ct.status !== 'archived')
+        const held = applicability(r.concept, r.client)
+        if (r.clientTreatment && held.status === 'requires_review') notes.push(`${r.concept.code} is held for ${r.client.code} (${held.reason}); the brief will be refused until that is verified or someone who may approve decides.`)
         if (!r.clientTreatment) notes.push(`${r.client.code} has no ${r.treatment.code} treatment assigned, so this will be created as a task describing the brief.`)
       } else if (!problems.length) {
         notes.push('No client and concept that both exist are named, so this will be created as a task describing the brief.')

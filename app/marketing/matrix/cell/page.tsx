@@ -108,6 +108,7 @@ export default async function MatrixCellPage({ searchParams }: { searchParams: P
             <Link href={`/marketing/testing?new=1&client=${client.code}&concept=${concept.id}`} className={BUTTON_SMALL}>Plan experiment</Link>
             <Link href={tab} className={BUTTON_SMALL}>Client matrix tab</Link>
             <Link href={hrefFor('concept', concept.id, concept.code)} className={BUTTON_SMALL}>Master concept</Link>
+            <Link href={`/marketing/performance?client=${client.code}&tab=breakdown`} className={BUTTON_SMALL}>Performance by concept</Link>
           </>
         }
       />

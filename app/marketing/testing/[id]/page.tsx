@@ -5,6 +5,7 @@ import {
   TABLE, TABLE_WRAP, TD, TEXTAREA, TH, Tag, fmtDate, fmtWhen,
 } from '@/components/marketing/ui'
 import { requireMarketing } from '@/lib/marketing/access'
+import { hrefFor } from '@/lib/marketing/links'
 import { lineMetrics } from '@/lib/marketing/funnel'
 import { fmtCount, fmtMoney, fmtRate } from '@/lib/marketing/metrics'
 import { getSettings, list, must } from '@/lib/marketing/service'
@@ -150,8 +151,8 @@ export default async function ExperimentPage({ params, searchParams }: { params:
             <Fact label="Treatment">{treatment?.name}</Fact>
             <Fact label="Campaign">{campaign ? <Link href={`/marketing/campaigns/${campaign.id}`} className={`${LINK} break-all`}>{campaign.name}</Link> : null}</Fact>
             <Fact label="Owner">{experiment.owner_id ? personOf.get(experiment.owner_id) ?? 'A member of staff' : null}</Fact>
-            <Fact label="Angle">{angle ? `${angle.code} ${angle.title}` : null}</Fact>
-            <Fact label="Concept">{concept ? `${concept.code} ${concept.title}` : null}</Fact>
+            <Fact label="Angle">{angle ? <Link href={hrefFor('angle', angle.id, angle.code)} className={LINK}>{angle.code} {angle.title}</Link> : null}</Fact>
+            <Fact label="Concept">{concept ? <><Link href={hrefFor('concept', concept.id, concept.code)} className={LINK}>{concept.code} {concept.title}</Link>{experiment.client_treatment_id ? <> · <Link href={`/marketing/matrix/cell?ct=${experiment.client_treatment_id}&concept=${concept.id}`} className={LINK}>matrix cell</Link></> : null}</> : null}</Fact>
             <Fact label="Start date">{experiment.start_date ? fmtDate(experiment.start_date) : null}</Fact>
             <Fact label="Review date">{experiment.review_date ? fmtDate(experiment.review_date) : null}</Fact>
             <Fact label="Primary metric">{metricLabel(experiment.primary_metric)} ({PRIMARY_METRICS.find(([k]) => k === experiment.primary_metric)?.[2] ?? 'as defined by the team'})</Fact>

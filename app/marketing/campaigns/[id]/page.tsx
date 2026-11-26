@@ -5,6 +5,7 @@ import {
   SourceTag, StatusTag, TABLE, TABLE_WRAP, TD, TEXTAREA, TH, Tag, fmtDate, fmtWhen,
 } from '@/components/marketing/ui'
 import { requireMarketing } from '@/lib/marketing/access'
+import { hrefFor } from '@/lib/marketing/links'
 import { recommend } from '@/lib/marketing/evidence'
 import { loadClientPerformance, resolvePeriod, type AdLine } from '@/lib/marketing/funnel'
 import { DEFINITIONS, fmtCount, fmtMoney, fmtRate, maturityNote } from '@/lib/marketing/metrics'
@@ -461,7 +462,7 @@ function AdRow(p: {
         {!ad.concept_id ? <Tag tone="wait">Unclassified — assign a concept</Tag> : null}
       </div>
       <p className="text-xs leading-5 text-[var(--color-muted)]">
-        {p.concept ? <>{p.angle ? `${p.angle.code} ${p.angle.title} › ` : ''}{p.concept.code} {p.concept.title}{p.hook ? ` › ${p.hook.short_code} “${p.hook.text.slice(0, 80)}”` : ''} · </> : null}
+        {p.concept ? <>{p.angle ? <><Link href={hrefFor('angle', p.angle.id, p.angle.code)} className={LINK}>{p.angle.code}</Link> {p.angle.title} › </> : ''}<Link href={hrefFor('concept', p.concept.id, p.concept.code)} className={LINK}>{p.concept.code}</Link> {p.concept.title}{p.hook ? ` › ${p.hook.short_code} “${p.hook.text.slice(0, 80)}”` : ''} · </> : null}
         {p.asset ? <><Link href={`/marketing/library/${p.asset.id}`} className={LINK}>{p.asset.code ?? p.asset.title}</Link> · </> : null}
         Meta ad id {ad.external_id ? <span className={CODE}>{ad.external_id}</span> : 'not recorded (no CRM outcomes can be matched)'}
         {ad.adset_name ? ` · ad set ${ad.adset_name}` : ''}

@@ -8,6 +8,7 @@ import { DEFINITIONS } from '@/lib/marketing/metrics'
 import { getSettings, list } from '@/lib/marketing/service'
 import { FORMATS, type Asset, type Brief, type Campaign, type Client, type Experiment, type Knowledge, type Opportunity, type Task } from '@/lib/marketing/types'
 import { DAY_NAMES, OPEN_STATUSES, addDays, byUrgency, fmtDay, fmtLongDay, isoWeek, rhythmDayIndex, sofiaToday, title as words, weekStart, weekdayIndex } from '../tasks/shared'
+import { ClientHealth, WorkPipeline } from '@/components/marketing/ops-overview'
 import { createRhythmTasks } from './actions'
 
 export const dynamic = 'force-dynamic'
@@ -117,7 +118,7 @@ export default async function MyWork({ searchParams }: { searchParams: Promise<{
         title="My work"
         lead={`${fmtLongDay(today)}. Your priorities, what to produce and review, and where each client stands.`}
         crumbs={[['Command Centre', '/marketing']]}
-        actions={can('write') ? <Link href="/marketing/tasks?new=1" className={BUTTON_PRIMARY}>New task</Link> : null}
+        actions={<><Link href="/marketing/review" className={BUTTON_SMALL}>Review queue</Link><Link href="/marketing/reconcile" className={BUTTON_SMALL}>Reconciliation</Link>{can('write') ? <Link href="/marketing/tasks?new=1" className={BUTTON_PRIMARY}>New task</Link> : null}</>}
       />
       <Notice error={q.error} ok={q.ok} />
 
@@ -128,6 +129,9 @@ export default async function MyWork({ searchParams }: { searchParams: Promise<{
           <p className="text-sm text-[var(--color-muted)]">Nothing is due today and nothing is marked high priority. The sections below show what could be moved forward.</p>
         )}
       </Panel>
+
+      <WorkPipeline db={db} matrix={matrix} />
+      <ClientHealth db={db} clients={clients} />
 
       <Panel title="This week" note={`${fmtDay(monday)} – ${fmtDay(sunday)} · ${isoWeek(today)}`} actions={<Link href="/marketing/calendar?view=week&owner=me" className={BUTTON_SMALL}>Week in the calendar</Link>}>
         <ol className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-7">
