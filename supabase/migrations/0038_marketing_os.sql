@@ -1173,6 +1173,26 @@ as $$
   group by c.campaign_ref, c.ad_ref;
 $$;
 
+-- Who can be given a task or named as an owner: marketing staff and platform
+-- admins, as a name. `profiles` is readable only by its owner, so without this
+-- a director could not see a colleague to assign to. The e-mail address never
+-- leaves: with no name on file, the part before the @ stands in for one.
+create or replace function public.mkt_people()
+returns table (id uuid, name text)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select p.id, coalesce(nullif(btrim(p.full_name), ''), nullif(split_part(coalesce(p.email, ''), '@', 1), ''), 'Unnamed')
+  from public.profiles p
+  where app.is_mkt_staff()
+    and (p.is_platform_admin or exists (select 1 from public.mkt_staff s where s.user_id = p.id and s.active))
+  order by 2;
+$$;
+revoke all on function public.mkt_people() from public, anon;
+grant execute on function public.mkt_people() to authenticated;
+
 revoke all on function public.mkt_organizations() from public, anon;
 revoke all on function public.mkt_funnel(uuid, timestamptz, timestamptz) from public, anon;
 grant execute on function public.mkt_organizations() to authenticated, service_role;
@@ -1187,8 +1207,9 @@ language sql
 stable
 set search_path = public
 as $$
-  -- Wildcards are taken out BEFORE the length is checked: "%%" is not a two-letter query, it is every row.
-  with needle as (select '%' || s.term || '%' as p from (select replace(replace(btrim(q), '%', ''), '_', '') as term) s where length(s.term) >= 2)
+  -- Wildcards are escaped, not removed: our own names are full of underscores
+  -- (CA_SNAP_INV_A04_...), and "%%" must find a literal "%%", not every row.
+  with needle as (select '%' || replace(replace(replace(btrim(q), '\', '\\'), '%', '\%'), '_', '\_') || '%' as p where length(btrim(q)) >= 2)
   select * from (
     select 'client', c.id, c.name, c.code, c.code from public.mkt_clients c, needle n where c.name ilike n.p or c.code ilike n.p
     union all

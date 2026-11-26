@@ -136,6 +136,7 @@ async function reportPeriodEnded(ctx: Context): Promise<Outcome> {
 }
 
 async function syncFailed(ctx: Context): Promise<Outcome> {
+  // Two days back from the end of today rather than 24 hours from now, so a run that failed just before midnight is not missed. Told once either way.
   const since = new Date(Date.parse(`${ctx.today}T23:59:59Z`) - 2 * 86_400_000).toISOString()
   const failed = (await list<{ id: string; provider: string; mode: string; client_id: string | null }>(ctx.db.from('mkt_sync_runs').select('*').eq('status', 'failed').gte('started_at', since), 'sync runs')).filter((r) => r.mode === 'live')
   if (!failed.length) return { planned: 0, applied: 0 }
@@ -155,21 +156,48 @@ async function syncFailed(ctx: Context): Promise<Outcome> {
   return { planned: fresh.length, applied }
 }
 
-const WEEKDAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
+const DAY_NAMES = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday']
+
+/** ISO 8601 week ("2026-W48"), computed exactly as app/marketing/tasks/shared.ts does: the two must agree on the key. */
+export function isoWeek(day: string): string {
+  const monday = addDays(day, -((new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7))
+  const thursday = new Date(`${addDays(monday, 3)}T00:00:00Z`)
+  const jan1 = new Date(Date.UTC(thursday.getUTCFullYear(), 0, 1))
+  const week = Math.floor((thursday.getTime() - jan1.getTime()) / 86_400_000 / 7) + 1
+  return `${thursday.getUTCFullYear()}-W${String(week).padStart(2, '0')}`
+}
+
+/** "Monday", "mon" or 1-7; anything else has no day. The same reading as the My work page's. */
+function rhythmDayIndex(day: unknown): number | null {
+  const s = String(day ?? '').trim().toLowerCase()
+  const byName = DAY_NAMES.findIndex((d) => d.slice(0, 3) === s.slice(0, 3))
+  if (s.length >= 3 && byName >= 0) return byName
+  const n = Number(s)
+  return Number.isInteger(n) && n >= 1 && n <= 7 ? n - 1 : null
+}
 
 async function weeklyRhythm(ctx: Context): Promise<Outcome> {
   // Monday is day 1 in UTC; the worker's "today" is a UTC day.
   if (new Date(`${ctx.today}T12:00:00Z`).getUTCDay() !== 1) return { planned: 0, applied: 0 }
   const settings = (await must(ctx.db.from('mkt_settings').select('*').eq('id', true).maybeSingle(), 'settings')) as unknown as Settings | null
   const rhythm = Array.isArray(settings?.weekly_rhythm) ? settings.weekly_rhythm : []
-  return createTasks(ctx, rhythm.filter((r) => r && typeof r.title === 'string' && r.title.trim()).map((r, i) => {
-    const offset = Math.max(0, WEEKDAYS.indexOf(String(r.day ?? '').trim().toLowerCase().slice(0, 3)))
-    return {
-      title: r.title.trim().slice(0, 200), body: typeof r.body === 'string' ? r.body : '', category: 'rhythm', due_date: addDays(ctx.today, offset),
-      // Unassigned on purpose: who picks up the week's rhythm is decided on the day.
-      dedupe_key: `rhythm:${ctx.today}:${i}`,
-    }
-  }))
+  const week = isoWeek(ctx.today)
+  const seen = new Map<number, number>()
+  const tasks: NewTask[] = []
+  for (const entry of rhythm) {
+    const index = rhythmDayIndex(entry?.day)
+    // An entry with no recognisable day is skipped, as the "create this week's tasks" button skips it.
+    if (index === null) continue
+    const nth = seen.get(index) ?? 0
+    seen.set(index, nth + 1)
+    const name = DAY_NAMES[index]
+    tasks.push({
+      title: String(entry.title ?? '').slice(0, 200) || `${name.charAt(0).toUpperCase()}${name.slice(1)} rhythm`, body: String(entry.body ?? ''), category: 'rhythm', due_date: addDays(ctx.today, index),
+      // The key the My work button uses too, so the week's tasks exist once whichever made them. Unassigned here: who picks them up is decided on the day.
+      dedupe_key: `rhythm:${week}:${name}${nth ? `:${nth + 1}` : ''}`,
+    })
+  }
+  return createTasks(ctx, tasks)
 }
 
 async function refreshOpportunitiesRule(ctx: Context): Promise<Outcome> {

@@ -318,7 +318,15 @@ export async function assignTreatment(db: Db, clientId: string, treatmentId: str
   if (existing) return existing
   const playbook = (await must(db.from('mkt_playbooks').select('*').eq('treatment_id', treatmentId).maybeSingle(), 'playbook')) as unknown as Playbook | null
   let version = playbook?.published_version ?? 0
-  if (playbook && version === 0) version = await publishPlaybook(db, playbook.id, 'First published version')
+  if (playbook && version === 0) {
+    try {
+      version = await publishPlaybook(db, playbook.id, 'First published version')
+    } catch (error) {
+      // Publishing is a master change. Someone who may not make it is told what has to happen first, not just "no".
+      if (error instanceof MarketingError) throw new MarketingError('This playbook has not been published yet. A director or the agency owner must publish it before a client can be given this treatment.')
+      throw error
+    }
+  }
   const row = (await must(db.from('mkt_client_treatments').insert({
     client_id: clientId, treatment_id: treatmentId, playbook_id: playbook?.id ?? null, playbook_version: version,
   }).select().single(), 'client treatment')) as unknown as ClientTreatment

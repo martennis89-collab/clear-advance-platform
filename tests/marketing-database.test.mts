@@ -34,7 +34,7 @@ import { as, library, mktClient, seedContent, staff, type Database, type Library
 const TODAY = '2026-11-25'
 const NOW = '2026-11-25T09:00:00.000Z'
 
-const one = async <T = Record<string, unknown>>(db: Database, sql: string, args: unknown[] = []): Promise<T> => (await rows<T>(db, sql, args))[0]
+const one = async <T = Record<string, unknown>,>(db: Database, sql: string, args: unknown[] = []): Promise<T> => (await rows<T>(db, sql, args))[0]
 const count = async (db: Database, sql: string, args: unknown[] = []): Promise<number> => Number((await one<{ n: number }>(db, `select count(*)::int as n from ${sql}`, args)).n)
 
 const briefFor = (lib: Library, client: MktClient, ctId: string, o: Partial<NewBrief> = {}): NewBrief => ({
@@ -437,7 +437,8 @@ test('a performance import creates what it does not know, links ads by name, and
     { name: 'Awareness', external_id: 'cmp_2', data_source: 'import', import_id: first.importId },
     { name: 'Leads Sofia', external_id: 'cmp_1', data_source: 'import', import_id: first.importId },
   ])
-  const ads = Object.fromEntries((await rows<Record<string, string | null>>(db, `select * from public.mkt_ads where client_id = $1`, [client.id])).map((a) => [a.external_id, a]))
+  const ads: Record<string, Record<string, string | null>> = Object.fromEntries((await rows<Record<string, string | null>>(db,
+    `select external_id, status_source, import_id, adset_name, concept_id, angle_id, hook_id, delivery_status, publication_status, first_delivery_on::text, last_delivery_on::text from public.mkt_ads where client_id = $1`, [client.id])).map((a) => [a.external_id, a]))
   assert.deepEqual(Object.keys(ads).sort(), ['ad_1', 'ad_2', 'ad_3'])
   for (const a of Object.values(ads)) assert.deepEqual([a.status_source, a.import_id, a.adset_name], ['import', first.importId, 'Broad'])
   // Our own name is read back into its concept, angle and hook...
@@ -448,7 +449,7 @@ test('a performance import creates what it does not know, links ads by name, and
   assert.deepEqual([ads.ad_2.concept_id, ads.ad_2.angle_id, ads.ad_2.hook_id], [null, null, null])
 
   // Old figures: the ads that were served are known to have stopped, the one never served says nothing.
-  assert.deepEqual([ads.ad_1.delivery_status, String(ads.ad_1.first_delivery_on).slice(0, 10), String(ads.ad_1.last_delivery_on).slice(0, 10)], ['stopped', '2020-10-01', '2020-10-02'])
+  assert.deepEqual([ads.ad_1.delivery_status, ads.ad_1.first_delivery_on, ads.ad_1.last_delivery_on], ['stopped', '2020-10-01', '2020-10-02'])
   assert.equal(ads.ad_2.delivery_status, 'stopped')
   assert.deepEqual([ads.ad_3.delivery_status, ads.ad_3.publication_status, ads.ad_3.first_delivery_on], ['unknown', 'unknown', null])
 
@@ -931,7 +932,7 @@ test('search returns kinds and rows across the workspace, to staff only', async 
   assert.ok(byCode.some((r) => r.kind === 'concept' && r.id === lib.concept['SRC-A01-C01'] && r.ref === 'SRC-A01-C01'))
   assert.ok((await search(brief.code)).some((r) => r.kind === 'brief' && r.id === brief.id))
   // Bulgarian text in a hook.
-  assert.ok((await search('усмивката си на срещи')).some((r) => r.kind === 'hook' && r.ref.startsWith('SRC-A01-C01') || r.kind === 'hook'))
+  assert.ok((await search('усмивката си на срещи')).some((r) => r.kind === 'hook' && r.ref === 'SRC-A01-C01' && r.subtitle === 'SRC-A01-C01-H01'))
   // Part of a tag finds the asset that carries it.
   const byTag = await search('quokka')
   assert.deepEqual(byTag.map((r) => [r.kind, r.title]), [['asset', 'Reception photo']])
@@ -943,9 +944,10 @@ test('search returns kinds and rows across the workspace, to staff only', async 
   assert.ok(broad.length > 5 && broad.length <= 80)
   for (const r of broad) assert.ok(kinds.has(r.kind), r.kind)
 
-  // Too short to be a search; and wildcards are characters to remove, not a way to list everything.
-  for (const q of ['', ' ', 'z', '%%', '__', '%_%', ' % ']) assert.deepEqual(await search(q), [], JSON.stringify(q))
-  assert.deepEqual(await search('zebra%finch'), byName)
+  // Too short to be a search; and a wildcard is a character to look for, not a way to list everything.
+  for (const q of ['', ' ', 'z', '%%', '__', '%_%', ' % ', 'zebra%finch', 'zebr_finch', 'SRC%']) assert.deepEqual(await search(q), [], JSON.stringify(q))
+  // Our own names are made of underscores: part of one, underscores and all, finds the brief.
+  assert.ok((await search(`${client.code}_SRC_A01`)).some((r) => r.kind === 'brief' && r.id === brief.id))
 
   // Row level security decides: a clinic's owner and a stranger find nothing, with the same query.
   const c = await clinic(db, { module: false })
