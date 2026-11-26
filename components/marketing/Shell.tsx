@@ -16,7 +16,7 @@ export const NAV: { group: string; items: [string, string][] }[] = [
   { group: 'Clients', items: [['/marketing/clients', 'Clients'], ['/marketing/matrix', 'Coverage matrix'], ['/marketing/reconcile', 'Reconciliation']] },
   { group: 'Strategy', items: [['/marketing/intelligence', 'Marketing intelligence'], ['/marketing/playbooks', 'Treatment playbooks'], ['/marketing/research', 'Competitor intelligence'], ['/marketing/learnings', 'Learnings']] },
   { group: 'Create', items: [['/marketing/studio', 'Creative studio'], ['/marketing/library', 'Creative library']] },
-  { group: 'Run', items: [['/marketing/campaigns', 'Campaigns'], ['/marketing/testing', 'Testing lab']] },
+  { group: 'Run', items: [['/marketing/campaigns', 'Campaigns'], ['/marketing/testing', 'Testing lab'], ['/marketing/import', 'Imports']] },
   { group: 'Measure', items: [['/marketing/performance', 'Performance'], ['/marketing/economics', 'Economics'], ['/marketing/reports', 'Reports']] },
   { group: 'Assist', items: [['/marketing/strategist', 'AI strategist']] },
   { group: 'System', items: [['/marketing/integrations', 'Integrations'], ['/marketing/settings', 'Settings']] },
