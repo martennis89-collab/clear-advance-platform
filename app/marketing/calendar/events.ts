@@ -85,7 +85,7 @@ export async function gatherEvents(db: Db, { from, to, clientId, ownerId }: Even
     })),
     ...cr.map((x): CalendarEvent => ({
       key: `campaign-review-${x.id}`, id: x.id, day: x.review_date!, label: 'Campaign review', title: x.name, href: hrefFor('campaign', x.id), clientId: x.client_id, ownerId: x.owner_id,
-      move: 'campaign_review', done: x.status === 'ended', repeats: null,
+      move: 'campaign_review', done: x.status === 'archived', repeats: null,
     })),
     ...s.map((x): CalendarEvent => ({
       key: `experiment-start-${x.id}`, id: x.id, day: x.start_date!, label: 'Experiment start', title: x.title, href: hrefFor('experiment', x.id), clientId: x.client_id, ownerId: x.owner_id,

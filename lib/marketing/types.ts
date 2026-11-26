@@ -210,8 +210,29 @@ export interface Campaign {
   geo: string | null; eligibility: string | null; monthly_budget: number | null; daily_budget: number | null
   structure: Record<string, string>; landing_url: string | null; conversion_event: string | null; tracking_note: string | null
   risks: string | null; checklist: Record<string, boolean>; launch_date: string | null; review_date: string | null
-  owner_id: string | null; status: 'planned' | 'in_review' | 'approved' | 'live' | 'paused' | 'ended' | 'archived'
+  owner_id: string | null; status: CampaignStatus
   approved_by: string | null; external_id: string | null; data_source: DataSource; created_at: string; updated_at: string
+  /** 'external': it was already running at the platform when an import or a sync first recorded it. */
+  origin: 'internal' | 'external'
+  /** A person has looked at an externally live campaign. Not approval. */
+  review_status: 'not_reviewed' | 'reviewed'; reviewed_by: string | null; reviewed_at: string | null
+  /** What the platform or the file said, as it said it. */
+  external_status: string | null
+  /** When an external campaign was taken into our approval workflow. */
+  adopted_at: string | null
+}
+
+/** Our workflow for a campaign. Whether it is delivering is derived from its ads (status.ts campaignDelivery), never stored. */
+export const CAMPAIGN_STATUSES = ['draft', 'awaiting_approval', 'approved', 'ready', 'published', 'paused', 'archived'] as const
+export type CampaignStatus = (typeof CAMPAIGN_STATUSES)[number]
+export const CAMPAIGN_STATUS_LABELS: Record<CampaignStatus, string> = {
+  draft: 'Draft',
+  awaiting_approval: 'Awaiting approval',
+  approved: 'Approved',
+  ready: 'Ready to publish',
+  published: 'Published',
+  paused: 'Paused',
+  archived: 'Archived',
 }
 
 export interface Ad {
@@ -222,6 +243,8 @@ export interface Ad {
   delivery_status: 'unknown' | 'no_delivery' | 'delivering' | 'stopped'
   first_delivery_on: string | null; last_delivery_on: string | null; status_source: DataSource
   status_confirmed_by: string | null; status_confirmed_at: string | null; created_at: string; updated_at: string
+  /** The exact asset version the ad carries, stamped by the database when the asset is linked. */
+  asset_version?: number | null; asset_sha256?: string | null
 }
 
 export interface Performance {

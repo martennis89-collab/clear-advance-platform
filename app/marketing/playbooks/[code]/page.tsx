@@ -108,7 +108,9 @@ function Overview({ base, pb, master, can }: { base: string; pb: Loaded; master:
   const unreviewed = [...angles, ...concepts, ...hooks, ...items].filter((x) => x.review_state === 'needs_review').length
   const coverage = awarenessCoverage(concepts.map((c) => ({ awareness: c.awareness, active: c.review_state === 'reviewed' })))
   const untagged = concepts.filter((c) => !c.awareness.length).length
-  const keys = [...new Set([...SECTIONS, ...Object.keys(pb.row.sections)])]
+  // "_" keys are sign-offs recorded on the review page, shown under Maturity, never edited as a section.
+  const keys = [...new Set([...SECTIONS, ...Object.keys(pb.row.sections)])].filter((k) => !k.startsWith('_'))
+  const signoff = (key: 'language' | 'clinical') => pb.row.sections[`_${key}_reviewed_by`] ? `${pb.row.sections[`_${key}_reviewed_by`]}, ${pb.row.sections[`_${key}_reviewed_on`] ?? 'date not recorded'}` : null
 
   return (
     <>
@@ -141,6 +143,11 @@ function Overview({ base, pb, master, can }: { base: string; pb: Loaded; master:
             ? 'Starter: needs clinical and strategic review. Mark it as developed only once a clinician has checked the claims and a strategist has checked the angles.'
             : 'Developed: the playbook has had clinical and strategic review. Individual angles, concepts and hooks still carry their own review state.'}
         </p>
+        <ul className="mt-2 flex flex-col gap-1 text-sm">
+          <li>{signoff('language') ? <>Bulgarian copy read by a native speaker: <span className="font-medium">{signoff('language')}</span></> : <Tag tone="wait">Bulgarian copy: not yet reviewed by a native speaker</Tag>}</li>
+          <li>{signoff('clinical') ? <>Clinical review: <span className="font-medium">{signoff('clinical')}</span></> : <Tag tone="wait">Clinical review: not recorded</Tag>}</li>
+        </ul>
+        <p className={`mt-1 text-xs ${MUTED}`}>Recorded by a person on the <Link href="/marketing/review" className={LINK}>review queue</Link>.</p>
       </Panel>
 
       <Panel title="Awareness coverage of the library" note="How many concepts speak to each level of awareness. A concept tagged with several levels is counted at each.">
@@ -180,8 +187,8 @@ function Overview({ base, pb, master, can }: { base: string; pb: Loaded; master:
             </fieldset>
             <div><button type="submit" className={BUTTON_PRIMARY}>Save sections</button></div>
           </form>
-        ) : Object.keys(pb.row.sections).length ? (
-          <dl className="flex flex-col gap-4">{Object.entries(pb.row.sections).map(([key, body]) => <Fact key={key} label={humanise(key)}>{body}</Fact>)}</dl>
+        ) : keys.some((k) => pb.row.sections[k]) ? (
+          <dl className="flex flex-col gap-4">{Object.entries(pb.row.sections).filter(([key]) => !key.startsWith('_')).map(([key, body]) => <Fact key={key} label={humanise(key)}>{body}</Fact>)}</dl>
         ) : (
           <p className={`text-sm ${MUTED}`}>No sections written yet.</p>
         )}

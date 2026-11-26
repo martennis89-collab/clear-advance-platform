@@ -23,7 +23,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
     list<Client>(db.from('mkt_clients').select('*').order('name'), 'clients'),
     list<ClientTreatment>(db.from('mkt_client_treatments').select('*').neq('status', 'archived').order('priority'), 'client treatments'),
     list<Treatment>(db.from('mkt_treatments').select('*'), 'treatments'),
-    list<{ client_id: string }>(db.from('mkt_campaigns').select('client_id').eq('status', 'live'), 'campaigns'),
+    list<{ client_id: string }>(db.from('mkt_campaigns').select('client_id').eq('status', 'published'), 'campaigns'),
     list<{ client_id: string }>(db.from('mkt_experiments').select('client_id').eq('status', 'running'), 'experiments'),
     list<{ client_id: string | null }>(db.from('mkt_assets').select('client_id').eq('status', 'in_review'), 'assets'),
     organisations(db),
@@ -58,7 +58,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
                 <th className={TH}>Organisation</th>
                 <th className={TH}>Treatments</th>
                 <th className={`${TH} text-right`}>Monthly budget</th>
-                <th className={`${TH} text-right`}>Live campaigns</th>
+                <th className={`${TH} text-right`}>Published campaigns</th>
                 <th className={`${TH} text-right`}>Running experiments</th>
                 <th className={`${TH} text-right`}>Creatives awaiting review</th>
               </tr>

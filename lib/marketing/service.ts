@@ -429,10 +429,8 @@ export async function acceptPlaybookUpdate(db: Db, clientTreatmentId: string, op
       }
       if (!changed) continue
       fields._kept_from_version = String(ct.playbook_version)
-      await must(db.from('mkt_client_overrides').upsert(
-        { client_treatment_id: ct.id, entity_type: 'concept', entity_id: id, fields, updated_at: new Date().toISOString() },
-        { onConflict: 'client_treatment_id,entity_type,entity_id' },
-      ).select(), 'override')
+      if (existing) await must(db.from('mkt_client_overrides').update({ fields, updated_at: new Date().toISOString() }).eq('id', existing.id).select('id'), 'override')
+      else await must(db.from('mkt_client_overrides').insert({ client_treatment_id: ct.id, entity_type: 'concept', entity_id: id, fields }).select('id'), 'override')
       kept.push(now.code)
     }
   }
@@ -638,87 +636,193 @@ export async function recordAsset(db: Db, input: NewAsset): Promise<{ asset: Ass
 }
 
 // ------------------------------------------------------------ performance
-export interface ImportResult { importId: string; campaignsCreated: number; adsCreated: number; rows: number; errors: number }
+export interface ImportResult {
+  importId: string; campaignsCreated: number; adsCreated: number; rows: number; errors: number
+  /** Figures written: new days, replaced days, and days re-sent with the same figures. */
+  inserted: number; updated: number; unchanged: number
+  /** The same file was already imported for this client: nothing was written and this is that import's id. */
+  duplicateOf: string | null
+}
+
+/**
+ * What a plan says, as one hash: the rows sorted, each with its keys sorted
+ * and without its line number, so the same export read twice - or with its
+ * rows in another order - is the same file.
+ */
+export async function planHash(plan: ImportPlan): Promise<string> {
+  const rows = plan.rows.map(({ line: _line, ...row }) => JSON.stringify(row, Object.keys(row).sort())).sort()
+  const bytes = new TextEncoder().encode(JSON.stringify(rows))
+  const digest = await crypto.subtle.digest('SHA-256', bytes)
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+async function findDuplicate(db: Db, clientId: string, hash: string): Promise<string | null> {
+  const [hit] = await list<{ id: string }>(db.from('mkt_imports').select('id').eq('client_id', clientId).eq('kind', 'performance').eq('content_hash', hash).in('status', ['applying', 'done']).order('created_at').limit(1), 'duplicate import')
+  return hit?.id ?? null
+}
+
+/** Insert a record the file names; when another import made the same one a moment ago, use that one. */
+async function insertOrFind<T>(db: Db, table: string, row: Record<string, unknown>, columns: string, again: () => Result): Promise<{ row: T; created: boolean }> {
+  const { data, error } = await db.from(table).insert(row).select(columns).single()
+  if (!error) return { row: data as T, created: true }
+  if ((error as { code?: string }).code === '23505') {
+    const found = (await must(again(), table)) as T | null
+    if (found) return { row: found, created: false }
+  }
+  return { row: (await must(Promise.resolve({ data, error: error as { message?: string; code?: string } }), table)) as T, created: true }
+}
 
 /**
  * Apply a previewed performance import. Campaigns and ads the file names and
  * we do not know are created as imported records, so nothing is dropped and
  * nothing is assigned to an existing campaign by guesswork; an ad whose name
- * follows our naming convention is linked to its concept, hook and angle.
- * Running the same file again replaces the same days.
+ * follows our naming convention is linked to its concept, hook and angle. A
+ * campaign that the file shows running is recorded as running at the platform
+ * (origin 'external'), never as approved here.
+ *
+ * The same file for the same client is recognised and written once. The
+ * figures themselves are written by one database function, in one transaction
+ * and under a per-client lock, which keeps every figure it replaced so that
+ * rolling the import back restores it. If that write fails nothing of it
+ * stays, the import is recorded as failed with the reason, and the campaigns
+ * and ads made for it are removed again unless something has come to use them.
  */
 export async function importPerformance(db: Db, clientId: string, plan: ImportPlan, filename: string): Promise<ImportResult> {
   const client = (await must(db.from('mkt_clients').select('*').eq('id', clientId).maybeSingle(), 'client')) as unknown as Client | null
   if (!client) throw new MarketingError('Choose a client.')
-  const imported = (await must(db.from('mkt_imports').insert({
-    kind: 'performance', client_id: clientId, filename, rows_total: plan.rows.length + plan.errors.length, rows_ok: plan.rows.length, rows_error: plan.errors.length, errors: plan.errors.slice(0, 200),
-  }).select().single(), 'import')) as unknown as { id: string }
+  const hash = await planHash(plan)
+  const counts = { campaignsCreated: 0, adsCreated: 0, rows: plan.rows.length, errors: plan.errors.length, inserted: 0, updated: 0, unchanged: 0 }
+  const duplicate = async (id: string): Promise<ImportResult> => {
+    await log(db, 'performance.import_duplicate', { type: 'import', id, clientId }, { rows: plan.rows.length })
+    return { ...counts, importId: id, duplicateOf: id }
+  }
+  const earlier = await findDuplicate(db, clientId, hash)
+  if (earlier) return duplicate(earlier)
 
-  const campaigns = await list<{ id: string; name: string; external_id: string | null }>(db.from('mkt_campaigns').select('id, name, external_id').eq('client_id', clientId), 'campaigns')
-  const ads = await list<{ id: string; name: string; external_id: string | null; campaign_id: string }>(db.from('mkt_ads').select('id, name, external_id, campaign_id').eq('client_id', clientId), 'ads')
-  const concepts = await conceptIndex(db, clientId)
-  let campaignsCreated = 0
-  let adsCreated = 0
+  const { data: made, error: madeError } = await db.from('mkt_imports').insert({
+    kind: 'performance', client_id: clientId, filename, status: 'applying', content_hash: hash,
+    rows_total: plan.rows.length + plan.errors.length, rows_ok: plan.rows.length, rows_error: plan.errors.length, errors: plan.errors.slice(0, 200),
+  }).select('id').single()
+  if ((madeError as { code?: string } | null)?.code === '23505') {
+    // The same file arrived twice at once; the other one is applying it.
+    const other = await findDuplicate(db, clientId, hash)
+    if (other) return duplicate(other)
+  }
+  const imported = (await must(Promise.resolve({ data: made, error: madeError }), 'import')) as { id: string }
 
-  for (const row of plan.rows) {
-    // A row that names an ad and no campaign belongs to the campaign that ad is already in, or to one holding
-    // campaign for such rows. Without this every such row made a campaign of its own, and a second run doubled the figures.
-    const orphan = !row.campaign && !row.campaignId
-    const knownAd = orphan ? ads.find((a) => (row.adId && a.external_id === row.adId) || (!row.adId && a.name === row.ad)) : undefined
-    const campaignName = row.campaign ?? (orphan ? 'Imported campaign' : null)
-    let campaign = (knownAd ? campaigns.find((c) => c.id === knownAd.campaign_id) : undefined)
-      ?? campaigns.find((c) => (row.campaignId && c.external_id === row.campaignId) || (!row.campaignId && campaignName && c.name === campaignName))
-      ?? (row.campaignId ? campaigns.find((c) => !c.external_id && c.name === row.campaign) : undefined)
-    if (!campaign) {
-      campaign = (await must(db.from('mkt_campaigns').insert({
-        client_id: clientId, name: campaignName ?? row.campaignId!, external_id: row.campaignId, data_source: 'import', import_id: imported.id, status: 'live',
-      }).select('id, name, external_id').single(), 'campaign')) as unknown as typeof campaigns[number]
-      campaigns.push(campaign)
-      campaignsCreated++
-    } else if (row.campaignId && !campaign.external_id) {
-      await must(db.from('mkt_campaigns').update({ external_id: row.campaignId }).eq('id', campaign.id).select(), 'campaign id')
-      campaign.external_id = row.campaignId
-    }
+  const createdAds: string[] = []
+  const createdCampaigns: string[] = []
+  const resolved: Record<string, unknown>[] = []
+  try {
+    const campaigns = await list<{ id: string; name: string; external_id: string | null }>(db.from('mkt_campaigns').select('id, name, external_id').eq('client_id', clientId), 'campaigns')
+    const ads = await list<{ id: string; name: string; external_id: string | null; campaign_id: string }>(db.from('mkt_ads').select('id, name, external_id, campaign_id').eq('client_id', clientId), 'ads')
+    const concepts = await conceptIndex(db, clientId)
 
-    let adId: string | null = null
-    if (row.ad || row.adId) {
-      let ad = ads.find((a) => (row.adId && a.external_id === row.adId) || (!row.adId && a.name === row.ad && a.campaign_id === campaign!.id))
-        ?? (row.adId ? ads.find((a) => !a.external_id && a.name === row.ad && a.campaign_id === campaign!.id) : undefined)
-      if (!ad) {
-        const match = row.ad ? concepts(row.ad) : null
-        ad = (await must(db.from('mkt_ads').insert({
-          client_id: clientId, campaign_id: campaign.id, adset_name: row.adset, name: row.ad ?? row.adId!, external_id: row.adId,
-          concept_id: match?.conceptId ?? null, angle_id: match?.angleId ?? null, hook_id: match?.hookId ?? null,
-          // The file shows it was served on this day; that is all it shows.
-          publication_status: 'unknown', delivery_status: 'unknown', status_source: 'import', import_id: imported.id,
-        }).select('id, name, external_id, campaign_id').single(), 'ad')) as unknown as typeof ads[number]
-        ads.push(ad)
-        adsCreated++
-      } else if (row.adId && !ad.external_id) {
-        await must(db.from('mkt_ads').update({ external_id: row.adId }).eq('id', ad.id).select(), 'ad id')
-        ad.external_id = row.adId
+    for (const row of plan.rows) {
+      // A row that names an ad and no campaign belongs to the campaign that ad is already in, or to one holding
+      // campaign for such rows. Without this every such row made a campaign of its own, and a second run doubled the figures.
+      const orphan = !row.campaign && !row.campaignId
+      const knownAd = orphan ? ads.find((a) => (row.adId && a.external_id === row.adId) || (!row.adId && a.name === row.ad)) : undefined
+      const campaignName = row.campaign ?? (orphan ? 'Imported campaign' : null)
+      let campaign = (knownAd ? campaigns.find((c) => c.id === knownAd.campaign_id) : undefined)
+        ?? campaigns.find((c) => (row.campaignId && c.external_id === row.campaignId) || (!row.campaignId && campaignName && c.name === campaignName))
+        ?? (row.campaignId ? campaigns.find((c) => !c.external_id && c.name === row.campaign) : undefined)
+      if (!campaign) {
+        // It was running at the platform before we saw it: externally live, approved by nobody here. What the
+        // platform calls its state is not in a performance export, so it is recorded as unknown.
+        const made = await insertOrFind<typeof campaigns[number]>(db, 'mkt_campaigns', {
+          client_id: clientId, name: campaignName ?? row.campaignId!, external_id: row.campaignId, data_source: 'import', import_id: imported.id,
+          origin: 'external', status: 'published', external_status: 'unknown',
+        }, 'id, name, external_id', () => db.from('mkt_campaigns').select('id, name, external_id').eq('client_id', clientId).eq('platform', 'meta').eq('external_id', row.campaignId ?? '').maybeSingle())
+        campaign = made.row
+        campaigns.push(campaign)
+        if (made.created) {
+          createdCampaigns.push(campaign.id)
+          counts.campaignsCreated++
+        }
+      } else if (row.campaignId && !campaign.external_id) {
+        await must(db.from('mkt_campaigns').update({ external_id: row.campaignId }).eq('id', campaign.id).select(), 'campaign id')
+        campaign.external_id = row.campaignId
       }
-      adId = ad.id
-    }
 
-    const figures = {
-      client_id: clientId, campaign_id: campaign.id, ad_id: adId, day: row.day, spend: row.spend, impressions: row.impressions, reach: row.reach,
-      clicks: row.clicks, landing_views: row.landingViews, platform_leads: row.platformLeads, source: 'import', import_id: imported.id,
+      let adId: string | null = null
+      if (row.ad || row.adId) {
+        let ad = ads.find((a) => (row.adId && a.external_id === row.adId) || (!row.adId && a.name === row.ad && a.campaign_id === campaign!.id))
+          ?? (row.adId ? ads.find((a) => !a.external_id && a.name === row.ad && a.campaign_id === campaign!.id) : undefined)
+        if (!ad) {
+          const match = row.ad ? concepts(row.ad) : null
+          const made = await insertOrFind<typeof ads[number]>(db, 'mkt_ads', {
+            client_id: clientId, campaign_id: campaign.id, adset_name: row.adset, name: row.ad ?? row.adId!, external_id: row.adId,
+            concept_id: match?.conceptId ?? null, angle_id: match?.angleId ?? null, hook_id: match?.hookId ?? null,
+            // The file shows it was served on this day; that is all it shows.
+            publication_status: 'unknown', delivery_status: 'unknown', status_source: 'import', import_id: imported.id,
+          }, 'id, name, external_id, campaign_id', () => db.from('mkt_ads').select('id, name, external_id, campaign_id').eq('client_id', clientId).eq('external_id', row.adId ?? '').maybeSingle())
+          ad = made.row
+          ads.push(ad)
+          if (made.created) {
+            createdAds.push(ad.id)
+            counts.adsCreated++
+          }
+        } else if (row.adId && !ad.external_id) {
+          await must(db.from('mkt_ads').update({ external_id: row.adId }).eq('id', ad.id).select(), 'ad id')
+          ad.external_id = row.adId
+        }
+        adId = ad.id
+      }
+
+      resolved.push({
+        campaign_id: campaign.id, ad_id: adId, day: row.day, spend: row.spend, impressions: row.impressions, reach: row.reach,
+        clicks: row.clicks, landing_views: row.landingViews, platform_leads: row.platformLeads,
+      })
     }
-    let existing = db.from('mkt_performance').select('id').eq('day', row.day)
-    existing = adId ? existing.eq('ad_id', adId) : existing.eq('campaign_id', campaign.id).is('ad_id', null)
-    const had = (await must(existing.maybeSingle(), 'existing figure')) as { id: string } | null
-    if (had) await must(db.from('mkt_performance').update(figures).eq('id', had.id).select(), 'figure')
-    else await must(db.from('mkt_performance').insert(figures), 'figure')
+  } catch (error) {
+    // Nothing has been written to the figures yet. Say so on the import, and take back what was made for it.
+    await failImport(db, imported.id, error instanceof Error ? error.message : 'the records could not be created', createdAds, createdCampaigns)
+    throw error
   }
 
+  const applied = await db.rpc('mkt_apply_performance_import', { p_import: imported.id, p_rows: resolved })
+  if (applied.error) {
+    await failImport(db, imported.id, applied.error.message ?? 'the figures could not be written', createdAds, createdCampaigns)
+    await must(Promise.resolve(applied), 'apply import')
+  }
+  const [result] = (applied.data ?? []) as { inserted: number; updated: number; unchanged: number; status: string; error: string | null }[]
+  if (result?.status !== 'done') {
+    await log(db, 'performance.import_failed', { type: 'import', id: imported.id, clientId }, { rows: plan.rows.length })
+    throw new MarketingError(`Nothing was imported: ${result?.error ?? 'the figures could not be written'}. The import is recorded as failed, and no figure on file was changed.`)
+  }
+  Object.assign(counts, { inserted: Number(result.inserted), updated: Number(result.updated), unchanged: Number(result.unchanged) })
+
   await markDelivery(db, clientId)
-  await log(db, 'performance.imported', { type: 'import', id: imported.id, clientId }, { rows: plan.rows.length, errors: plan.errors.length, campaignsCreated, adsCreated })
-  return { importId: imported.id, campaignsCreated, adsCreated, rows: plan.rows.length, errors: plan.errors.length }
+  await log(db, 'performance.imported', { type: 'import', id: imported.id, clientId }, {
+    rows: plan.rows.length, errors: plan.errors.length, campaignsCreated: counts.campaignsCreated, adsCreated: counts.adsCreated,
+    inserted: counts.inserted, updated: counts.updated, unchanged: counts.unchanged,
+  })
+  return { ...counts, importId: imported.id, duplicateOf: null }
+}
+
+/** An import that stopped before its figures were written: recorded as failed, its new records removed unless something uses them. */
+async function failImport(db: Db, importId: string, message: string, ads: string[], campaigns: string[]): Promise<void> {
+  await db.from('mkt_imports').update({ status: 'failed', error: message.replace(/^marketing:\s*/, '').slice(0, 500), finished_at: new Date().toISOString() }).eq('id', importId).eq('status', 'applying')
+  if (ads.length) {
+    const used = new Set((await list<{ ad_id: string }>(db.from('mkt_performance').select('ad_id').in('ad_id', ads), 'figures')).map((r) => r.ad_id))
+    const free = ads.filter((id) => !used.has(id))
+    if (free.length) await db.from('mkt_ads').delete().in('id', free).eq('import_id', importId)
+  }
+  if (campaigns.length) {
+    const [withAds, withFigures] = await Promise.all([
+      list<{ campaign_id: string }>(db.from('mkt_ads').select('campaign_id').in('campaign_id', campaigns), 'ads'),
+      list<{ campaign_id: string }>(db.from('mkt_performance').select('campaign_id').in('campaign_id', campaigns), 'figures'),
+    ])
+    const used = new Set([...withAds, ...withFigures].map((r) => r.campaign_id))
+    const free = campaigns.filter((id) => !used.has(id))
+    if (free.length) await db.from('mkt_campaigns').delete().in('id', free).eq('import_id', importId)
+  }
+  await log(db, 'performance.import_failed', { type: 'import', id: importId })
 }
 
 /** Match an ad's name to a concept through the naming convention. Returns null rather than guess. */
-async function conceptIndex(db: Db, clientId: string): Promise<(name: string) => { conceptId: string; angleId: string | null; hookId: string | null } | null> {
+export async function conceptIndex(db: Db, clientId: string): Promise<(name: string) => { conceptId: string; angleId: string | null; hookId: string | null } | null> {
   const cts = await list<ClientTreatment>(db.from('mkt_client_treatments').select('*').eq('client_id', clientId), 'client treatments')
   const playbookIds = cts.map((c) => c.playbook_id).filter((x): x is string => Boolean(x))
   if (!playbookIds.length) return () => null
@@ -773,41 +877,25 @@ export async function markDelivery(db: Db, clientId: string, today = new Date().
   }
 }
 
-/** Undo an import: its figures go, and the campaigns and ads it created go unless something else now depends on them. Days it replaced are not restored. */
-export async function rollbackImport(db: Db, importId: string): Promise<void> {
+/**
+ * Undo an import, in the database and in one transaction (mkt_rollback_import):
+ * every figure it replaced is restored, every figure it added goes, and a
+ * figure a later import, a sync or a person has replaced since is left as it
+ * is. Campaigns, ads and research it created go unless something has come to
+ * depend on them. Rolling back needs the approve permission, or to be the
+ * person who ran the import.
+ */
+export async function rollbackImport(db: Db, importId: string): Promise<{ restored: number; removed: number; kept: number } | null> {
   const row = (await must(db.from('mkt_imports').select('*').eq('id', importId).maybeSingle(), 'import')) as { id: string; status: string; client_id: string | null } | null
-  if (!row || row.status === 'rolled_back') return
-  await must(db.from('mkt_performance').delete().eq('import_id', importId), 'figures')
-  // An ad or campaign this import created goes only if nothing else has come
-  // to depend on it since: figures from a later import or entered by hand, a
-  // concept someone assigned, an experiment. Deleting the ad would take all of
-  // that with it, and none of it was this import's to remove.
-  const ads = await list<{ id: string; concept_id: string | null; asset_id: string | null }>(db.from('mkt_ads').select('id, concept_id, asset_id').eq('import_id', importId), 'ads')
-  if (ads.length) {
-    const ids = ads.map((a) => a.id)
-    const [figures, variants] = await Promise.all([
-      list<{ ad_id: string }>(db.from('mkt_performance').select('ad_id').in('ad_id', ids), 'remaining figures'),
-      list<{ ad_id: string }>(db.from('mkt_experiment_variants').select('ad_id').in('ad_id', ids), 'variants'),
-    ])
-    const kept = new Set([...figures, ...variants].map((r) => r.ad_id))
-    const removable = ads.filter((a) => !kept.has(a.id) && !a.asset_id).map((a) => a.id)
-    if (removable.length) await must(db.from('mkt_ads').delete().in('id', removable), 'ads')
-  }
-  const campaigns = await list<{ id: string }>(db.from('mkt_campaigns').select('id').eq('import_id', importId), 'campaigns')
-  if (campaigns.length) {
-    const ids = campaigns.map((c) => c.id)
-    const [adsLeft, figuresLeft] = await Promise.all([
-      list<{ campaign_id: string }>(db.from('mkt_ads').select('campaign_id').in('campaign_id', ids), 'remaining ads'),
-      list<{ campaign_id: string }>(db.from('mkt_performance').select('campaign_id').in('campaign_id', ids), 'remaining campaign figures'),
-    ])
-    const kept = new Set([...adsLeft, ...figuresLeft].map((r) => r.campaign_id))
-    const removable = ids.filter((id) => !kept.has(id))
-    if (removable.length) await must(db.from('mkt_campaigns').delete().in('id', removable), 'campaigns')
-  }
-  // A research record someone has since reviewed or built a concept from stays.
-  await must(db.from('mkt_research').delete().eq('import_id', importId).eq('status', 'unreviewed'), 'research')
-  await must(db.from('mkt_imports').update({ status: 'rolled_back' }).eq('id', importId).select(), 'import')
-  await log(db, 'import.rolled_back', { type: 'import', id: importId, clientId: row.client_id })
+  if (!row || row.status === 'rolled_back') return null
+  const { data, error } = await db.rpc('mkt_rollback_import', { p_import: importId })
+  if (error?.code === '42501') throw new MarketingError('Rolling back an import needs the approve permission, or to be the person who ran it.')
+  await must(Promise.resolve({ data, error }), 'rollback')
+  const [counts] = (data ?? []) as { restored: number; removed: number; kept: number }[]
+  if (row.client_id) await markDelivery(db, row.client_id)
+  const result = { restored: Number(counts?.restored ?? 0), removed: Number(counts?.removed ?? 0), kept: Number(counts?.kept ?? 0) }
+  await log(db, 'import.rolled_back', { type: 'import', id: importId, clientId: row.client_id }, result)
+  return result
 }
 
 // -------------------------------------------------------------- experiments

@@ -385,9 +385,11 @@ test('the database refuses to approve an asset without confirmed rights, or a pa
   assert.equal((await set(unconfirmed.id, { status: 'in_review' })).error, null)
   // Confirming rights and approving in one step is fine.
   assert.equal((await set(unconfirmed.id, { status: 'approved', rights_confirmed: true })).error, null)
-  // ...and withdrawing the confirmation from an approved asset is not.
-  assert.equal((await set(unconfirmed.id, { rights_confirmed: false })).error?.code, '23514')
-  assert.equal(await status(unconfirmed.id), 'approved')
+  // ...and withdrawing the confirmation from an approved asset does not leave it approved: it is a draft again (0039).
+  assert.equal((await set(unconfirmed.id, { rights_confirmed: false })).error, null)
+  assert.equal(await status(unconfirmed.id), 'draft')
+  // It cannot be approved again until the rights are confirmed again.
+  assert.equal((await set(unconfirmed.id, { status: 'approved' })).error?.code, '23514')
 
   const patient = await make({ rightsConfirmed: true, containsPatient: true })
   for (const ref of [undefined, '', '   ']) {

@@ -1,4 +1,3 @@
-import { PERFORMANCE_FIELDS } from './csv'
 import { FORMATS } from './types'
 
 /**
@@ -17,6 +16,9 @@ import { FORMATS } from './types'
  * same file twice harmless, and what lets a rollback remove only what the
  * import itself brought in.
  */
+
+/** What an import's file input accepts. The server reads the bytes, not the name, and refuses anything else with a reason. */
+export const ACCEPT = '.csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 export type RecordKind = 'campaigns' | 'ads' | 'creatives' | 'research'
 export type ImportKind = 'performance' | RecordKind
@@ -39,6 +41,8 @@ export type Mapping = Partial<Record<string, number>>
 export interface Skip { line: number; message: string; reason: 'invalid' | 'duplicate' | 'on_file' }
 export interface Plan<T> {
   rows: T[]
+  /** The mapping the plan was made with: the one given, or the one guessed from the header. */
+  mapping: Mapping
   skipped: Skip[]
   /** Fields no column is mapped to that the kind cannot do without. Nothing is planned while any is missing. */
   missing: string[]
@@ -159,7 +163,7 @@ export function formatKey(raw: string | null): string | null {
   return Object.keys(FORMATS).find((k) => k === n || normHeader(FORMATS[k].label) === n || FORMATS[k].token.toLowerCase() === n) ?? raw.slice(0, 60)
 }
 
-function reader(table: string[][], mapping: Mapping) {
+function reader(mapping: Mapping) {
   return (cells: string[]) => (key: string): string | null => (mapping[key] === undefined ? null : cells[mapping[key]!]?.trim() || null)
 }
 
@@ -175,7 +179,7 @@ function start(table: string[][], fields: FieldSpec[], mapping: Mapping | undefi
   }
 }
 
-const blank = <T,>(mapped: string[], unmapped: string[], total: number, missing: string[] = []): Plan<T> => ({ rows: [], skipped: [], missing, mapped, unmapped, total })
+const blank = <T,>(s: { mapping: Mapping; mapped: string[]; unmapped: string[] }, total: number, missing: string[] = []): Plan<T> => ({ rows: [], mapping: s.mapping, skipped: [], missing, mapped: s.mapped, unmapped: s.unmapped, total })
 
 // ------------------------------------------------------------ campaigns
 export const CAMPAIGN_FIELDS: FieldSpec[] = [
@@ -200,9 +204,9 @@ export interface ExistingCampaign { id: string; name: string; external_id: strin
 export function planCampaignImport(table: string[][], mapping: Mapping | undefined, existing: ExistingCampaign[]): Plan<CampaignRecord> {
   const s = start(table, CAMPAIGN_FIELDS, mapping)
   const total = Math.max(table.length - 1, 0)
-  if (s.mapping.name === undefined) return blank(s.mapped, s.unmapped, total, ['name'])
-  const plan = blank<CampaignRecord>(s.mapped, s.unmapped, total)
-  const read = reader(table, s.mapping)
+  if (s.mapping.name === undefined) return blank(s, total, ['name'])
+  const plan = blank<CampaignRecord>(s, total)
+  const read = reader(s.mapping)
   const seen = new Map<string, number>()
   table.slice(1).forEach((cells, index) => {
     const line = index + 2
@@ -265,9 +269,9 @@ export function planAdImport(table: string[][], mapping: Mapping | undefined, ex
     ...(s.mapping.ad === undefined && s.mapping.ad_id === undefined ? ['ad'] : []),
     ...(s.mapping.campaign === undefined && s.mapping.campaign_id === undefined ? ['campaign'] : []),
   ]
-  if (missing.length) return { ...blank(s.mapped, s.unmapped, total, missing), newCampaigns: 0 }
-  const plan = blank<AdRecord>(s.mapped, s.unmapped, total)
-  const read = reader(table, s.mapping)
+  if (missing.length) return { ...blank(s, total, missing), newCampaigns: 0 }
+  const plan = blank<AdRecord>(s, total)
+  const read = reader(s.mapping)
   const seen = new Map<string, number>()
   const creating = new Set<string>()
   table.slice(1).forEach((cells, index) => {
@@ -284,7 +288,9 @@ export function planAdImport(table: string[][], mapping: Mapping | undefined, ex
     const key = externalId ? `id:${externalId}` : `${campaignKey}|${name!.toLowerCase()}`
     if (seen.has(key)) return skip(`Repeats line ${seen.get(key)} (same ${externalId ? 'ad id' : 'campaign and ad name'}); the first one is kept`, 'duplicate')
     seen.set(key, line)
-    const onFile = existing.campaigns.find((c) => (campaignId && c.external_id === campaignId) || (!campaignId && c.name.toLowerCase() === campaign!.toLowerCase()))
+    const sameName = (c: ExistingCampaign) => Boolean(campaign) && c.name.toLowerCase() === campaign!.toLowerCase()
+    const onFile = existing.campaigns.find((c) => (campaignId && c.external_id === campaignId) || (!campaignId && sameName(c)))
+      ?? (campaignId ? existing.campaigns.find((c) => !c.external_id && sameName(c)) : undefined)
     const known = existing.ads.find((a) => (externalId && a.external_id === externalId) || (!externalId && onFile && a.campaign_id === onFile.id && a.name.toLowerCase() === name!.toLowerCase()))
     if (known) return skip(`Already on file as "${known.name}"; an import does not change an ad that exists`, 'on_file')
     if (!onFile) creating.add(campaignKey)
@@ -341,9 +347,9 @@ const creativeKey = (r: { clientId: string | null; title: string; externalUrl: s
 export function planCreativeImport(table: string[][], mapping: Mapping | undefined, ctx: CreativeContext): Plan<CreativeRecord> & { needsClassification: number } {
   const s = start(table, CREATIVE_FIELDS, mapping)
   const total = Math.max(table.length - 1, 0)
-  if (s.mapping.title === undefined) return { ...blank(s.mapped, s.unmapped, total, ['title']), needsClassification: 0 }
-  const plan = blank<CreativeRecord>(s.mapped, s.unmapped, total)
-  const read = reader(table, s.mapping)
+  if (s.mapping.title === undefined) return { ...blank(s, total, ['title']), needsClassification: 0 }
+  const plan = blank<CreativeRecord>(s, total)
+  const read = reader(s.mapping)
   const seen = new Map<string, number>()
   const onFile = new Set(ctx.existing.map((e) => creativeKey({ clientId: e.client_id, title: e.title, externalUrl: e.external_url, provider: e.provider, externalJobId: e.external_job_id })))
   table.slice(1).forEach((cells, index) => {
@@ -451,9 +457,9 @@ export function planResearchImport(
   saved: Set<string> = new Set(),
 ): Plan<ResearchRow> {
   const s = start(table, RESEARCH_FIELDS, mapping)
-  const plan = blank<ResearchRow>(s.mapped, s.unmapped, Math.max(table.length - 1, 0), s.mapped.length ? [] : ['any recognised column'])
+  const plan = blank<ResearchRow>(s, Math.max(table.length - 1, 0), s.mapped.length ? [] : ['any recognised column'])
   if (plan.missing.length) return plan
-  const read = reader(table, s.mapping)
+  const read = reader(s.mapping)
   const seen = new Map<string, number>()
 
   table.slice(1).forEach((cells, index) => {
@@ -563,10 +569,5 @@ export const KIND_TITLES: Record<ImportKind, string> = {
 
 /** The header and example rows of a template, for every kind including performance. */
 export function templateRows(kind: ImportKind): (string | number)[][] {
-  if (kind === 'performance') {
-    // Same order as PERFORMANCE_FIELDS, written the way Ads Manager writes them.
-    void PERFORMANCE_FIELDS
-    return PERFORMANCE_TEMPLATE
-  }
-  return SPECS[kind].example
+  return kind === 'performance' ? PERFORMANCE_TEMPLATE : SPECS[kind].example
 }

@@ -4,6 +4,7 @@ import { getMarketingContext } from '@/lib/marketing/access'
 import { run, text } from '@/lib/marketing/actions'
 import { PERFORMANCE_FIELDS, guessMapping, parseCsv, planPerformanceImport, type PerformanceField } from '@/lib/marketing/csv'
 import { MarketingError, importPerformance, must, rollbackImport } from '@/lib/marketing/service'
+import { tableFromForm } from '@/lib/marketing/upload'
 import { UUID } from '../plan'
 import { MAX_IMPORT_BYTES, type ImportPreview } from './types'
 
@@ -29,17 +30,10 @@ function mappingFrom(form: FormData, header: string[], prefix = 'map_'): Partial
   return mapping
 }
 
+// A CSV or an XLSX workbook. A workbook is read once here and carried on as CSV text, so the rest of the flow is the same for both.
 async function readCsv(form: FormData): Promise<{ csv: string; filename: string }> {
-  const file = form.get('file')
-  if (file instanceof File && file.size > 0) {
-    if (file.size > MAX_IMPORT_BYTES) throw new MarketingError('That file is larger than 5 MB. Export a shorter date range, or fewer columns.')
-    if (!/\.(csv|txt)$/i.test(file.name) && !/csv|text\/plain/.test(file.type)) throw new MarketingError('Choose a CSV file. In Ads Manager: Export, then "Export table data" as .csv.')
-    return { csv: await file.text(), filename: file.name.slice(0, 200) }
-  }
-  const csv = String(form.get('csv') ?? '')
-  if (!csv.trim()) throw new MarketingError('Choose a CSV file to read.')
-  if (csv.length > MAX_IMPORT_BYTES) throw new MarketingError('That file is larger than 5 MB.')
-  return { csv, filename: text(form, 'filename').slice(0, 200) || 'performance.csv' }
+  const { csv, filename } = await tableFromForm(form, { fallbackName: 'performance.csv', maxBytes: MAX_IMPORT_BYTES })
+  return { csv, filename }
 }
 
 const EMPTY: Omit<ImportPreview, 'clientId' | 'filename' | 'csv'> = {
@@ -101,20 +95,28 @@ export async function confirmImport(form: FormData) {
     if (plan.missing.length) throw new MarketingError(`Nothing was imported: no column is mapped to ${plan.missing.join(', ')}.`)
     if (!plan.rows.length) throw new MarketingError('Nothing was imported: no row in the file could be read.')
     const result = await importPerformance(db, client.id, plan, filename)
+    const s = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+    if (result.duplicateOf) {
+      return { to: `${BACK}?client=${client.code}#import-${result.duplicateOf}`, ok: `This file is a duplicate of an import already on file for ${client.code}. Nothing was written.` }
+    }
     return {
       to: `${BACK}?client=${client.code}`,
-      ok: `Imported ${result.rows} row${result.rows === 1 ? '' : 's'}: ${result.campaignsCreated} new campaign${result.campaignsCreated === 1 ? '' : 's'}, ${result.adsCreated} new ad${result.adsCreated === 1 ? '' : 's'}, ${result.errors} row${result.errors === 1 ? '' : 's'} skipped. It can be rolled back below.`,
+      ok: `Imported ${s(result.rows, 'row')}: ${result.inserted} new day${result.inserted === 1 ? '' : 's'}, ${result.updated} replaced, ${result.unchanged} unchanged; ${s(result.campaignsCreated, 'new campaign')}, ${s(result.adsCreated, 'new ad')}, ${s(result.errors, 'row')} skipped. What it replaced is kept: rolling it back restores it.`,
     }
   })
 }
 
 export async function rollbackPerformanceImport(form: FormData) {
+  // 'write' to reach the action at all; the database decides the rest (the approve permission, or having run the import).
   await run(text(form, 'back').startsWith(BACK) ? text(form, 'back') : BACK, 'write', async ({ db }) => {
     const id = text(form, 'id')
     const row = (await must(db.from('mkt_imports').select('id, kind, status').eq('id', id).maybeSingle(), 'import')) as { id: string; kind: string; status: string } | null
     if (!row || row.kind !== 'performance') throw new MarketingError('That import does not exist.')
     if (row.status === 'rolled_back') throw new MarketingError('That import was already rolled back.')
-    await rollbackImport(db, id)
-    return { ok: 'Rolled back: its figures, and the campaigns and ads it created, are gone. Days it replaced are not restored to what they were before; re-import the earlier file if they are needed.' }
+    const result = await rollbackImport(db, id)
+    const restored = result?.restored ?? 0
+    const removed = result?.removed ?? 0
+    const kept = result?.kept ?? 0
+    return { ok: `Rolled back: ${restored} day${restored === 1 ? '' : 's'} restored to what was there before, ${removed} removed${kept ? `, ${kept} left as they are because a later import, a sync or a person has replaced them since` : ''}. Campaigns and ads it created are gone unless something now uses them.` }
   })
 }

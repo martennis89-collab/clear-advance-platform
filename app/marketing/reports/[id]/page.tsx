@@ -84,13 +84,14 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
         actions={
           <>
             <Link href={`${href}?print=1`} className={BUTTON}>Print view</Link>
+            {content?.scope === 'client' ? <a href={`${href}/pdf`} className={BUTTON}>{report.status === 'approved' ? 'Download PDF' : 'Download PDF (draft)'}</a> : null}
             <a href={`${href}/export`} className={BUTTON}>Export figures (CSV)</a>
           </>
         }
       />
       <Notice error={q.error} ok={q.ok} />
 
-      <Panel title="Workflow" note="Nothing on this page sends the report anywhere. Once approved, print it to PDF or export the figures and send it yourself.">
+      <Panel title="Workflow" note="Nothing on this page sends the report anywhere. Once approved, download the PDF or export the figures and send it yourself.">
         <div className="flex flex-col gap-2">
           <div className="flex flex-wrap items-center gap-2">
             {can('write') && report.status === 'draft' ? step('review', 'Send for review', true) : null}
@@ -107,7 +108,7 @@ export default async function ReportPage({ params, searchParams }: { params: Pro
           <ul className="flex flex-col gap-1 text-xs leading-5 text-[var(--color-muted)]">
             <li>The figures are a snapshot taken {content ? fmtWhen(content.generated_at) : 'never'}. They do not change when the data does; a draft can be refreshed, an approved report cannot.</li>
             <li>Editing the commentary of an approved report returns it to draft, so what is approved is always what was read.</li>
-            <li>PDF is produced by the browser&apos;s print dialog from the print view; this application does not generate or store a PDF file.</li>
+            <li>The PDF is drawn by this application from the frozen figures and the commentary above, never the internal notes; it is produced when downloaded and not stored. Until the report is approved, every page says &ldquo;DRAFT - not approved&rdquo;.</li>
             {!can('approve') && report.status === 'in_review' ? <li>Approving needs the approve permission.</li> : null}
           </ul>
         </div>

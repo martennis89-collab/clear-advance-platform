@@ -1,6 +1,6 @@
 import { peopleNames } from '@/lib/marketing/people'
 import { list, type Db } from '@/lib/marketing/service'
-import type { Campaign } from '@/lib/marketing/types'
+import { CAMPAIGN_STATUSES, type Campaign } from '@/lib/marketing/types'
 
 /**
  * What a campaign plan is made of. Kept out of actions.ts because a
@@ -10,7 +10,11 @@ import type { Campaign } from '@/lib/marketing/types'
 
 export const PLATFORMS: [string, string][] = [['meta', 'Meta'], ['google', 'Google'], ['tiktok', 'TikTok'], ['other', 'Other']]
 
-export const CAMPAIGN_STATUSES = ['planned', 'in_review', 'approved', 'live', 'paused', 'ended', 'archived'] as const
+// The workflow vocabulary lives with the Campaign type; it is re-exported here for the pages that import it from the plan.
+export { CAMPAIGN_STATUSES }
+
+/** Recorded from the platform and not taken into our approval workflow: externally live, not internally approved. */
+export const isExternal = (c: Pick<Campaign, 'origin' | 'adopted_at'>): boolean => c.origin === 'external' && !c.adopted_at
 
 /** Every item is a question a person answers by looking, not something this application can check. */
 export const CHECKLIST: [string, string][] = [

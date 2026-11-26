@@ -9,7 +9,8 @@ import { hrefFor } from '@/lib/marketing/links'
 import { list, must } from '@/lib/marketing/service'
 import { FORMATS, type Angle, type Asset, type Brief, type Client, type ClientTreatment, type Concept, type Hook, type Offer, type Treatment } from '@/lib/marketing/types'
 import { ASSET_SOURCES } from '../../library/rules'
-import { approveBrief, archiveBrief, commentOnBrief, returnBriefToDraft, saveBriefAction, sendBriefForReview } from '../actions'
+import { approveBrief, archiveBrief, checkHiggsfieldJob, commentOnBrief, generateWithHiggsfield, returnBriefToDraft, saveBriefAction, sendBriefForReview } from '../actions'
+import { generationProviderFromEnv, type GenerationJobRow } from '@/lib/marketing/integrations/higgsfield'
 import { Comments, namesOf, type CommentRow } from '../people'
 
 export const dynamic = 'force-dynamic'
@@ -46,6 +47,15 @@ export default async function BriefPage({ params, searchParams }: { params: Prom
     list<CommentRow>(db.from('mkt_comments').select('id, body, author_id, created_at').eq('entity_type', 'brief').eq('entity_id', brief.id).order('created_at'), 'comments'),
   ])
   const treatment = await one<Treatment>('mkt_treatments', ct?.treatment_id ?? null)
+  // Generation through the Higgsfield API, when configured. Only whether it is configured is read here; no credential reaches the page.
+  const higgsfield = generationProviderFromEnv()
+  const generationReady = Boolean(higgsfield.provider)
+  const videoBrief = ['video_9x16', 'doctor_video', 'ugc_video', 'animated_type', 'clinic_footage'].includes(brief.format)
+  const { data: jobData } = await db.from('mkt_generation_jobs').select('*').eq('brief_id', brief.id).order('created_at', { ascending: false }).limit(10)
+  const jobs = (jobData ?? []) as GenerationJobRow[]
+  // The playbook's human sign-offs, recorded on the review queue; the brief says when they are missing because its copy comes from that playbook.
+  const playbookSections = ((ct?.playbook_id ? await one<{ sections: Record<string, string> }>('mkt_playbooks', ct.playbook_id) : null)?.sections ?? {}) as Record<string, string>
+  const held = brief.content.held === 'yes'
   const nameOf = await namesOf(db, [brief.created_by, brief.approved_by, ...versions.map((v) => v.created_by), ...comments.map((c) => c.author_id)], session.id)
 
   const here = `/marketing/studio/${brief.id}`
@@ -85,6 +95,15 @@ export default async function BriefPage({ params, searchParams }: { params: Prom
         }
       />
       <Notice error={q.error} ok={q.ok} />
+      {held ? (
+        <p role="alert" className="rounded border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-900">
+          This brief was written while its concept was held for this client{(brief.content.prohibited_claims ?? '').startsWith('HELD:') ? `: ${(brief.content.prohibited_claims ?? '').split('\n')[0].slice(6)}` : '.'} It cannot be approved until the fact is verified on the client&apos;s Profile tab or a person decides applicability, with a reason, on the client&apos;s Matrix tab.
+        </p>
+      ) : null}
+      <p className="flex flex-wrap gap-2 text-xs">
+        {playbookSections._language_reviewed_by ? <Tag tone="good">Bulgarian copy read by {playbookSections._language_reviewed_by}{playbookSections._language_reviewed_on ? `, ${fmtDate(playbookSections._language_reviewed_on)}` : ''}</Tag> : <Tag tone="wait">Bulgarian copy: not yet reviewed by a native speaker</Tag>}
+        {playbookSections._clinical_reviewed_by ? <Tag tone="good">Clinical review by {playbookSections._clinical_reviewed_by}{playbookSections._clinical_reviewed_on ? `, ${fmtDate(playbookSections._clinical_reviewed_on)}` : ''}</Tag> : <Tag tone="wait">Clinical review: not recorded</Tag>}
+      </p>
 
       <Panel>
         <dl className={GRID4}>
@@ -210,8 +229,48 @@ export default async function BriefPage({ params, searchParams }: { params: Prom
         <p className="mt-2 text-xs text-[var(--color-muted)]">The downloads contain the brief followed by this prompt.</p>
       </Panel>
 
-      <Panel id="higgsfield" title="Produce it in Higgsfield" note="Higgsfield is not connected through an API in this application; this is the manual workflow.">
+      <Panel id="higgsfield" title="Produce it in Higgsfield" note={generationReady ? 'Generate through the Higgsfield API, or use the manual workflow.' : 'Higgsfield generation through the API is not configured; this is the manual workflow.'}>
         <div className="flex flex-col gap-4">
+          {generationReady ? (
+            <div className="flex flex-col gap-3 rounded border border-[var(--color-line)] p-3">
+              <h3 className="text-sm font-medium">Generate with Higgsfield</h3>
+              {videoBrief ? (
+                <p className="text-sm text-[var(--color-muted)]">This brief is for video. Video generation through the API is not offered; use the manual workflow below.</p>
+              ) : can('write') && brief.status !== 'archived' ? (
+                <form action={generateWithHiggsfield} className="flex flex-wrap items-center gap-2">
+                  <input type="hidden" name="id" value={brief.id} />
+                  <button type="submit" className={BUTTON_PRIMARY}>Generate with Higgsfield</button>
+                  <span className="text-xs text-[var(--color-muted)]">Sends the production prompt above. Each request spends credits on the Higgsfield API account. The result arrives as a draft for review.</span>
+                </form>
+              ) : null}
+              {jobs.length ? (
+                <div className={TABLE_WRAP}>
+                  <table className={TABLE}>
+                    <thead><tr><th className={TH}>Requested</th><th className={TH}>Model</th><th className={TH}>Status</th><th className={TH}>Result</th></tr></thead>
+                    <tbody>
+                      {jobs.map((j) => (
+                        <tr key={j.id}>
+                          <td className={`${TD} whitespace-nowrap`}>{fmtWhen(j.created_at)}</td>
+                          <td className={TD}><span className={`${CODE} break-all`}>{j.model}</span></td>
+                          <td className={TD}><Tag tone={j.status === 'succeeded' ? 'good' : j.status === 'failed' || j.status === 'cancelled' ? 'stop' : 'wait'}>{j.status}</Tag>{j.error ? <div className="mt-1 text-xs text-[var(--color-muted)]">{j.error}</div> : null}</td>
+                          <td className={TD}>
+                            {j.asset_id ? <Link href={hrefFor('asset', j.asset_id)} className={LINK}>Open the draft asset</Link>
+                              : (j.status === 'queued' || j.status === 'running') && j.external_job_id && can('write') ? (
+                                <form action={checkHiggsfieldJob}>
+                                  <input type="hidden" name="id" value={brief.id} />
+                                  <input type="hidden" name="job_id" value={j.id} />
+                                  <button type="submit" className={BUTTON_SMALL}>Check status</button>
+                                </form>
+                              ) : '—'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : <p className="text-xs text-[var(--color-muted)]">No generation has been requested from this brief yet.</p>}
+            </div>
+          ) : null}
           {client?.higgsfield_project_url ? (
             <p><a href={client.higgsfield_project_url} target="_blank" rel="noopener noreferrer" className={BUTTON}>Open the client&apos;s Higgsfield project</a></p>
           ) : (

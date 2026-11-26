@@ -10,10 +10,11 @@ import { loadClientPerformance, resolvePeriod, type AdLine } from '@/lib/marketi
 import { DEFINITIONS, fmtCount, fmtMoney, fmtRate, maturityNote } from '@/lib/marketing/metrics'
 import { adSetName, campaignName } from '@/lib/marketing/naming'
 import { getSettings, list, must } from '@/lib/marketing/service'
+import { CAMPAIGN_DELIVERY_LABELS, campaignDelivery } from '@/lib/marketing/status'
 import type { Ad, Angle, Asset, Campaign, Client, ClientTreatment, Concept, Hook, Treatment } from '@/lib/marketing/types'
 import { PeriodForm } from '../../performance/period-form'
-import { addAd, applyRecommendedName, classifyAd, confirmAdStatus, removeAd, saveChecklist, saveDayFigures, setCampaignStatus, updateCampaign } from '../actions'
-import { CHECKLIST, DEFAULT_STRUCTURE, DELIVERY, PLATFORMS, PUBLICATION, STRUCTURE_FIELDS, UUID, checklistDone, labelOf, staffOptions } from '../plan'
+import { addAd, applyRecommendedName, classifyAd, confirmAdStatus, markCampaignReviewed, removeAd, saveChecklist, saveDayFigures, setCampaignStatus, updateCampaign } from '../actions'
+import { CHECKLIST, DEFAULT_STRUCTURE, DELIVERY, PLATFORMS, PUBLICATION, STRUCTURE_FIELDS, UUID, checklistDone, isExternal, labelOf, staffOptions } from '../plan'
 
 export const dynamic = 'force-dynamic'
 
@@ -77,6 +78,8 @@ export default async function CampaignPage({ params, searchParams }: { params: P
   const recommendedAdSet = treatment ? adSetName(settings.agency_code, client.code, treatment.code, 'BROAD', campaign.geo) : null
   const done = checklistDone(campaign)
   const complete = done === CHECKLIST.length
+  const external = isExternal(campaign)
+  const delivery = campaignDelivery(ads)
   const money = (v: number | null | undefined) => fmtMoney(v, client.currency)
   const here = `/marketing/campaigns/${campaign.id}${period.key === '30' ? '' : `?range=${period.key}${period.key === 'custom' ? `&from=${period.from}&to=${period.to}` : ''}`}`
   const selectable = assets.filter((a) => a.status === 'approved' || a.status === 'ready')
@@ -110,6 +113,7 @@ export default async function CampaignPage({ params, searchParams }: { params: P
         lead={
           <span className="flex flex-wrap items-center gap-1.5">
             <StatusTag status={campaign.status} /> <SourceTag source={campaign.data_source} />
+            {external ? <Tag tone="wait">Externally live, not internally approved</Tag> : null}
             <span>{labelOf(PLATFORMS, campaign.platform)} · {campaign.objective}{treatment ? ` · ${treatment.name}` : ''}</span>
           </span>
         }
@@ -117,24 +121,58 @@ export default async function CampaignPage({ params, searchParams }: { params: P
       />
       <Notice error={q.error} ok={q.ok} />
 
+      {external ? (
+        <Caveat>
+          <strong>Externally live &mdash; not internally approved.</strong> This campaign was already running at the platform when {campaign.data_source === 'sync' ? 'a sync' : 'an import'} first recorded it. Nobody here approved it, and it is never shown as approved. A person can record that they have reviewed it, pause or archive our record of it, or adopt it into the workflow, after which it is published again only once an approver approves it.
+          {campaign.external_status ? <> The platform last said: <span className={CODE}>{campaign.external_status}</span>.</> : null}
+        </Caveat>
+      ) : null}
+
       <Panel title="Workflow" note="Each step records a decision or a statement by a person. None of them changes anything in Ads Manager.">
         <div className="flex flex-col gap-3">
+          <p className="flex flex-wrap items-center gap-1.5 text-sm">
+            <StatusTag status={campaign.status} />
+            <Tag tone={delivery === 'delivering' ? 'good' : 'quiet'} title="Read from the delivery of this campaign's ads; not a stored status.">{CAMPAIGN_DELIVERY_LABELS[delivery]}</Tag>
+            {campaign.origin === 'external' ? <Tag tone={campaign.review_status === 'reviewed' ? 'info' : 'wait'}>{campaign.review_status === 'reviewed' ? 'Reviewed (not approval)' : 'Not reviewed'}</Tag> : null}
+            {campaign.adopted_at ? <span className="text-xs text-[var(--color-muted)]">Adopted into the workflow {fmtWhen(campaign.adopted_at)}</span> : null}
+          </p>
           <div className="flex flex-wrap items-center gap-2">
-            {can('write') && campaign.status === 'planned' ? step('review', 'Send for review', true) : null}
-            {can('approve') && (campaign.status === 'planned' || campaign.status === 'in_review') && complete ? step('approve', 'Approve plan', campaign.status === 'in_review') : null}
-            {can('write') && (campaign.status === 'approved' || campaign.status === 'paused') ? step('live', campaign.status === 'paused' ? 'Record as live again' : 'Mark live', true) : null}
-            {can('write') && campaign.status === 'live' ? step('pause', 'Record as paused') : null}
-            {can('write') && ['live', 'paused', 'approved'].includes(campaign.status) ? step('end', 'Record as ended') : null}
-            {can('write') && ['in_review', 'approved', 'ended', 'archived'].includes(campaign.status) ? step('reopen', 'Back to planned') : null}
-            {can('write') && campaign.status !== 'archived' ? step('archive', 'Archive') : null}
+            {external ? (
+              <>
+                {can('approve') && campaign.review_status !== 'reviewed' ? (
+                  <form action={markCampaignReviewed}>
+                    <input type="hidden" name="id" value={campaign.id} />
+                    <button type="submit" className={BUTTON}>Mark reviewed</button>
+                  </form>
+                ) : null}
+                {can('write') && campaign.status !== 'archived' ? step('adopt', 'Adopt into workflow', true) : null}
+                {can('write') && campaign.status === 'published' ? step('pause', 'Pause') : null}
+                {can('write') && campaign.status === 'paused' ? step('resume', 'Resume') : null}
+                {can('write') && campaign.status !== 'archived' ? step('archive', 'Archive') : null}
+              </>
+            ) : (
+              <>
+                {can('write') && campaign.status === 'draft' ? step('submit', 'Send for approval', true) : null}
+                {can('approve') && campaign.status === 'awaiting_approval' && complete ? step('approve', 'Approve', true) : null}
+                {can('write') && campaign.status === 'approved' ? step('ready', 'Mark ready', true) : null}
+                {can('write') && campaign.status === 'ready' ? step('publish', 'Record as published', true) : null}
+                {can('write') && campaign.status === 'published' ? step('pause', 'Pause') : null}
+                {can('write') && campaign.status === 'paused' ? step('resume', 'Resume') : null}
+                {can('write') && campaign.status !== 'archived' && campaign.status !== 'draft' ? step('draft', 'Return to draft') : null}
+                {can('write') && campaign.status !== 'archived' ? step('archive', 'Archive') : null}
+                {can('write') && campaign.status === 'archived' ? step('draft', 'Return to draft') : null}
+              </>
+            )}
           </div>
           <ul className="flex flex-col gap-1 text-xs leading-5 text-[var(--color-muted)]">
-            {(campaign.status === 'planned' || campaign.status === 'in_review') && !complete ? (
+            {!external && (campaign.status === 'draft' || campaign.status === 'awaiting_approval') && !complete ? (
               <li>Approval is refused until every item of the <a href="#checklist" className={LINK}>launch checklist</a> is ticked ({done} of {CHECKLIST.length} done).</li>
             ) : null}
-            {(campaign.status === 'planned' || campaign.status === 'in_review') && complete && !can('approve') ? <li>The checklist is complete. Approving the plan needs the approve permission.</li> : null}
-            <li>&ldquo;Mark live&rdquo; records that the team launched this campaign in Ads Manager. This application does not publish, and marking a campaign live here starts nothing.</li>
+            {!external && campaign.status === 'awaiting_approval' && complete && !can('approve') ? <li>The checklist is complete. Approving the plan needs the approve permission.</li> : null}
+            <li>&ldquo;Record as published&rdquo; records that the team published it in Ads Manager; this application does not publish. Pause and Resume likewise record what was done there.</li>
+            <li>Whether the campaign is delivering is read from its ads, not from this status: published is not delivering.</li>
             {campaign.approved_by ? <li>Approved by {personOf.get(campaign.approved_by) ?? 'a member of staff'}.</li> : null}
+            {campaign.reviewed_by ? <li>Reviewed by {personOf.get(campaign.reviewed_by) ?? 'a member of staff'}{campaign.reviewed_at ? `, ${fmtWhen(campaign.reviewed_at)}` : ''}. A review is not approval.</li> : null}
           </ul>
         </div>
       </Panel>

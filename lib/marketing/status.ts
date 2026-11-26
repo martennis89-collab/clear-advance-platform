@@ -197,3 +197,23 @@ export function awarenessCoverage(concepts: { awareness: number[]; active: boole
     active: concepts.filter((c) => c.active && c.awareness.includes(level)).length,
   }))
 }
+
+/**
+ * Whether a campaign is delivering, read from its ads. Not a stored status:
+ * a campaign is "active" only while at least one of its ads was observed
+ * delivering, which a person recording "published" does not make true.
+ */
+export type CampaignDelivery = 'delivering' | 'not_delivering' | 'unknown'
+
+export const CAMPAIGN_DELIVERY_LABELS: Record<CampaignDelivery, string> = {
+  delivering: 'Active delivery',
+  not_delivering: 'Not delivering',
+  unknown: 'Delivery not known',
+}
+
+export function campaignDelivery(ads: Pick<Ad, 'publication_status' | 'delivery_status'>[]): CampaignDelivery {
+  const live = ads.filter((a) => a.publication_status !== 'archived')
+  if (live.some((a) => a.delivery_status === 'delivering')) return 'delivering'
+  if (live.some((a) => a.delivery_status === 'no_delivery' || a.delivery_status === 'stopped')) return 'not_delivering'
+  return 'unknown'
+}

@@ -2,7 +2,7 @@
 
 import { CONTENT } from '@/lib/marketing/content'
 import { integers, many, nullable, run, text } from '@/lib/marketing/actions'
-import { MarketingError, list, log, must, nextShort, publishPlaybook, seedLibrary, type Db } from '@/lib/marketing/service'
+import { MarketingError, applyContentGuards, list, log, must, nextShort, publishPlaybook, seedLibrary, type Db } from '@/lib/marketing/service'
 import { FORMATS, type Angle, type Concept, type ConceptAngle, type Hook, type Playbook, type PlaybookItem, type Treatment } from '@/lib/marketing/types'
 
 /**
@@ -44,8 +44,11 @@ async function treatmentOf(db: Db, playbookId: string): Promise<Treatment> {
 export async function loadLibrary() {
   await run('/marketing/playbooks', 'publish_master', async ({ db }) => {
     const added = await seedLibrary(db, CONTENT)
+    // Restrictions only ever added, never lifted, and no copy touched: see applyContentGuards.
+    const guarded = await applyContentGuards(db, CONTENT)
     const parts = Object.entries(added).filter(([, n]) => n > 0).map(([what, n]) => `${n} ${what}`)
-    return { ok: parts.length ? `Added ${parts.join(', ')}. Nothing that was already there was changed.` : 'The library is up to date: nothing was missing, and nothing was changed.' }
+    const guards = guarded.angles + guarded.concepts ? ` Added required verified facts to ${guarded.angles} existing angle(s) and ${guarded.concepts} concept(s).` : ''
+    return { ok: parts.length ? `Added ${parts.join(', ')}. Nothing that was already there was changed.${guards}` : `The library is up to date: nothing was missing, and no copy was changed.${guards}` }
   })
 }
 
@@ -80,8 +83,9 @@ export async function createPlaybook(form: FormData) {
 export async function saveSections(form: FormData) {
   await run(text(form, 'back'), 'write', async ({ db }) => {
     const playbook = await one<Playbook>(db, 'mkt_playbooks', text(form, 'playbook_id'), 'playbook')
-    const sections: Record<string, string> = {}
-    for (const key of many(form, 'key')) {
+    // Keys starting with "_" are sign-offs a person recorded on the review page. This form does not carry them, and must not drop them.
+    const sections: Record<string, string> = Object.fromEntries(Object.entries(playbook.sections ?? {}).filter(([key]) => key.startsWith('_')))
+    for (const key of many(form, 'key').filter((k) => !k.startsWith('_'))) {
       const body = text(form, `section_${key}`)
       if (body) sections[key] = body
     }

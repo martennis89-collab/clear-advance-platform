@@ -15,6 +15,12 @@ const nextConfig: NextConfig = {
   },
   /* config options here */
   reactCompiler: true,
+  // The report PDF reads its font files with fs at request time, which the
+  // file tracer cannot see; without this they are missing on Vercel and the
+  // route fails. DejaVu Sans is there because the PDF standard fonts have no Cyrillic.
+  outputFileTracingIncludes: {
+    '/marketing/reports/*/pdf': ['./lib/marketing/pdf/fonts/**/*'],
+  },
 };
 
 export default nextConfig;

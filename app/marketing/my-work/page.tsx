@@ -47,7 +47,7 @@ export default async function MyWork({ searchParams }: { searchParams: Promise<{
     list<Task>(db.from('mkt_tasks').select('*').eq('assignee_id', session.id).in('status', OPEN_STATUSES), 'tasks'),
     list<Pick<Brief, 'id' | 'code' | 'title' | 'format' | 'client_id' | 'created_by' | 'updated_at'>>(db.from('mkt_briefs').select('id, code, title, format, client_id, created_by, updated_at').eq('status', 'approved').order('updated_at'), 'briefs'),
     list<Pick<Asset, 'id' | 'title' | 'client_id' | 'updated_at'>>(db.from('mkt_assets').select('id, title, client_id, updated_at').eq('status', 'in_review').order('updated_at'), 'assets'),
-    list<Pick<Campaign, 'id' | 'name' | 'status' | 'launch_date' | 'review_date' | 'client_id'>>(db.from('mkt_campaigns').select('id, name, status, launch_date, review_date, client_id').in('status', ['planned', 'in_review', 'approved', 'live']), 'campaigns'),
+    list<Pick<Campaign, 'id' | 'name' | 'status' | 'launch_date' | 'review_date' | 'client_id'>>(db.from('mkt_campaigns').select('id, name, status, launch_date, review_date, client_id').in('status', ['draft', 'awaiting_approval', 'approved', 'ready', 'published']), 'campaigns'),
     list<Pick<Experiment, 'id' | 'status' | 'review_date' | 'client_id'>>(db.from('mkt_experiments').select('id, status, review_date, client_id').in('status', ['running', 'in_review']), 'experiments'),
     list<{ id: string }>(db.from('mkt_research').select('id').eq('status', 'unreviewed').limit(1000), 'research'),
     list<Opportunity>(db.from('mkt_opportunities').select('*').eq('status', 'open').order('score', { ascending: false }).limit(3), 'opportunities'),
@@ -81,7 +81,7 @@ export default async function MyWork({ searchParams }: { searchParams: Promise<{
   const waiting = briefs.filter((b) => !made.has(b.id))
   const toProduce = waiting.filter((b) => b.created_by === session.id || b.created_by === null)
   const colleagues = waiting.length - toProduce.length
-  const upcoming = campaigns.filter((c) => c.status !== 'live' || (c.launch_date && c.launch_date >= today)).sort((a, b) => (a.launch_date ?? '9999').localeCompare(b.launch_date ?? '9999')).slice(0, 8)
+  const upcoming = campaigns.filter((c) => c.status !== 'published' || (c.launch_date && c.launch_date >= today)).sort((a, b) => (a.launch_date ?? '9999').localeCompare(b.launch_date ?? '9999')).slice(0, 8)
 
   // ------------------------------------------------- per client, from records
   // A concept can sit under several angles and treatments; for one client it is one concept, counted once.
@@ -93,7 +93,7 @@ export default async function MyWork({ searchParams }: { searchParams: Promise<{
     }
     const all = [...cells.values()]
     const reviews = [
-      ...campaigns.filter((c) => c.client_id === client.id && c.status === 'live' && c.review_date).map((c) => c.review_date!),
+      ...campaigns.filter((c) => c.client_id === client.id && c.status === 'published' && c.review_date).map((c) => c.review_date!),
       ...experiments.filter((e) => e.client_id === client.id && e.review_date).map((e) => e.review_date!),
     ].sort()
     return {
@@ -176,7 +176,7 @@ export default async function MyWork({ searchParams }: { searchParams: Promise<{
         </Panel>
       </div>
 
-      <Panel title="Upcoming campaigns" note="Planned, in review or approved, and live ones with a launch date still ahead." actions={<Link href="/marketing/campaigns" className={BUTTON_SMALL}>Campaigns</Link>}>
+      <Panel title="Upcoming campaigns" note="Drafts, those awaiting approval, approved or ready, and published ones with a launch date still ahead." actions={<Link href="/marketing/campaigns" className={BUTTON_SMALL}>Campaigns</Link>}>
         {upcoming.length ? (
           <div className={TABLE_WRAP}>
             <table className={TABLE}>

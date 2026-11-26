@@ -170,15 +170,15 @@ export async function updateAsset(form: FormData) {
     const containsPatient = flag(form, 'contains_patient') || kind === 'patient'
     const externalUrl = asset.storage_path ? asset.external_url : nullable(form, 'external_url')
     if (!asset.storage_path && !externalUrl) throw new MarketingError('An asset without a file needs a link.')
-    await must(db.from('mkt_assets').update({
+    const saved = (await must(db.from('mkt_assets').update({
       title: title.slice(0, 200), kind, format, treatment_id: id(form, 'treatment_id'),
       external_url: externalUrl && !asset.storage_path ? webUrl(externalUrl) : externalUrl,
       provider: nullable(form, 'provider'), model: nullable(form, 'model'), external_job_id: nullable(form, 'external_job_id'),
       rights: nullable(form, 'rights'), rights_confirmed: flag(form, 'rights_confirmed'),
       contains_patient: containsPatient, patient_consent_ref: containsPatient ? nullable(form, 'patient_consent_ref') : null,
-    }).eq('id', asset.id).select('id'), 'asset')
+    }).eq('id', asset.id).select('id, status'), 'asset')) as { status: string }[]
     await log(db, 'asset.edited', { type: 'asset', id: asset.id, clientId: asset.client_id }, { rights_confirmed: flag(form, 'rights_confirmed'), contains_patient: containsPatient })
-    return { ok: 'Details saved.' }
+    return { ok: lostApproval(asset, saved[0]?.status) ?? 'Details saved.' }
   })
 }
 
@@ -205,6 +205,18 @@ function review(form: FormData): { compliance: Record<string, boolean>; review_n
   return { compliance: Object.fromEntries(COMPLIANCE_CHECKLIST.map(([key]) => [key, ticked.has(key)])), review_note: nullable(form, 'review_note') }
 }
 
+/**
+ * The database takes an approval away when something that was approved
+ * changes (0039, app.mkt_asset_integrity). Say so, rather than report the
+ * step as if the approval still stood.
+ */
+function lostApproval(before: Asset, after: string | undefined): string | null {
+  if ((before.status === 'approved' || before.status === 'ready') && after === 'draft') {
+    return 'Saved. Something that was approved changed (the checklist, rights, patient details, kind or format), so this creative is a draft again and needs approval again. The change is in its approval history.'
+  }
+  return null
+}
+
 async function reviewStep(
   form: FormData,
   permission: 'write' | 'approve',
@@ -214,9 +226,10 @@ async function reviewStep(
   await run(`/marketing/library/${assetId ?? ''}#review`, permission, async ({ db, session }) => {
     const asset = await assetOf(db, assetId)
     const r = review(form)
-    const { patch, action, ok, task, keepReview } = step(asset, r, session.id)
+    const { patch, action, ok: done, task, keepReview } = step(asset, r, session.id)
     // An archived asset's checklist is shown locked, so its form posts no boxes; restoring must not read that as "nothing ticked".
-    await must(db.from('mkt_assets').update({ ...(keepReview ? {} : r), ...patch }).eq('id', asset.id).select('id'), 'asset')
+    const saved = (await must(db.from('mkt_assets').update({ ...(keepReview ? {} : r), ...patch }).eq('id', asset.id).select('id, status'), 'asset')) as { status: string }[]
+    const ok = lostApproval(asset, saved[0]?.status) ?? done
     const key = `asset-review:${asset.id}:${asset.version}`
     if (task === 'open') {
       const { error } = await db.from('mkt_tasks').insert({

@@ -3,14 +3,14 @@
 import { amount, date, flag, nullable, run, safeBack, text } from '@/lib/marketing/actions'
 import { campaignName } from '@/lib/marketing/naming'
 import { MarketingError, getSettings, list, log, markDelivery, must, type Db } from '@/lib/marketing/service'
-import type { Ad, Asset, Campaign, Client, ClientTreatment, ConceptAngle, Hook, Treatment } from '@/lib/marketing/types'
+import { CAMPAIGN_STATUS_LABELS, type Ad, type Asset, type Campaign, type Client, type ClientTreatment, type ConceptAngle, type Hook, type Treatment } from '@/lib/marketing/types'
 import { CHECKLIST, DELIVERY, PLATFORMS, PUBLICATION, STRUCTURE_FIELDS, uuidOrNull } from './plan'
 
 /**
  * Campaign plans, the ads that carry creatives, and figures entered by hand.
  *
- * Nothing here talks to Meta. "Mark live" records that a person launched the
- * campaign in Ads Manager; a publication or delivery status is what a person
+ * Nothing here talks to Meta. "Record as published" records that a person
+ * launched the campaign in Ads Manager; a publication or delivery status is what a person
  * saw there. Every action runs as the signed-in member of staff, so row level
  * security and the approval trigger on mkt_campaigns decide what is allowed.
  */
@@ -73,7 +73,7 @@ export async function createCampaign(form: FormData) {
     const name = text(form, 'name') || (await recommendedName(db, client, clientTreatmentId, fields.objective, fields.geo))
     if (!name) throw new MarketingError('Give the campaign a name, or choose a treatment so one can be suggested.')
     const row = (await must(db.from('mkt_campaigns').insert({
-      ...fields, client_id: client.id, client_treatment_id: clientTreatmentId, name, status: 'planned', data_source: 'manual', checklist: {},
+      ...fields, client_id: client.id, client_treatment_id: clientTreatmentId, name, status: 'draft', data_source: 'manual', checklist: {},
     }).select('id').single(), 'campaign')) as { id: string }
     await log(db, 'campaign.planned', { type: 'campaign', id: row.id, clientId: client.id }, { platform: fields.platform, objective: fields.objective })
     return { to: page(row.id), ok: 'Campaign plan created. Nothing has been published.' }
@@ -123,33 +123,59 @@ export async function saveChecklist(form: FormData) {
   })
 }
 
-const TRANSITIONS: Record<string, { from: Campaign['status'][]; to: Campaign['status']; permission: 'write' | 'approve'; ok: string }> = {
-  review: { from: ['planned'], to: 'in_review', permission: 'write', ok: 'Sent for review.' },
-  approve: { from: ['planned', 'in_review'], to: 'approved', permission: 'approve', ok: 'Plan approved. It is not live until someone launches it in Ads Manager and records that here.' },
-  live: { from: ['approved', 'paused'], to: 'live', permission: 'write', ok: 'Recorded as live. This application did not publish anything.' },
-  pause: { from: ['live'], to: 'paused', permission: 'write', ok: 'Recorded as paused.' },
-  end: { from: ['live', 'paused', 'approved'], to: 'ended', permission: 'write', ok: 'Recorded as ended.' },
-  archive: { from: ['planned', 'in_review', 'approved', 'paused', 'ended', 'live'], to: 'archived', permission: 'write', ok: 'Archived.' },
-  reopen: { from: ['in_review', 'approved', 'ended', 'archived'], to: 'planned', permission: 'write', ok: 'Back to planned. It needs approval again.' },
+/**
+ * The steps a person can take. The database (app.mkt_campaign_workflow, 0039)
+ * enforces the same transitions whatever the screen offers: a campaign made
+ * here reaches "published" only through approval by an approver, and one
+ * recorded from the platform is never approved as it is. `scope` says which
+ * kind of campaign a step is for: ours (made here, or adopted), or external.
+ */
+const TRANSITIONS: Record<string, { scope: 'ours' | 'external' | 'both'; from: Campaign['status'][]; to: Campaign['status']; permission: 'write' | 'approve'; ok: string }> = {
+  submit: { scope: 'ours', from: ['draft'], to: 'awaiting_approval', permission: 'write', ok: 'Sent for approval.' },
+  approve: { scope: 'ours', from: ['awaiting_approval'], to: 'approved', permission: 'approve', ok: 'Plan approved. It is not published until the team launches it in Ads Manager and records that here.' },
+  ready: { scope: 'ours', from: ['approved'], to: 'ready', permission: 'write', ok: 'Marked ready to publish.' },
+  publish: { scope: 'ours', from: ['ready'], to: 'published', permission: 'write', ok: 'Recorded as published. This application did not publish anything.' },
+  pause: { scope: 'both', from: ['published'], to: 'paused', permission: 'write', ok: 'Recorded as paused. Nothing was paused at Meta.' },
+  resume: { scope: 'both', from: ['paused'], to: 'published', permission: 'write', ok: 'Recorded as published again. Nothing was changed at Meta.' },
+  archive: { scope: 'both', from: ['draft', 'awaiting_approval', 'approved', 'ready', 'published', 'paused'], to: 'archived', permission: 'write', ok: 'Archived.' },
+  draft: { scope: 'ours', from: ['awaiting_approval', 'approved', 'ready', 'paused', 'archived'], to: 'draft', permission: 'write', ok: 'Back to draft. It needs approval again before it is published.' },
+  adopt: { scope: 'external', from: ['published', 'paused'], to: 'awaiting_approval', permission: 'write', ok: 'Adopted into the workflow and sent for approval. From now on it is recorded as published again only after an approver approves it.' },
 }
+
+const isOurs = (c: Pick<Campaign, 'origin' | 'adopted_at'>) => c.origin === 'internal' || Boolean(c.adopted_at)
 
 export async function setCampaignStatus(form: FormData) {
   const id = text(form, 'id')
   const step = TRANSITIONS[text(form, 'step')]
-  await run(page(id), step?.permission ?? 'write', async ({ db, session }) => {
+  await run(page(id), step?.permission ?? 'write', async ({ db }) => {
     if (!step) throw new MarketingError('Unknown step.')
     const campaign = await campaignOf(db, id)
-    if (!step.from.includes(campaign.status)) throw new MarketingError(`A campaign that is ${campaign.status.replace('_', ' ')} cannot take that step.`)
-    const patch: Record<string, unknown> = { status: step.to, updated_at: new Date().toISOString() }
+    const ours = isOurs(campaign)
+    if ((step.scope === 'ours' && !ours) || (step.scope === 'external' && ours)) {
+      throw new MarketingError(ours ? 'That step is for a campaign recorded from the platform.' : 'This campaign was already running at the platform and is not internally approved. Adopt it into the workflow first.')
+    }
+    if (!step.from.includes(campaign.status)) throw new MarketingError(`A campaign that is ${CAMPAIGN_STATUS_LABELS[campaign.status]?.toLowerCase() ?? campaign.status} cannot take that step.`)
     if (step.to === 'approved') {
       const open = CHECKLIST.filter(([key]) => campaign.checklist?.[key] !== true)
       if (open.length) throw new MarketingError(`The launch checklist is not complete: ${open.length} item${open.length === 1 ? '' : 's'} still open (${open[0][1]}${open.length > 1 ? ', …' : ''}).`)
-      patch.approved_by = session.id
     }
-    if (step.to === 'planned') patch.approved_by = null
-    await must(db.from('mkt_campaigns').update(patch).eq('id', id).select(), 'campaign status')
-    await log(db, `campaign.${step.to}`, { type: 'campaign', id, clientId: campaign.client_id }, { from: campaign.status, manual_statement: step.to === 'live' })
+    // Who approved is the database's to record (the signed-in person); nothing here sends it.
+    await must(db.from('mkt_campaigns').update({ status: step.to, updated_at: new Date().toISOString() }).eq('id', id).select(), 'campaign status')
+    await log(db, `campaign.${text(form, 'step')}`, { type: 'campaign', id, clientId: campaign.client_id }, { from: campaign.status, to: step.to, origin: campaign.origin, manual_statement: step.to === 'published' })
     return { ok: step.ok }
+  })
+}
+
+/** A person has looked at a campaign that was already running at the platform. Recorded with who and when; it is not approval. */
+export async function markCampaignReviewed(form: FormData) {
+  const id = text(form, 'id')
+  await run(page(id), 'approve', async ({ db }) => {
+    const campaign = await campaignOf(db, id)
+    if (campaign.origin !== 'external') throw new MarketingError('Only a campaign recorded from the platform is marked as reviewed. A campaign made here is approved instead.')
+    const reviewed = text(form, 'reviewed') !== 'no'
+    await must(db.from('mkt_campaigns').update({ review_status: reviewed ? 'reviewed' : 'not_reviewed', updated_at: new Date().toISOString() }).eq('id', id).select(), 'campaign review')
+    await log(db, reviewed ? 'campaign.reviewed' : 'campaign.review_withdrawn', { type: 'campaign', id, clientId: campaign.client_id })
+    return { ok: reviewed ? 'Recorded as reviewed. It is still not internally approved.' : 'Review withdrawn.' }
   })
 }
 

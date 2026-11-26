@@ -18,6 +18,13 @@ export const dynamic = 'force-dynamic'
 
 const SOURCE_TONE = { upload: 'quiet', generated: 'info', import: 'info', external_link: 'wait' } as const
 
+interface ApprovalRow {
+  id: string; status: 'approved' | 'ready' | 'invalidated' | 'revoked'; asset_version: number
+  sha256: string | null; storage_path: string | null; external_url: string | null; changed: string[]; decided_by: string | null; decided_at: string
+}
+const APPROVAL_LABEL: Record<ApprovalRow['status'], string> = { approved: 'Approved', ready: 'Ready to publish', invalidated: 'Approval lost: approved content changed', revoked: 'Approval withdrawn' }
+const APPROVAL_TONE = { approved: 'good', ready: 'good', invalidated: 'stop', revoked: 'quiet' } as const
+
 /** Every version of one creative: up to the first, then down through everything made from it. */
 async function versionChain(db: Db, asset: Asset): Promise<Asset[]> {
   let root = asset
@@ -77,12 +84,15 @@ export default async function AssetPage({ params, searchParams }: { params: Prom
     list<ExperimentVariant>(db.from('mkt_experiment_variants').select('*').eq('asset_id', asset.id), 'variants'),
     list<CommentRow>(db.from('mkt_comments').select('id, body, author_id, created_at').eq('entity_type', 'asset').eq('entity_id', asset.id).order('created_at'), 'comments'),
   ])
+  // Written by the database on every approval, readiness, withdrawal and invalidation (0039); nobody writes it by hand.
+  const approvals = await list<ApprovalRow>(db.from('mkt_asset_approvals').select('*').eq('asset_id', asset.id).order('decided_at', { ascending: false }).limit(100), 'approval history')
   const [campaigns, experiments, figures] = await Promise.all([
     ads.length ? list<{ id: string; name: string }>(db.from('mkt_campaigns').select('id, name').in('id', [...new Set(ads.map((a) => a.campaign_id))]), 'campaigns') : [],
     variants.length ? list<Experiment>(db.from('mkt_experiments').select('*').in('id', [...new Set(variants.map((v) => v.experiment_id))]), 'experiments') : [],
     ads.length ? list<Pick<Performance, 'spend' | 'impressions' | 'clicks' | 'source' | 'day'>>(db.from('mkt_performance').select('spend, impressions, clicks, source, day').in('ad_id', ads.map((a) => a.id)), 'figures') : [],
   ])
-  const nameOf = await namesOf(db, [asset.created_by, asset.approved_by, ...comments.map((c) => c.author_id)], session.id)
+  const nameOf = await namesOf(db, [asset.created_by, asset.approved_by, ...comments.map((c) => c.author_id), ...approvals.map((a) => a.decided_by)], session.id)
+  const approvedNow = asset.status === 'approved' || asset.status === 'ready'
 
   const other = q.compare && q.compare !== asset.id ? chain.find((a) => a.id === q.compare) : undefined
   const storage = db.storage.from(ASSET_BUCKET)
@@ -214,6 +224,12 @@ export default async function AssetPage({ params, searchParams }: { params: Prom
           <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">Edit details</summary>
           <form action={updateAsset} className="flex flex-col gap-3 border-t border-[var(--color-line)] p-4">
             <input type="hidden" name="id" value={asset.id} />
+            {approvedNow ? (
+              <Caveat>
+                This creative is {asset.status === 'ready' ? 'ready to publish' : 'approved'}. Changing its kind, format, usage rights or patient details returns it to draft, and it must be approved again; the title and treatment do not.
+                {asset.storage_path ? '' : ' Its link cannot be changed while it is approved: upload a new version instead.'}
+              </Caveat>
+            ) : null}
             <div className={GRID2}>
               <Field label="Title"><input name="title" required maxLength={200} defaultValue={asset.title} className={INPUT} /></Field>
               <Field label="Kind">
@@ -231,7 +247,7 @@ export default async function AssetPage({ params, searchParams }: { params: Prom
                   {Object.entries(FORMATS).map(([key, f]) => <option key={key} value={key}>{f.label}</option>)}
                 </select>
               </Field>
-              {!asset.storage_path ? <Field label="Link to the file" wide><input name="external_url" type="url" defaultValue={asset.external_url ?? ''} className={INPUT} /></Field> : null}
+              {!asset.storage_path ? <Field label="Link to the file" wide><input name="external_url" type="url" defaultValue={asset.external_url ?? ''} readOnly={approvedNow} className={INPUT} /></Field> : null}
               <Field label="Provider"><input name="provider" maxLength={80} defaultValue={asset.provider ?? ''} className={INPUT} /></Field>
               <Field label="Model"><input name="model" maxLength={120} defaultValue={asset.model ?? ''} className={INPUT} /></Field>
               <Field label="External job id" wide><input name="external_job_id" maxLength={200} defaultValue={asset.external_job_id ?? ''} className={INPUT} /></Field>
@@ -242,7 +258,7 @@ export default async function AssetPage({ params, searchParams }: { params: Prom
             <Field label="Consent reference" hint="Where the signed consent is filed. A reference only: never a patient's name or contact details. Kept only while the box above is ticked.">
               <input name="patient_consent_ref" maxLength={200} defaultValue={asset.patient_consent_ref ?? ''} className={INPUT} />
             </Field>
-            <p className="text-xs text-[var(--color-muted)]">Client, brief, concept and the file itself are not edited: they are what this asset is. For a different file, add a new version below.</p>
+            <p className="text-xs text-[var(--color-muted)]">Client, brief, concept and the file itself are not edited: they are what this asset is. For a different file, use &ldquo;Upload a new version&rdquo; below; the approved version stays approved and stays on its ads.</p>
             <div><button type="submit" className={BUTTON_PRIMARY}>Save details</button></div>
           </form>
         </details>
@@ -358,16 +374,41 @@ export default async function AssetPage({ params, searchParams }: { params: Prom
         </div>
       </Panel>
 
+      <Panel id="approvals" title="Approval history" note="Recorded by the database at every approval, readiness, withdrawal and invalidation. An approved creative whose approval-relevant detail changes loses its approval, and the line says what changed.">
+        {approvals.length ? (
+          <div className={TABLE_WRAP}>
+            <table className={TABLE}>
+              <thead><tr><th className={TH}>When</th><th className={TH}>What</th><th className={TH}>Version</th><th className={TH}>By</th><th className={TH}>File at that moment</th><th className={TH}>Changed</th></tr></thead>
+              <tbody>
+                {approvals.map((h) => (
+                  <tr key={h.id}>
+                    <td className={`${TD} whitespace-nowrap`}>{fmtWhen(h.decided_at)}</td>
+                    <td className={TD}><Tag tone={APPROVAL_TONE[h.status]}>{APPROVAL_LABEL[h.status]}</Tag></td>
+                    <td className={`${TD} tabular-nums`}>v{h.asset_version}</td>
+                    <td className={TD}>{h.decided_by ? nameOf(h.decided_by) : 'The system'}</td>
+                    <td className={`${TD} break-all text-xs`}>{h.sha256 ? <span className={CODE} title={h.sha256}>{h.sha256.slice(0, 12)}…</span> : h.storage_path ?? h.external_url ?? '—'}</td>
+                    <td className={`${TD} text-xs`}>{h.changed.length ? h.changed.map((c) => c.replaceAll('_', ' ')).join(', ') : '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p className="text-sm text-[var(--color-muted)]">This creative has not been approved yet.</p>
+        )}
+      </Panel>
+
       <Panel title="Where it is used" note="An ad carries an asset. Published is not delivering: the two are recorded separately, each with where the status came from.">
         {ads.length ? (
           <div className={TABLE_WRAP}>
             <table className={TABLE}>
-              <thead><tr><th className={TH}>Ad</th><th className={TH}>Campaign</th><th className={TH}>Publication</th><th className={TH}>Delivery</th><th className={TH}>Last delivery seen</th><th className={TH}>Status from</th></tr></thead>
+              <thead><tr><th className={TH}>Ad</th><th className={TH}>Campaign</th><th className={TH}>Version on the ad</th><th className={TH}>Publication</th><th className={TH}>Delivery</th><th className={TH}>Last delivery seen</th><th className={TH}>Status from</th></tr></thead>
               <tbody>
                 {ads.map((ad) => (
                   <tr key={ad.id}>
                     <td className={`${TD} break-all`}>{ad.name}</td>
                     <td className={TD}><Link href={hrefFor('campaign', ad.campaign_id)} className={LINK}>{campaignOf.get(ad.campaign_id) ?? 'Campaign'}</Link></td>
+                    <td className={`${TD} whitespace-nowrap tabular-nums`} title={ad.asset_sha256 ?? undefined}>{ad.asset_version ? `v${ad.asset_version}` : '—'}</td>
                     <td className={TD}><StatusTag status={ad.publication_status} /></td>
                     <td className={TD}><Tag tone={ad.delivery_status === 'delivering' ? 'good' : ad.delivery_status === 'unknown' ? 'wait' : 'quiet'}>{ad.delivery_status.replaceAll('_', ' ')}</Tag></td>
                     <td className={`${TD} whitespace-nowrap`}>{fmtDate(ad.last_delivery_on)}</td>

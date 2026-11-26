@@ -105,7 +105,7 @@ export default async function LibraryPage({ searchParams }: { searchParams: Prom
         title="Creative library"
         lead="Every image, video and document held for clients: where it came from, what it was made for, who holds the rights and where it stands in review."
         crumbs={[['Marketing OS', '/marketing']]}
-        actions={<>{can('write') ? <Link href={`${back}${back.includes('?') ? '&' : '?'}new=1#add`} className={BUTTON_PRIMARY}>Add asset</Link> : null}<Link href="/marketing/studio" className={BUTTON}>Creative Studio</Link></>}
+        actions={<>{can('write') ? <Link href={`${back}${back.includes('?') ? '&' : '?'}new=1#add`} className={BUTTON_PRIMARY}>Add asset</Link> : null}<Link href="/marketing/studio" className={BUTTON}>Creative Studio</Link><a href={`/marketing/library/export${params.size ? `?${params}` : ''}`} className={BUTTON}>Export CSV</a></>}
       />
       <Notice error={q.error} ok={q.ok} />
 

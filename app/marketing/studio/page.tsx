@@ -168,7 +168,7 @@ export default async function StudioPage({ searchParams }: { searchParams: Promi
 
       <Panel id="builder" title="Build a brief" note="Each choice narrows the next. Nothing is saved until you create the brief.">
         {can('write') ? (
-          <StudioBuilder key={`${initial.clientId ?? ''}:${initial.conceptId ?? ''}`} clients={builderClients} playbooks={playbooks} initial={initial} />
+          <StudioBuilder key={`${initial.clientId ?? ''}:${initial.conceptId ?? ''}`} clients={builderClients} playbooks={playbooks} initial={initial} canApprove={can('approve')} />
         ) : (
           <p className="text-sm text-[var(--color-muted)]">Your role can read briefs but not create them.</p>
         )}

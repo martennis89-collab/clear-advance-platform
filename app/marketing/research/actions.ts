@@ -1,12 +1,10 @@
 'use server'
 
-import { getMarketingContext } from '@/lib/marketing/access'
 import { date, nullable, run, text } from '@/lib/marketing/actions'
-import { parseCsv } from '@/lib/marketing/csv'
 import { MarketingError, list, log, must, nextShort, rollbackImport, type Db } from '@/lib/marketing/service'
 import { FORMATS, type Angle, type ClientTreatment, type Concept, type ConceptAngle, type Research, type Treatment } from '@/lib/marketing/types'
 import { compareConceptDraft, type ConceptDraft } from './concept'
-import { ANALYSIS_FIELDS, RESEARCH_KINDS, copiedFromSource, planResearchImport, platformKey, webAddress, type ResearchPlan } from './fields'
+import { ANALYSIS_FIELDS, RESEARCH_KINDS, copiedFromSource, platformKey, webAddress } from './fields'
 
 /**
  * Research is what the team saved, by hand or from an exported file. Nothing
@@ -21,7 +19,6 @@ const id = (form: FormData, name: string): string | null => {
   const value = text(form, name)
   return UUID.test(value) ? value : null
 }
-const MAX_CSV = 900_000
 
 async function researchOf(db: Db, researchId: string | null): Promise<Research> {
   const row = researchId ? ((await must(db.from('mkt_research').select('*').eq('id', researchId).maybeSingle(), 'research')) as unknown as Research | null) : null
@@ -193,83 +190,8 @@ export async function createConceptFromResearch(form: FormData) {
 }
 
 // ------------------------------------------------------------------- import
-export interface ImportPreview {
-  error?: string
-  filename?: string
-  csv?: string
-  plan?: Pick<ResearchPlan, 'errors' | 'duplicatesInFile' | 'mapped' | 'unmapped' | 'total'> & { ok: number; alreadySaved: number }
-  sample?: { line: number; advertiser: string | null; country: string | null; platform: string | null; externalId: string | null; headline: string | null; firstSeen: string | null }[]
-}
-
-/** Which of these rows are already on file, by (platform, external ad id). */
-async function alreadySaved(db: Db, rows: ResearchPlan['rows']): Promise<Set<string>> {
-  const ids = [...new Set(rows.map((r) => r.external_ad_id).filter((x): x is string => Boolean(x)))]
-  const found = new Set<string>()
-  for (let i = 0; i < ids.length; i += 200) {
-    const hits = await list<{ platform: string | null; external_ad_id: string }>(db.from('mkt_research').select('platform, external_ad_id').in('external_ad_id', ids.slice(i, i + 200)), 'saved research')
-    for (const h of hits) found.add(`${h.platform ?? ''}|${h.external_ad_id}`)
-  }
-  return found
-}
-
-/**
- * Read an uploaded CSV and report what importing it would do. Saves nothing.
- * Returns its answer to the form that called it, which is why it is not shaped
- * like the other actions: there is no page to redirect to with a file in hand.
- */
-export async function previewResearchImport(_previous: ImportPreview, form: FormData): Promise<ImportPreview> {
-  const context = await getMarketingContext()
-  if (typeof context === 'string' || !context.can('write')) return { error: 'Your role does not allow that.' }
-  const file = form.get('file')
-  if (!(file instanceof File) || !file.size) return { error: 'Choose a CSV file.' }
-  if (file.size > MAX_CSV) return { error: 'The file is larger than 900 KB. Split it into smaller files.' }
-  try {
-    const csv = await file.text()
-    const table = parseCsv(csv)
-    if (table.length < 2) return { error: 'The file has a header row and nothing under it, or is not a CSV.' }
-    const treatments = await list<Treatment>(context.db.from('mkt_treatments').select('*'), 'treatments')
-    const plan = planResearchImport(table, treatments)
-    if (!plan.mapped.length) return { error: `None of the column names were recognised. Columns found: ${plan.unmapped.slice(0, 12).join(', ')}.` }
-    const saved = await alreadySaved(context.db, plan.rows)
-    const fresh = plan.rows.filter((r) => !r.external_ad_id || !saved.has(`${r.platform ?? ''}|${r.external_ad_id}`))
-    return {
-      filename: file.name.slice(0, 200), csv,
-      plan: { errors: plan.errors.slice(0, 100), duplicatesInFile: plan.duplicatesInFile, mapped: plan.mapped, unmapped: plan.unmapped, total: plan.total, ok: fresh.length, alreadySaved: plan.rows.length - fresh.length },
-      sample: fresh.slice(0, 15).map((r) => ({ line: r.line, advertiser: r.advertiser, country: r.country, platform: r.platform, externalId: r.external_ad_id, headline: r.headline ?? r.copy?.slice(0, 80) ?? null, firstSeen: r.first_seen })),
-    }
-  } catch (err) {
-    console.error('[marketing] research import preview failed', err instanceof Error ? err.message : err)
-    return { error: 'The file could not be read.' }
-  }
-}
-
-export async function confirmResearchImport(form: FormData) {
-  await run('/marketing/research?import=1', 'write', async ({ db }) => {
-    const csv = String(form.get('csv') ?? '')
-    if (!csv || csv.length > MAX_CSV) throw new MarketingError('The preview has expired. Choose the file again.')
-    const treatments = await list<Treatment>(db.from('mkt_treatments').select('*'), 'treatments')
-    // Planned again from the text itself: the preview was a picture of this, not an instruction.
-    const plan = planResearchImport(parseCsv(csv), treatments)
-    const saved = await alreadySaved(db, plan.rows)
-    const fresh = plan.rows.filter((r) => !r.external_ad_id || !saved.has(`${r.platform ?? ''}|${r.external_ad_id}`))
-    if (!fresh.length) throw new MarketingError('There is nothing new in this file to import.')
-    const skipped = plan.rows.length - fresh.length + plan.duplicatesInFile
-
-    const imported = (await must(db.from('mkt_imports').insert({
-      kind: 'research', filename: text(form, 'filename').slice(0, 200) || null, rows_total: plan.total, rows_ok: fresh.length, rows_error: plan.errors.length,
-      errors: [...plan.errors.slice(0, 200), ...(skipped ? [{ line: 0, message: `${skipped} row(s) skipped as already saved or repeated in the file` }] : [])],
-    }).select('id').single(), 'import')) as { id: string }
-    for (let i = 0; i < fresh.length; i += 200) {
-      await must(db.from('mkt_research').insert(fresh.slice(i, i + 200).map(({ line: _line, ...row }) => ({ ...row, source: 'import', import_id: imported.id }))), 'research rows')
-    }
-    await log(db, 'research.imported', { type: 'import', id: imported.id }, { rows: fresh.length, errors: plan.errors.length, skipped })
-    return {
-      to: '/marketing/research',
-      ok: `Imported ${fresh.length} record${fresh.length === 1 ? '' : 's'}.${skipped ? ` ${skipped} skipped as duplicates.` : ''}${plan.errors.length ? ` ${plan.errors.length} row${plan.errors.length === 1 ? '' : 's'} had errors and were left out.` : ''} The import can be rolled back below.`,
-    }
-  })
-}
-
+// Reading a file of research is one of the record imports: app/marketing/import (previewRecordImport,
+// confirmRecordImport), planned by planResearchImport in lib/marketing/imports.ts. Its rollback stays here.
 export async function rollbackResearchImport(form: FormData) {
   await run('/marketing/research#imports', 'write', async ({ db }) => {
     const importId = id(form, 'import_id')

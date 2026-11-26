@@ -158,7 +158,7 @@ export default async function TasksPage({ searchParams }: { searchParams: Promis
         title="Tasks & approvals"
         lead="Work to do, where it stands, and everything waiting for someone's decision."
         crumbs={[['Command Centre', '/marketing']]}
-        actions={can('write') ? <Link href={here({ new: '1' })} className={BUTTON_PRIMARY}>New task</Link> : null}
+        actions={<><Link href="/marketing/review" className={BUTTON_SMALL}>Review queue</Link>{can('write') ? <Link href={here({ new: '1' })} className={BUTTON_PRIMARY}>New task</Link> : null}</>}
       />
       <Notice error={q.error} ok={q.ok} />
 
@@ -476,7 +476,7 @@ async function Approvals({ db, clients }: { db: Db; clients: ClientLite[] }) {
     list<Row>(db.from('mkt_assets').select('id, title, client_id, updated_at').eq('status', 'in_review').order('updated_at'), 'assets'),
     list<Row>(db.from('mkt_briefs').select('id, title, code, client_id, updated_at').eq('status', 'in_review').order('updated_at'), 'briefs'),
     list<Row>(db.from('mkt_offers').select('id, title, client_id, updated_at').eq('status', 'in_review').order('updated_at'), 'offers'),
-    list<Row>(db.from('mkt_campaigns').select('id, name, client_id, updated_at').eq('status', 'in_review').order('updated_at'), 'campaigns'),
+    list<Row>(db.from('mkt_campaigns').select('id, name, client_id, updated_at').eq('status', 'awaiting_approval').order('updated_at'), 'campaigns'),
     list<Row>(db.from('mkt_reports').select('id, title, client_id, updated_at').eq('status', 'in_review').order('updated_at'), 'reports'),
     list<Row>(db.from('mkt_knowledge').select('id, title, code, updated_at').eq('status', 'in_review').order('updated_at'), 'knowledge'),
     list<Row>(db.from('mkt_learnings').select('id, title, client_id, created_at').eq('status', 'proposed').order('created_at'), 'learnings'),

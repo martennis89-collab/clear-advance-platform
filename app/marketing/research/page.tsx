@@ -55,7 +55,7 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
         title="Research"
         lead="Competitor advertising and market observations the team has saved, with a person's reading of each. Only public material, saved by hand or exported from an official source such as a platform's own ad library or API. Nothing here is scraped."
         crumbs={[['Marketing OS', '/marketing']]}
-        actions={canWrite ? <><Link href="/marketing/research?new=1#new" className={BUTTON_PRIMARY}>Save a record</Link><Link href="/marketing/research?import=1#import" className={BUTTON}>Import CSV</Link></> : undefined}
+        actions={<>{canWrite ? <><Link href="/marketing/research?new=1#new" className={BUTTON_PRIMARY}>Save a record</Link><Link href="/marketing/research?import=1#import" className={BUTTON}>Import CSV or XLSX</Link></> : null}<a href={`/marketing/research/export?${new URLSearchParams(Object.entries({ country, treatment: treatment?.code ?? '', platform, kind, status: status ?? '', q: term }).filter(([, v]) => v))}`} className={BUTTON}>Export CSV</a></>}
       />
       <Notice error={q.error} ok={q.ok} />
       <Caveat>

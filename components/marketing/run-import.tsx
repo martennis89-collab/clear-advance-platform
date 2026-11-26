@@ -4,6 +4,7 @@ import { useActionState } from 'react'
 import { confirmImport, previewImport } from '@/app/marketing/campaigns/import/actions'
 import { FIELD_LABELS, MAX_IMPORT_BYTES, type ImportPreview } from '@/app/marketing/campaigns/import/types'
 import { PERFORMANCE_FIELDS } from '@/lib/marketing/csv'
+import { ACCEPT } from '@/lib/marketing/imports'
 
 /**
  * The two steps of a performance import on one screen. A Client Component
@@ -46,8 +47,8 @@ export function PerformanceImport({ clients, initialClientId }: { clients: { id:
           </select>
         </label>
         <label className="flex flex-col gap-1 text-sm">
-          <span className="text-xs font-medium text-[var(--color-muted)]">CSV file (5 MB at most)</span>
-          <input type="file" name="file" accept=".csv,text/csv,text/plain" required className={INPUT} />
+          <span className="text-xs font-medium text-[var(--color-muted)]">CSV or XLSX file (5 MB at most)</span>
+          <input type="file" name="file" accept={ACCEPT} required className={INPUT} />
         </label>
         <button type="submit" disabled={pending} className={ready ? BUTTON : PRIMARY}>{pending ? 'Reading…' : 'Preview (nothing is written)'}</button>
       </form>

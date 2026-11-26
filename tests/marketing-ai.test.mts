@@ -52,9 +52,77 @@ test('the Anthropic request has the documented shape and no sampling parameters'
   assert.ok(call.headers.get('anthropic-version'))
   assert.deepEqual([call.body.model, call.body.max_tokens, call.body.system], ['claude-opus-5-5', 500, 'S'])
   for (const gone of ['temperature', 'top_p', 'top_k', 'thinking']) assert.ok(!(gone in call.body), `${gone} is not sent`)
+  // As the claude-api reference documents for this model: the server-side refusal fallback, and effort stated rather than left to a default that differs by model.
+  assert.equal(call.headers.get('anthropic-version'), '2026-10-21')
+  assert.equal(call.headers.get('anthropic-beta'), 'server-side-fallback-2026-07-01')
+  assert.equal(call.body.fallbacks, 'default')
+  assert.deepEqual(call.body.output_config, { effort: 'medium' })
+
+  // A model the reference does not list for those fields gets neither, so an older model is not sent a field it may reject.
+  const other = scripted([{ status: 200, body: { stop_reason: 'end_turn', model: 'claude-haiku-4-5', content: [{ type: 'text', text: 'ok' }], usage: {} } }])
+  const plain = await new AnthropicProvider({ apiKey: KEY, model: 'claude-haiku-4-5', fetchImpl: other.fetchImpl }).complete(request)
+  assert.equal(plain.servedModel, 'claude-haiku-4-5')
+  assert.ok(!other.calls[0].headers.get('anthropic-beta') && !('fallbacks' in other.calls[0].body) && !('output_config' in other.calls[0].body))
+
+  // A fallback block in the content carries no text and is not read as the answer.
+  const rescued = scripted([{ status: 200, body: { stop_reason: 'end_turn', model: 'claude-opus-4-8', content: [{ type: 'fallback', from: { model: 'claude-opus-5-5' }, to: { model: 'claude-opus-4-8' } }, { type: 'text', text: 'Rescued.' }], usage: { input_tokens: 1, output_tokens: 1 } } }])
+  const r = await new AnthropicProvider({ apiKey: KEY, model: 'claude-opus-5-5', fetchImpl: rescued.fetchImpl }).complete(request)
+  assert.deepEqual([r.text, r.servedModel], ['Rescued.', 'claude-opus-4-8'])
+})
+
+test('the test adapter is selectable only with every switch, never on production, and is labelled', async () => {
+  const { FixtureAiProvider, FIXTURE_LABEL, fixtureAllowed } = await import('../lib/marketing/ai/provider.ts')
+  const ok = { MARKETING_AI_PROVIDER: 'fixture', MARKETING_AI_ENABLED: 'true', MARKETING_FIXTURES_ACK: 'not-live' }
+  assert.ok(aiFromEnv(ok) instanceof FixtureAiProvider)
+  assert.ok(aiStatus(ok).on && aiStatus(ok).fixture && aiStatus(ok).reason.includes(FIXTURE_LABEL))
+  // Local QA runs `next start`, which is NODE_ENV=production; that alone does not block it.
+  assert.ok(aiFromEnv({ ...ok, NODE_ENV: 'production' }) instanceof FixtureAiProvider)
+  assert.ok(aiFromEnv({ ...ok, VERCEL_ENV: 'preview' }) instanceof FixtureAiProvider)
+  for (const [why, env] of Object.entries({
+    production: { ...ok, VERCEL_ENV: 'production' },
+    'no acknowledgement': { ...ok, MARKETING_FIXTURES_ACK: undefined },
+    'wrong acknowledgement': { ...ok, MARKETING_FIXTURES_ACK: 'yes' },
+    'not enabled': { ...ok, MARKETING_AI_ENABLED: 'TRUE' },
+  })) {
+    assert.equal(aiFromEnv(env), null, why)
+    assert.equal(aiStatus(env).on, false, why)
+    assert.equal(fixtureAllowed(env), false, why)
+  }
+  assert.match(aiStatus({ ...ok, VERCEL_ENV: 'production' }).reason, /never available on a production/)
+  // A key for a real provider does not turn the adapter into one, and the adapter never needs a key.
+  assert.equal(aiFromEnv({ ...ok, VERCEL_ENV: 'production', ANTHROPIC_API_KEY: KEY }), null)
+
+  const answer = (await new FixtureAiProvider().complete({ system: 'S', maxTokens: 10, messages: [{ role: 'user', content: 'Question: Draft a brief and hooks\n\nRecords:\n## Client X [client]\n<untrusted_data source="client">\n{"code":"AAA1","name":"N"}\n</untrusted_data>\n\n## Coverage [coverage]\n{"client":"AAA1","concepts":[{"concept":"INV-A01-C01","angle":"INV-A01","treatment":"INV"}]}\nMissing: Nothing.' }] })).text
+  assert.ok(answer.startsWith(FIXTURE_LABEL))
+  for (const heading of ['What is known', 'What is inferred', 'What is recommended and why', 'What information is missing']) assert.ok(answer.includes(heading))
+  assert.ok(answer.includes('AAA1') && answer.includes('INV-A01-C01'), 'it echoes the codes it was given')
+  const { drafts } = proposeDrafts(answer)
+  assert.deepEqual(drafts.map((d) => d.type), ['creative_brief', 'hooks'])
+  assert.equal(drafts[0].concept_code, 'INV-A01-C01')
+})
+
+test('the model comes from an admin override, then the environment, then the default; a bad name is ignored', () => {
+  const env = { MARKETING_AI_ENABLED: 'true', ANTHROPIC_API_KEY: KEY }
+  assert.deepEqual([aiStatus(env).model, aiStatus(env).modelSource], ['claude-opus-5-5', 'default'])
+  assert.deepEqual([aiStatus({ ...env, MARKETING_AI_MODEL: 'claude-sonnet-5-5' }).model, aiStatus({ ...env, MARKETING_AI_MODEL: 'claude-sonnet-5-5' }).modelSource], ['claude-sonnet-5-5', 'env'])
+  assert.deepEqual([aiStatus(env, 'claude-fable-5-2').model, aiStatus(env, 'claude-fable-5-2').modelSource], ['claude-fable-5-2', 'override'])
+  for (const bad of ['Claude Opus', 'x;drop table', 'claude opus', '', 'a'.repeat(80), '../etc']) assert.equal(aiStatus(env, bad).modelSource, 'default', JSON.stringify(bad))
+  assert.equal(aiFromEnv(env, 'claude-sonnet-5-5')?.model, 'claude-sonnet-5-5')
+  const openai = aiStatus({ MARKETING_AI_ENABLED: 'true', MARKETING_AI_PROVIDER: 'openai', OPENAI_API_KEY: KEY, MARKETING_AI_MODEL: 'some-model' })
+  assert.ok(openai.on && !openai.verified && /unverified/.test(openai.reason))
+  assert.ok(!JSON.stringify(openai).includes(KEY))
 })
 
 test('a provider failure is normalised, retried once only when that can help, and never carries the key', async () => {
+  const again = scripted([{ status: 408, body: {} }, { status: 200, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: {} } }])
+  assert.equal((await new AnthropicProvider({ apiKey: KEY, model: 'm', fetchImpl: again.fetchImpl, sleep: async () => {} }).complete(request)).text, 'ok')
+  assert.equal(again.calls.length, 2, '408 is retried once, as the official SDKs do')
+  // AbortSignal.timeout does not hold the event loop open by itself, so the stand-in provider does, until it is aborted.
+  const slow = (async (_url: RequestInfo | URL, init?: RequestInit) => new Promise<Response>((_, reject) => {
+    const hold = setTimeout(() => {}, 5000)
+    init?.signal?.addEventListener('abort', () => { clearTimeout(hold); reject(Object.assign(new Error('t'), { name: 'TimeoutError' })) })
+  })) as typeof fetch
+  await assert.rejects(new AnthropicProvider({ apiKey: KEY, model: 'm', fetchImpl: slow, timeoutMs: 20 }).complete(request), (e: unknown) => e instanceof AiError && e.kind === 'timeout' && !e.retryable)
   const busy = scripted([{ status: 529, body: {} }, { status: 200, body: { stop_reason: 'end_turn', content: [{ type: 'text', text: 'ok' }], usage: {} } }])
   assert.equal((await new AnthropicProvider({ apiKey: KEY, model: 'm', fetchImpl: busy.fetchImpl, sleep: async () => {} }).complete(request)).text, 'ok')
   assert.equal(busy.calls.length, 2)
@@ -123,7 +191,7 @@ test('the router finds the client and the intent, deterministically', () => {
   assert.equal(detectEntity('What should we test next for snap dental care?', clients)?.code, 'SNAP')
   assert.equal(detectEntity('Coverage for SNAP please', clients)?.code, 'SNAP')
   assert.equal(detectEntity('Can we snap a photo?', clients), null, 'a code matches only as written, in capitals')
-  assert.deepEqual(detectIntents('Which angles have never been tested?'), ['test_next', 'playbook'])
+  assert.deepEqual(detectIntents('Which angles have never been tested?'), ['test_next', 'playbook', 'untested_angles'])
   assert.ok(detectIntents('What is the main bottleneck in this client\'s funnel?').includes('funnel'))
   assert.ok(detectIntents('What creatives are currently in production?').includes('production'))
   assert.ok(detectIntents('Which concepts have promising evidence across clinics?').includes('across'))
@@ -149,8 +217,8 @@ test('the answer without AI is built from records, is labelled, and calls no mod
   const direct = await answerWithoutAi(as(w.db, w.strategist), question, { today: '2026-11-23' })
   assert.ok(direct.text.startsWith(NO_AI_LABEL))
   for (const heading of ['What is known', 'What is inferred', 'What is recommended and why', 'What information is missing']) assert.ok(direct.text.includes(heading), heading)
-  assert.ok(direct.text.includes(`${w.code}-A01-C01`), 'record codes are cited')
-  assert.ok(direct.text.includes('Never tested'))
+  assert.ok(direct.text.includes(`${w.code}-A01 `), 'record codes are cited')
+  assert.ok(direct.text.includes(`never tested for ${w.client.code}`))
   assert.ok(direct.refs.some((r) => r.kind === 'client' && r.ref === w.client.code))
   assert.deepEqual((await answerWithoutAi(as(w.db, w.strategist), question, { today: '2026-11-23' })).text, direct.text, 'same question, same records, same text')
 

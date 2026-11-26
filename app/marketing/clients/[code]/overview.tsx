@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { Empty, Figure, GRID4, LINK, Panel, StatusTag, Tag, fmtDate } from '@/components/marketing/ui'
 import { loadMatrix } from '@/lib/marketing/matrix'
+import { reconcileSummaries } from '@/lib/marketing/reconcile'
 import { bottleneck, fmtCount, funnelMetrics, sumOutcomes } from '@/lib/marketing/metrics'
 import { getSettings, list, type Db } from '@/lib/marketing/service'
 import type { CellSummary } from '@/lib/marketing/status'
@@ -19,9 +20,9 @@ export async function OverviewTab({ db, client }: { db: Db; client: Client }) {
   const to = new Date()
   const from = new Date(to.getTime() - WINDOW_DAYS * 86_400_000)
 
-  const [tasks, campaigns, experiments, assets, opportunities, matrix, settings, funnel] = await Promise.all([
+  const [tasks, campaigns, experiments, assets, opportunities, matrix, settings, funnel, summaries] = await Promise.all([
     list<Task>(db.from('mkt_tasks').select('*').eq('client_id', client.id).in('status', ['todo', 'doing', 'in_review']).in('priority', ['high', 'urgent']).order('due_date').limit(8), 'tasks'),
-    list<{ id: string; name: string }>(db.from('mkt_campaigns').select('id, name').eq('client_id', client.id).eq('status', 'live').order('name'), 'campaigns'),
+    list<{ id: string; name: string }>(db.from('mkt_campaigns').select('id, name').eq('client_id', client.id).eq('status', 'published').order('name'), 'campaigns'),
     list<{ id: string; title: string }>(db.from('mkt_experiments').select('id, title').eq('client_id', client.id).eq('status', 'running').order('title'), 'experiments'),
     list<{ id: string }>(db.from('mkt_assets').select('id').eq('client_id', client.id).eq('status', 'in_review'), 'assets'),
     list<Opportunity>(db.from('mkt_opportunities').select('*').eq('client_id', client.id).eq('status', 'open').order('score', { ascending: false }).limit(5), 'opportunities'),
@@ -30,7 +31,10 @@ export async function OverviewTab({ db, client }: { db: Db; client: Client }) {
     client.organization_id
       ? db.rpc('mkt_funnel', { p_org: client.organization_id, p_from: from.toISOString(), p_to: to.toISOString() })
       : Promise.resolve({ data: null, error: null }),
+    reconcileSummaries(db, [client]),
   ])
+  const rec = summaries.get(client.id)!
+  const recOpen = rec.unclassified + rec.unknownStatus + rec.assetsNoConcept
 
   // A concept that serves two angles is one concept.
   const cells = new Map<string, CellSummary>()
@@ -50,8 +54,17 @@ export async function OverviewTab({ db, client }: { db: Db; client: Client }) {
 
   return (
     <div className="flex flex-col gap-4">
+      <p className={`flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded border px-3 py-2 text-sm ${recOpen ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-[var(--color-line)] bg-[var(--color-panel)]'}`}>
+        <span className="font-medium">Reconciliation</span>
+        <span>
+          {rec.ads
+            ? `${Math.round((rec.share ?? 0) * 100)}% of ${rec.ads} ads classified with a known status · ${rec.unclassified} without a concept · ${rec.unknownStatus} with unknown status · ${rec.assetsNoConcept} creatives without a concept`
+            : `No ads on file yet${rec.assetsNoConcept ? ` · ${rec.assetsNoConcept} creatives without a concept` : ''}. Bring in what this client already ran.`}
+        </span>
+        <Link href={`/marketing/reconcile/${client.code}`} className={LINK}>Open reconciliation</Link>
+      </p>
       <dl className={GRID4}>
-        <Figure label="Live campaigns" value={campaigns.length} note={<Link href={`${base}?tab=work#campaigns`} className={LINK}>See campaigns</Link>} />
+        <Figure label="Published campaigns" value={campaigns.length} note={<Link href={`${base}?tab=work#campaigns`} className={LINK}>See campaigns</Link>} />
         <Figure label="Running experiments" value={experiments.length} note={<Link href={`${base}?tab=work#experiments`} className={LINK}>See experiments</Link>} />
         <Figure label="Creatives awaiting approval" value={assets.length} note={<Link href={`${base}?tab=work#assets`} className={LINK}>See creatives</Link>} />
         <Figure label="Open high-priority tasks" value={tasks.length >= 8 ? '8+' : tasks.length} />
@@ -119,14 +132,14 @@ export async function OverviewTab({ db, client }: { db: Db; client: Client }) {
 
         <Panel title="Running now">
           {campaigns.length + experiments.length === 0 ? (
-            <p className="text-sm text-[var(--color-muted)]">No live campaign and no running experiment.</p>
+            <p className="text-sm text-[var(--color-muted)]">No published campaign and no running experiment.</p>
           ) : (
             <ul className="flex flex-col gap-1.5 text-sm">
               {campaigns.map((c) => <li key={c.id}><Tag tone="good">Campaign</Tag> <Link href={`/marketing/campaigns/${c.id}`} className={LINK}>{c.name}</Link></li>)}
               {experiments.map((e) => <li key={e.id}><Tag tone="info">Experiment</Tag> <Link href={`/marketing/testing/${e.id}`} className={LINK}>{e.title}</Link></li>)}
             </ul>
           )}
-          <p className="mt-3 text-xs text-[var(--color-muted)]">A live campaign is one marked live here. Whether its ads are delivering is shown per ad on the campaign page.</p>
+          <p className="mt-3 text-xs text-[var(--color-muted)]">A published campaign is one recorded as published here (or seen running at Meta). Whether its ads are delivering is shown per ad on the campaign page.</p>
         </Panel>
       </div>
     </div>

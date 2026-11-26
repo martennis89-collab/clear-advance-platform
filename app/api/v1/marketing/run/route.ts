@@ -1,14 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server'
 import { hasBearerSecret } from '@/lib/cron-auth'
 import { runAutomations } from '@/lib/marketing/automations'
-import { metaFromEnv } from '@/lib/marketing/integrations/meta'
+import { lookbackDays, metaFromEnv } from '@/lib/marketing/integrations/meta'
 import { syncMeta } from '@/lib/marketing/integrations/meta-sync'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 
 /**
  * The Marketing OS worker: run the fixed automations and, when Meta is
- * configured, the incremental sync (the last seven days) for every client
- * that has an ad account.
+ * configured, the incremental sync (the last MARKETING_META_LOOKBACK_DAYS
+ * days, 7 by default, because Meta revises recent days) for every client that
+ * has an ad account and has sync switched on.
  *
  * NOT scheduled anywhere: vercel.json is unchanged on purpose. How often this
  * runs, and from where, is the owner's decision. Until it is called, tasks are
@@ -40,12 +41,14 @@ async function run(req: NextRequest) {
     const meta = metaFromEnv()
     const sync = { configured: Boolean(meta.provider), clients: 0, ok: 0, failed: 0, figures: 0 }
     if (meta.provider) {
-      const { data, error } = await db.from('mkt_clients').select('id, code, status, meta_ad_account').not('meta_ad_account', 'is', null)
+      const { data, error } = await db.from('mkt_clients').select('id, code, status, meta_ad_account, meta_sync_enabled').not('meta_ad_account', 'is', null)
       if (error) throw new Error(`clients: ${error.code}`)
-      for (const client of ((data ?? []) as { id: string; code: string; status: string; meta_ad_account: string | null }[]).filter((c) => c.status !== 'archived')) {
+      const clients = (data ?? []) as { id: string; code: string; status: string; meta_ad_account: string | null; meta_sync_enabled: boolean | null }[]
+      // Switched off for a client is off: the worker does not override an admin's choice.
+      for (const client of clients.filter((c) => c.status !== 'archived' && c.meta_sync_enabled !== false)) {
         sync.clients++
         // One client's failure is recorded on its own run row and does not stop the next client.
-        const result = await syncMeta(db, meta.provider, client, { mode: 'live', today, secrets: [meta.token] })
+        const result = await syncMeta(db, meta.provider, client, { mode: 'live', kind: 'sync', lookbackDays: lookbackDays(process.env), today, secrets: [meta.token] })
         if (result.status === 'ok') {
           sync.ok++
           sync.figures += result.stats?.figures_written ?? 0

@@ -55,6 +55,8 @@ export interface BuilderProps {
   clients: BuilderClient[]
   playbooks: Record<string, BuilderPlaybook>
   initial: { clientId?: string; treatmentId?: string; angleId?: string; conceptId?: string }
+  /** Whether the person may approve. Only they may write a brief for a held concept, and only by saying they know. */
+  canApprove?: boolean
 }
 
 const INPUT = 'w-full rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-2.5 py-1.5 text-sm outline-none focus:border-[var(--color-accent)] disabled:opacity-60'
@@ -81,7 +83,7 @@ function suggestions(concept: BuilderConcept | undefined, playbook: BuilderPlayb
   }
 }
 
-export function StudioBuilder({ clients, playbooks, initial }: BuilderProps) {
+export function StudioBuilder({ clients, playbooks, initial, canApprove = false }: BuilderProps) {
   const start = (() => {
     const client = clients.find((c) => c.id === initial.clientId) ?? (clients.length === 1 ? clients[0] : undefined)
     const treatment = client?.treatments.find((t) => t.id === initial.treatmentId) ?? (client?.treatments.length === 1 ? client.treatments[0] : undefined)
@@ -246,8 +248,17 @@ export function StudioBuilder({ clients, playbooks, initial }: BuilderProps) {
               {applies.status === 'not_applicable'
                 ? 'This concept is marked as not applicable to this client.'
                 : 'This concept is held for review for this client.'}
-              {applies.reason ? ` ${applies.reason}.` : ''} You can still write the brief, but it should not go into production until this is settled on the client page.
+              {applies.reason ? ` ${applies.reason}.` : ''} The concept is kept, and a brief for it is refused until this is settled on the client page.
+              {canApprove
+                ? ' As someone who may approve you can write it anyway: it is marked HELD and cannot be approved until the fact is verified or a person decides applicability with a reason.'
+                : ' Someone who may approve can write it as a held brief.'}
             </p>
+          ) : null}
+          {applies && applies.status !== 'applicable' && canApprove ? (
+            <label className="mt-2 flex items-center gap-2 text-sm">
+              <input type="checkbox" name="acknowledge_held" value="1" />
+              I understand it is held
+            </label>
           ) : null}
         </div>
       ) : null}

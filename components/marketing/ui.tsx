@@ -47,7 +47,7 @@ export function ApplicabilityTag({ status, reason }: { status: Applicability; re
 
 const STATUS_TONE: Record<string, Tone> = {
   draft: 'quiet', todo: 'quiet', planned: 'quiet', planning: 'quiet', onboarding: 'wait', unreviewed: 'wait', observation: 'quiet', needs_review: 'wait',
-  in_review: 'wait', doing: 'info', running: 'info', proposed: 'wait', revision_requested: 'wait', deferred: 'quiet', open: 'info',
+  in_review: 'wait', awaiting_approval: 'wait', not_reviewed: 'wait', applying: 'info', doing: 'info', running: 'info', proposed: 'wait', revision_requested: 'wait', deferred: 'quiet', open: 'info',
   approved: 'good', ready: 'good', published: 'good', live: 'good', active: 'good', done: 'good', completed: 'good', reviewed: 'good', used: 'good', converted: 'good', ok: 'good',
   paused: 'quiet', ended: 'quiet', archived: 'quiet', cancelled: 'quiet', retired: 'quiet', dismissed: 'quiet', resolved: 'quiet', rolled_back: 'quiet',
   rejected: 'stop', failed: 'stop',

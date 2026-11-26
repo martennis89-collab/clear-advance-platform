@@ -1,25 +1,42 @@
 import { list, log, must, type Db } from '../service'
 import { META_VERSION_ENV, classifyGraphError } from './meta'
 import {
-  IntegrationError, array, fetchJson, isRecord, isSet, normaliseError, optionalString, record, requiredString, statusFromRun,
-  type Capability, type Env, type IntegrationDescriptor,
+  IntegrationError, array, explainError, fetchJson, isRecord, isSet, normaliseError, optionalString, record, requiredString, statusFromRun,
+  type Capability, type Env, type Fact, type IntegrationDescriptor,
 } from './types'
 
 /**
  * Meta Ad Library: competitors' advertisements as Meta publishes them.
  *
- * UNVERIFIED AGAINST THE LIVE API, and limited in ways that matter:
+ * How it is known (read 26 November 2026). Meta's Ad Library API pages
+ * (facebook.com/ads/library/api, developers.facebook.com ads_archive
+ * reference) could NOT be reached from the environment this was written in.
+ * What is verified comes from Meta's own example code,
+ * github.com/facebookresearch/Ad-Library-API-Script-Repository
+ * (python/fb_ads_library_api.py and fb_ads_library_api_utils.py, read through
+ * raw.githubusercontent.com): the endpoint `<version>/ads_archive`; the
+ * parameters search_terms, ad_reached_countries, search_page_ids,
+ * ad_active_status (default "ALL"), limit and fields; every field requested
+ * below is in its list of valid fields; ad_delivery_start_time is a date
+ * (YYYY-MM-DD); paging follows `paging.next`. That repository is old (it
+ * defaults to v14.0) and written for political advertisements.
  *
- *   coverage of ordinary commercial (non-political) advertisements is limited
- *   to certain regions - the EU and the UK at the time of writing - and whether
- *   a given country is served has to be found out with the token;
+ * NOT VERIFIED, and said so on the Integration Centre:
  *
- *   access requires identity confirmation and an app on Meta's side, and may
- *   require app review;
+ *   which advertisements are returned. Search excerpts of Meta's pages say that
+ *   ordinary commercial (non-political) advertisements are returned only when
+ *   they were delivered in the EU or the UK (and for the UK only those that ran
+ *   after 1 July 2025), and that outside those, only political and issue
+ *   advertisements are; a test search for the country is the only way to know;
  *
- *   for commercial advertisements it returns no spend, no impressions and no
- *   results. How long an advertisement has run is all it shows, and that says
- *   nothing about whether it is profitable.
+ *   access: an app, and a confirmed identity and location on the Meta account
+ *   that owns it (search excerpts of Meta's pages; "up to a few weeks");
+ *
+ *   what is returned for commercial advertisements: no spend and no
+ *   impressions (those fields exist in the field list but, per the excerpts,
+ *   are populated for political and issue advertisements). How long an
+ *   advertisement has run is all this shows, and that says nothing about
+ *   whether it is profitable.
  *
  * This file calls the API and nothing else. It does not open the snapshot URL,
  * read its HTML or scrape the Ad Library website.
@@ -46,8 +63,6 @@ export interface LibraryQuery {
   country: string
   activeStatus?: 'ALL' | 'ACTIVE' | 'INACTIVE'
   pageIds?: string[]
-  dateMin?: string | null
-  dateMax?: string | null
   /** Upper bound on rows fetched across pages. */
   limit?: number
 }
@@ -78,20 +93,20 @@ export class MetaAdLibraryProvider implements AdLibraryProvider {
     const terms = query.terms.trim()
     if (!terms && !query.pageIds?.length) throw new IntegrationError('unknown', 'Give search terms or a page id.')
     const max = Math.max(1, Math.min(query.limit ?? 100, 500))
+    // As Meta's example code sends them: the country code as given, ALL by default, the field list comma-separated.
     const params: Record<string, string> = {
-      ad_reached_countries: JSON.stringify([country]), ad_active_status: query.activeStatus ?? 'ALL', fields: ADLIBRARY_FIELDS, limit: String(Math.min(max, 100)),
+      ad_reached_countries: country, ad_active_status: query.activeStatus ?? 'ALL', fields: ADLIBRARY_FIELDS, limit: String(Math.min(max, 100)),
     }
     if (terms) params.search_terms = terms
     if (query.pageIds?.length) params.search_page_ids = query.pageIds.filter((id) => /^\d+$/.test(id)).join(',')
-    if (query.dateMin) params.ad_delivery_date_min = query.dateMin
-    if (query.dateMax) params.ad_delivery_date_max = query.dateMax
 
+    const first = new URL(`${this.options.base}/${this.options.version}/ads_archive`)
+    for (const [key, value] of Object.entries(params)) first.searchParams.set(key, value)
     const out: LibraryAd[] = []
-    let after: string | null = null
+    let url: URL | null = first
+    const seen = new Set<string>()
     // Ten pages at most: a research import is a sample, not a crawl.
-    for (let page = 0; page < 10 && out.length < max; page++) {
-      const url = new URL(`${this.options.base}/${this.options.version}/ads_archive`)
-      for (const [key, value] of Object.entries(after ? { ...params, after } : params)) url.searchParams.set(key, value)
+    for (let page = 0; url && page < 10 && out.length < max; page++) {
       const { json } = await fetchJson(url.toString(), {
         headers: { Authorization: `Bearer ${this.options.token}`, Accept: 'application/json' },
         fetchImpl: this.options.fetchImpl, sleep: this.options.sleep, timeoutMs: 30_000, retries: 2, secrets: [this.options.token],
@@ -99,14 +114,37 @@ export class MetaAdLibraryProvider implements AdLibraryProvider {
       })
       const body = record(json, 'the response')
       for (const row of array(body.data, 'ads_archive data')) out.push(toLibraryAd(record(row, 'library ad')))
-      const paging = isRecord(body.paging) ? body.paging : null
-      const cursor: string | null = isRecord(paging?.cursors) ? optionalString(paging.cursors.after) : null
-      // As in the ads adapter: the ready-made "next" link carries the token, so only the cursor is used.
-      if (!optionalString(paging?.next) || !cursor || cursor === after) break
-      after = cursor
+      url = nextPage(body, first, seen)
     }
     return out.slice(0, max)
   }
+}
+
+/**
+ * The next page, from `paging.next`, which is how Meta's example code pages
+ * the Ad Library. That link carries the access token in its query string, so
+ * it is not requested as given: it must point at the same endpoint, the token
+ * is removed, and the request goes out with the token in the header again.
+ */
+export function nextPage(body: Record<string, unknown>, first: URL, seen: Set<string>): URL | null {
+  const paging = isRecord(body.paging) ? body.paging : null
+  const next = optionalString(paging?.next)
+  if (!next) return null
+  let url: URL
+  try {
+    url = new URL(next)
+  } catch {
+    return null
+  }
+  if (url.pathname !== first.pathname) return null
+  url.searchParams.delete('access_token')
+  // Rebuilt on our own base: a paging link cannot send the request somewhere else.
+  const rebuilt = new URL(first.toString())
+  rebuilt.search = url.search
+  const key = rebuilt.search
+  if (seen.has(key)) return null
+  seen.add(key)
+  return rebuilt
 }
 
 export function adLibraryFromEnv(env: Env = process.env): { provider: MetaAdLibraryProvider; token: string } | { provider: null; reason: string } {
@@ -182,37 +220,58 @@ export async function importAdLibrary(
     return { runId: run.id, status: 'ok', mode: provider.mode, found: unique.length, added, duplicates, error: null }
   } catch (err) {
     const normal = normaliseError(err, input.secrets)
-    await db.from('mkt_sync_runs').update({ status: 'failed', error: normal.message, stats: { error_kind: normal.kind }, finished_at: new Date().toISOString() }).eq('id', run.id)
-    return { runId: run.id, status: 'failed', mode: provider.mode, found: 0, added: 0, duplicates: 0, error: normal.message }
+    await db.from('mkt_sync_runs').update({ status: 'failed', error: explainError(normal), stats: { error_kind: normal.kind }, finished_at: new Date().toISOString() }).eq('id', run.id)
+    return { runId: run.id, status: 'failed', mode: provider.mode, found: 0, added: 0, duplicates: 0, error: explainError(normal) }
   }
 }
 
-const UNVERIFIED = 'Unverified against the live API: the endpoint, parameters and fields were written from knowledge of the Ad Library API and have not been run with a real token.'
+const EXAMPLE_REPO = 'Meta\'s facebookresearch/Ad-Library-API-Script-Repository, python/fb_ads_library_api.py and fb_ads_library_api_utils.py (raw.githubusercontent.com), read 2026-11-26'
+const UNREACHABLE = 'NOT VERIFIED - could not reach facebook.com/ads/library/api or developers.facebook.com from this environment (2026-11-26)'
+
+export const ADLIBRARY_FACTS: Fact[] = [
+  { statement: 'Endpoint <version>/ads_archive on graph.facebook.com; parameters search_terms, ad_reached_countries, search_page_ids, ad_active_status (ALL by default), limit, fields.', state: 'verified_docs', source: EXAMPLE_REPO },
+  { statement: 'Every field this adapter requests (page_name, ad_creative_bodies, ad_creative_link_titles, ad_creative_link_captions, ad_delivery_start_time/stop_time, ad_snapshot_url, publisher_platforms, languages) is a valid ads_archive field; delivery times are dates.', state: 'verified_docs', source: EXAMPLE_REPO },
+  { statement: 'Paging follows paging.next.', state: 'verified_docs', source: EXAMPLE_REPO },
+  { statement: 'Commercial (non-political) advertisements are returned only for delivery in the EU and the UK (UK: those that ran after 1 July 2025); elsewhere only political and issue advertisements.', state: 'awaiting_permission', source: `${UNREACHABLE}; seen only in search excerpts. A test search per country settles it` },
+  { statement: 'Access needs a Meta app and a confirmed identity and location on the owning account.', state: 'awaiting_permission', source: `${UNREACHABLE}; seen only in search excerpts` },
+  { statement: 'Spend, impressions and reach are not returned for commercial advertisements.', state: 'awaiting_credentials', source: `${UNREACHABLE}; search excerpts say reach and targeting fields are populated for EU/UK and spend for political advertisements` },
+  { statement: 'ad_type values (ALL default; POLITICAL_AND_ISSUE_ADS and others).', state: 'awaiting_credentials', source: `${UNREACHABLE}; seen only in a search excerpt of the ads_archive reference. Not sent: the default is used` },
+  { statement: 'Downloading the image or video, or reading the snapshot page.', state: 'unsupported', source: 'Not built, by design: no scraping, no fetching snapshot pages.' },
+  { statement: 'Import with de-duplication into mkt_research; paging and token handling.', state: 'fixtures_only', source: 'tests/marketing-integrations.test.mts' },
+]
+
+const UNVERIFIED = 'The endpoint, parameters and fields are verified only against Meta\'s official example code; which countries return commercial advertisements, and the access requirements, could not be read from Meta\'s pages. Never run with a real token.'
 
 export const adLibraryDescriptor: IntegrationDescriptor = {
   id: 'meta_ad_library',
   name: 'Meta Ad Library',
-  purpose: 'Imports competitors\' advertisements (advertiser, copy, headline, when it ran, a link to Meta\'s snapshot) into Competitor intelligence as unreviewed research.',
+  purpose: 'Imports competitors\' advertisements (advertiser, copy, headline, when it ran, a link to Meta\'s snapshot) into Competitor intelligence as unreviewed research. It returns no spend or performance for commercial advertisements, and how long an ad has run says nothing about whether it works.',
   requiredEnv: [ADLIBRARY_TOKEN_ENV, META_VERSION_ENV],
-  requiredPermissions: ['An app with Ad Library API access, and a confirmed identity on the Meta account that owns it (Meta\'s requirement; verify the current process in Meta\'s documentation)'],
+  requiredPermissions: ['A Meta app with Ad Library API access, and a confirmed identity and location on the Meta account that owns it (NOT VERIFIED against Meta\'s pages)'],
   setup: [
-    'Confirm your identity and location with Meta for the account that will own the app (facebook.com/ID). Verify the current requirement in Meta\'s documentation.',
-    'Create or choose a Meta app and accept the Ad Library API terms. App review may be required for some access; check Meta\'s Ad Library API page.',
-    `Generate a user access token for that app and set it as ${ADLIBRARY_TOKEN_ENV} in the deployment environment. Tokens of this kind usually expire; note the date.`,
+    'On the Meta account that will own the app, confirm your identity and location with Meta. Meta says this can take up to a few weeks (search excerpt; check the Ad Library API page).',
+    'Create or choose a Meta app and accept the Ad Library API terms on the Ad Library API page.',
+    `Generate a user access token for that app and set it as ${ADLIBRARY_TOKEN_ENV} in the deployment environment. Note its expiry date; an expired token shows here as an authentication error.`,
     `Set ${META_VERSION_ENV} (shared with the Marketing API adapter).`,
-    'Redeploy and use "Test connection" with the country you need. Whether commercial advertisements are returned for that country can only be found out this way.',
+    'Redeploy and use "Test connection" with the country you need. Whether commercial advertisements are returned for that country is found out only this way.',
   ],
-  docsNote: 'Meta Ad Library API reference (ads_archive). Known limits: commercial (non-political) advertisements are covered for certain regions only (EU and UK at the time of writing); no spend, impressions or performance is returned for them.',
+  links: [
+    { label: 'Ad Library API', url: 'https://www.facebook.com/ads/library/api' },
+    { label: 'ads_archive reference', url: 'https://developers.facebook.com/docs/graph-api/reference/ads_archive/' },
+    { label: 'Meta\'s example code (source read for this adapter)', url: 'https://github.com/facebookresearch/Ad-Library-API-Script-Repository' },
+  ],
+  docsNote: 'The Meta pages linked here could not be opened from the environment the adapter was written in. What is available and what is not is listed under "What is known".',
   unverifiedNote: UNVERIFIED,
+  facts: ADLIBRARY_FACTS,
   capabilities(env: Env): Capability[] {
     const ready = adLibraryFromEnv(env)
     const reason = ready.provider ? undefined : ready.reason
     return [
       { key: 'search', label: 'Search advertisements by words and country', available: Boolean(ready.provider), reason },
       { key: 'import', label: 'Save results as unreviewed research, without duplicates', available: Boolean(ready.provider), reason },
-      { key: 'coverage', label: 'Commercial advertisements for any country', available: false, reason: 'Meta limits coverage of non-political advertisements to certain regions (EU and UK at the time of writing). Test the country you need.' },
-      { key: 'performance', label: 'Spend, impressions or results of a competitor\'s advertisement', available: false, reason: 'Meta does not publish these for commercial advertisements.' },
-      { key: 'creative', label: 'Download the image or video', available: false, reason: 'Not implemented. The snapshot URL is stored as a link; nothing is scraped or fetched from it.' },
+      { key: 'coverage', label: 'Commercial advertisements for any country', available: false, reason: 'Not available from Meta: commercial advertisements are reported to be returned for the EU and the UK only (not verified). Bulgaria is in the EU; test it.' },
+      { key: 'performance', label: 'Spend, impressions or results of a competitor\'s advertisement', available: false, reason: 'Not returned for commercial advertisements (not verified), and not imported.' },
+      { key: 'creative', label: 'Download the image or video', available: false, reason: 'Not built. The snapshot URL is stored as a link; nothing is scraped or fetched from it.' },
     ]
   },
   status: (env, lastLiveRun) => {

@@ -198,6 +198,12 @@ export function redact(text: string, secrets: (string | undefined | null)[]): st
   return out.replace(/access_token=[^&\s"']+/gi, 'access_token=[redacted]')
 }
 
+/** A normalised error as a person reads it: what kind of failure, then the detail. Never a stack trace. */
+export function explainError(normal: { kind: ErrorKind; message: string }): string {
+  const advice = ERROR_ADVICE[normal.kind]
+  return normal.message.includes(advice) ? normal.message : `${advice} ${normal.message}`
+}
+
 /** What is safe to store in mkt_sync_runs.error and to show on a screen. */
 export function normaliseError(err: unknown, secrets: (string | undefined | null)[] = []): { kind: ErrorKind; message: string; retryable: boolean } {
   if (err instanceof IntegrationError) return { kind: err.kind, message: redact(err.message, secrets).slice(0, 500), retryable: err.retryable }

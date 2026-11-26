@@ -37,7 +37,7 @@ export async function computeOpportunities(db: Db, today = new Date().toISOStrin
     list<Playbook>(db.from('mkt_playbooks').select('*'), 'playbooks'),
     list<Asset>(db.from('mkt_assets').select('id, client_id, title, status, updated_at, rights_confirmed').in('status', ['in_review', 'draft', 'revision_requested']), 'assets'),
     list<Experiment>(db.from('mkt_experiments').select('id, client_id, title, status, review_date').in('status', ['running', 'in_review', 'planned']), 'experiments'),
-    list<Campaign>(db.from('mkt_campaigns').select('id, client_id, name, status, review_date').in('status', ['live', 'approved']), 'campaigns'),
+    list<Campaign>(db.from('mkt_campaigns').select('id, client_id, name, status, review_date').in('status', ['published', 'approved', 'ready']), 'campaigns'),
     list<Research>(db.from('mkt_research').select('id, status, created_at').eq('status', 'unreviewed'), 'research'),
     list<Client>(db.from('mkt_clients').select('*'), 'clients'),
   ])
@@ -165,7 +165,7 @@ export async function computeOpportunities(db: Db, today = new Date().toISOStrin
       reasoning: 'An experiment that is never evaluated teaches nothing and leaves its concept at "insufficient data".', evidence: { review_date: e.review_date }, href: `/marketing/testing/${e.id}`, score: 58,
     })
   }
-  for (const c of campaigns.filter((c) => c.status === 'live' && c.review_date && c.review_date < day)) {
+  for (const c of campaigns.filter((c) => c.status === 'published' && c.review_date && c.review_date < day)) {
     out.push({
       dedupe_key: `campaign-review:${c.id}:${c.review_date}`, client_id: c.client_id, kind: 'campaign_review',
       title: `${clientName.get(c.client_id) ?? ''}: campaign "${c.name}" is past its review date`,

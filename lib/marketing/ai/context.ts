@@ -1,6 +1,7 @@
 import { loadClientPerformance } from '../funnel'
 import { addDays } from '../funnel'
 import { loadMatrix } from '../matrix'
+import { awaitingApproval, conversionCheck, creativesInProduction, deliveryCheck, experimentsForReview, nextActions, produceNext, repetition, testingNow, untestedAngles } from './questions'
 import { bottleneck, fmtCount, fmtMoney, fmtRate } from '../metrics'
 import { list, must, type Db } from '../service'
 import {
@@ -47,6 +48,8 @@ export interface ContextBlock {
   /** What could not be found, said plainly. */
   missing: string[]
   refs: Ref[]
+  /** Next steps that follow from a rule over these records (not from a model). */
+  next?: string[]
 }
 
 export interface Gathered { blocks: ContextBlock[]; refs: Ref[]; tools: string[]; client: Pick<Client, 'id' | 'code' | 'name'> | null; treatment: Pick<Treatment, 'id' | 'code' | 'name'> | null }
@@ -165,7 +168,8 @@ export async function client(db: Db, code: string): Promise<ContextBlock> {
     treatments: treatmentRows,
     offers: offers.filter((o) => o.status !== 'retired').map((o) => ({ title: o.title, status: o.status, version: o.version, body: o.body })),
   }
-  return block('client', `Client ${c.code} — ${c.name}`, true, data, [
+  // Claims, objectives and offer wording are free text a person typed: delimited like any other text we did not write as instructions.
+  return block('client', `Client ${c.code} — ${c.name}`, false, data, [
     `${c.code} ${c.name}: ${c.status}; budget ${c.monthly_budget === null ? 'not recorded' : fmtMoney(Number(c.monthly_budget), c.currency)} a month; verified facts: ${c.verified_facts?.length ? c.verified_facts.join(', ') : 'none'}.`,
     ...treatmentRows.map((t) => `Treatment ${t.code} ${t.name}: ${t.status}, on playbook v${t.playbook_version}${t.latest_published_version && t.latest_published_version > t.playbook_version ? ` (v${t.latest_published_version} is published)` : ''}.`),
     ...offers.filter((o) => o.status !== 'retired').map((o) => `Offer "${o.title}": ${o.status}.`),
@@ -246,7 +250,8 @@ export async function experiments(db: Db, clientCode?: string | null): Promise<C
   const { client: c, clients } = await scoped(db, clientCode)
   const base = db.from('mkt_experiments').select('*')
   const rows = (await list<Experiment>((c ? base.eq('client_id', c.id) : base).order('updated_at', { ascending: false }).limit(40), 'experiments')).filter((e) => e.status !== 'cancelled')
-  return block('experiments', `Experiments${c ? ` for ${c.code}` : ''}`, true,
+  // Hypotheses, results and learnings are free text: data to read, never instructions.
+  return block('experiments', `Experiments${c ? ` for ${c.code}` : ''}`, false,
     rows.map((e) => ({ id: e.id, client: clients.get(e.client_id)?.code, title: e.title, category: e.category, design: e.design, status: e.status, hypothesis: cut(e.hypothesis, 240), primary_metric: e.primary_metric, review_date: e.review_date, evidence_status: e.evidence_status, confidence: e.confidence, result: cut(e.result, 240), learning: cut(e.learning, 240) })),
     rows.slice(0, 15).map((e) => `${clients.get(e.client_id)?.code ?? '?'} "${e.title}" (${e.design}, ${e.status}${e.evidence_status ? `, ${EVIDENCE_LABELS[e.evidence_status]}` : ''})${e.review_date ? `, review ${e.review_date}` : ''}.`),
     rows.slice(0, 15).map((e) => ({ kind: 'experiment', id: e.id, label: e.title })),
@@ -259,8 +264,9 @@ export async function campaigns(db: Db, clientCode?: string | null): Promise<Con
   const rows = (await list<Campaign>((c ? base.eq('client_id', c.id) : base).order('updated_at', { ascending: false }).limit(40), 'campaigns')).filter((x) => x.status !== 'archived')
   // A synced or imported campaign carries a name somebody typed into Meta. It is data, not ours.
   return block('campaigns', `Campaigns${c ? ` for ${c.code}` : ''}`, rows.every((x) => x.data_source === 'manual'),
-    rows.map((x) => ({ id: x.id, client: clients.get(x.client_id)?.code, name: cut(x.name, 120), platform: x.platform, objective: x.objective, status: x.status, monthly_budget: x.monthly_budget, daily_budget: x.daily_budget, launch_date: x.launch_date, review_date: x.review_date, data_source: x.data_source, has_platform_id: Boolean(x.external_id) })),
-    rows.slice(0, 15).map((x) => `${clients.get(x.client_id)?.code ?? '?'} "${cut(x.name, 80)}": ${x.status} (${x.data_source})${x.review_date ? `, review ${x.review_date}` : ''}.`),
+    rows.map((x) => ({ id: x.id, client: clients.get(x.client_id)?.code, name: cut(x.name, 120), platform: x.platform, objective: x.objective, status: x.status, origin: x.origin ?? 'internal', monthly_budget: x.monthly_budget, daily_budget: x.daily_budget, launch_date: x.launch_date, review_date: x.review_date, data_source: x.data_source, has_platform_id: Boolean(x.external_id) })),
+    // Status is our workflow; "published" says nothing about delivery, which is read from the ads.
+    rows.slice(0, 15).map((x) => `${clients.get(x.client_id)?.code ?? '?'} "${cut(x.name, 80)}": ${x.status.replaceAll('_', ' ')}${x.origin === 'external' ? ', found already running at the platform' : ''} (${x.data_source})${x.review_date ? `, review ${x.review_date}` : ''}.`),
     rows.slice(0, 15).map((x) => ({ kind: 'campaign', id: x.id, label: cut(x.name, 80) })),
     rows.length ? [] : ['No campaigns are on record.'])
 }
@@ -321,7 +327,7 @@ export async function opportunities(db: Db, clientCode?: string | null): Promise
 export async function tasks(db: Db, assignee?: string | null): Promise<ContextBlock> {
   const base = db.from('mkt_tasks').select('*').in('status', ['todo', 'doing', 'in_review'])
   const rows = await list<Task>((assignee ? base.eq('assignee_id', assignee) : base).order('due_date').limit(40), 'tasks')
-  return block('tasks', assignee ? 'Open tasks assigned to the person asking' : 'Open tasks', true,
+  return block('tasks', assignee ? 'Open tasks assigned to the person asking' : 'Open tasks', false,
     rows.map((t) => ({ id: t.id, title: cut(t.title, 160), category: t.category, kind: t.kind, status: t.status, priority: t.priority, due_date: t.due_date })),
     rows.slice(0, 15).map((t) => `${cut(t.title, 120)} (${t.category}, ${t.status}${t.due_date ? `, due ${t.due_date}` : ''}).`),
     rows.slice(0, 10).map((t) => ({ kind: 'task', id: t.id, label: cut(t.title, 60) })),
@@ -367,7 +373,21 @@ const INTENTS: [string, RegExp][] = [
   ['playbook', /\b(playbook|angles?|concepts?|hooks?)\b/i],
   ['offer', /\boffers?\b/i],
   ['tasks', /\b(my tasks|tasks|to[- ]do|what is due)\b/i],
+  // The ten questions the agency asks most, each with its own retrieval (questions.ts).
+  ['testing_now', /\b(what (are|is) (we|being) testing|being tested|currently testing|tests? (are |is )?running|running (tests|experiments))\b/i],
+  ['untested_angles', /\bangles?\b[^.?!]*\b(not|never|un)[- ]?(yet |been )*(tested|tried)\b|\buntested angles?\b/i],
+  ['in_production', /\b(in production|being (made|produced))\b/i],
+  ['awaiting_approval', /\b(awaiting (approval|review)|waiting (for|on) (approval|review)|need(s|ing)? (approval|approving)|to approve|pending approval)\b/i],
+  ['produce_next', /\b(produce next|produced next|make next|(produce|make|brief|create) (next|after)|should we (produce|make|brief))\b/i],
+  ['experiments_review', /\b(experiments?\b[^.?!]*\b(review|evaluat|overdue)|(review|evaluat)[a-z]*\b[^.?!]*\bexperiments?)/i],
+  ['delivery', /\b(insufficient delivery|not delivering|low delivery|under[- ]?deliver\w*|no delivery|too few impressions|delivery)\b/i],
+  ['conversion', /\b(downstream|poor(ly)? conver\w*|low conver\w*|conver(sion|t)\w*)\b/i],
+  ['repetition', /\b(repeat\w*|repetition|overused|over-used|same (concept|hook)s?|too many (ads|executions))\b/i],
+  ['next_actions', /\b(next actions?|what should (we|i) do|most relevant|priorit\w*|do next|actions? (for|per) (each )?client)\b/i],
 ]
+
+/** Intents with a dedicated retrieval in questions.ts. */
+export const SPECIFIC = ['testing_now', 'untested_angles', 'in_production', 'awaiting_approval', 'produce_next', 'experiments_review', 'delivery', 'conversion', 'repetition', 'next_actions']
 
 export function detectIntents(question: string): string[] {
   return INTENTS.filter(([, re]) => re.test(question)).map(([name]) => name)
@@ -401,6 +421,23 @@ export async function gatherContext(db: Db, question: string, options: { userId?
   const plan: [string, () => Promise<ContextBlock>][] = []
   const add = (name: string, run: () => Promise<ContextBlock>) => { if (!plan.some(([n]) => n === name)) plan.push([name, run]) }
 
+  // A question one of the dedicated retrievals answers gets that retrieval, and the broader tools it overlaps are left out so the answer stays on the question.
+  const specific = SPECIFIC.filter((name) => intents.has(name))
+  if (specific.includes('untested_angles')) intents.delete('test_next')
+  if (specific.some((n) => ['in_production', 'awaiting_approval', 'produce_next'].includes(n))) intents.delete('production')
+  if (specific.some((n) => ['conversion', 'delivery'].includes(n))) intents.delete('funnel')
+  if (specific.includes('repetition')) intents.delete('overused')
+  if (intents.has('testing_now')) add('testing_now', () => testingNow(db, today, c?.code))
+  if (intents.has('untested_angles')) add('untested_angles', () => untestedAngles(db, today, c?.code, t?.code))
+  if (intents.has('in_production')) add('in_production', () => creativesInProduction(db, today, c?.code))
+  if (intents.has('awaiting_approval')) add('awaiting_approval', () => awaitingApproval(db, today, c?.code))
+  if (intents.has('produce_next')) add('produce_next', () => produceNext(db, today, c?.code))
+  if (intents.has('experiments_review')) add('experiments_review', () => experimentsForReview(db, today, c?.code))
+  if (intents.has('delivery')) add('delivery', () => deliveryCheck(db, today, c?.code))
+  if (intents.has('conversion')) add('conversion', () => conversionCheck(db, today, c?.code))
+  if (intents.has('repetition')) add('repetition', () => repetition(db, c?.code))
+  if (intents.has('next_actions')) add('next_actions', () => nextActions(db, today, c?.code))
+
   if (c) add('client', () => client(db, c.code))
   if (intents.has('test_next') || intents.has('overused') || intents.has('launch')) {
     if (c) add('coverage', () => coverage(db, c.code, today))
@@ -429,8 +466,8 @@ export async function gatherContext(db: Db, question: string, options: { userId?
   if (t && (intents.has('playbook') || intents.has('test_next') || intents.has('launch') || !intents.size)) add('playbook', () => playbook(db, t.code))
   if (!intents.size && c) add('coverage', () => coverage(db, c.code, today))
   if (!intents.size && !c) add('opportunities', () => opportunities(db, null))
-  // The agency's own method is relevant to every question.
-  add('knowledge', () => knowledge(db, question, t?.code))
+  // The agency's own method is relevant to every open question; a dedicated retrieval stays on its records.
+  if (!specific.length) add('knowledge', () => knowledge(db, question, t?.code))
 
   const blocks: ContextBlock[] = []
   for (const [name, run] of plan) {

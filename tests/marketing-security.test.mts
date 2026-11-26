@@ -331,7 +331,8 @@ async function drafts(db: Database, w: World, by: string) {
     mkt_briefs: brief.id,
     mkt_assets: asset.id,
     mkt_offers: await insert('mkt_offers', { client_id: w.client.id, title: 'Draft offer' }),
-    mkt_campaigns: await insert('mkt_campaigns', { client_id: w.client.id, name: `Plan ${crypto.randomUUID().slice(0, 6)}` }),
+    // A campaign plan reaches approval only from "awaiting approval" (0039), so it is made as one that was sent.
+    mkt_campaigns: await insert('mkt_campaigns', { client_id: w.client.id, name: `Plan ${crypto.randomUUID().slice(0, 6)}`, status: 'awaiting_approval' }),
     mkt_reports: await insert('mkt_reports', { client_id: w.client.id, title: 'Draft report', period_from: '2026-10-01', period_to: '2026-10-31' }),
   }
 }
@@ -352,8 +353,8 @@ test('a producer makes things and cannot approve any of them, publish a playbook
       assert.match(refused.error!.message!, /needs the approve permission/)
     }
     assert.equal((await one<{ status: string }>(db, `select status from public.${table} where id = $1`, [id])).status, before, table)
-    // Sending it for review is theirs to do.
-    assert.equal((await me.from(table).update({ status: 'in_review' }).eq('id', id).select()).error, null, table)
+    // Sending it for review is theirs to do (a campaign's word for it is "awaiting approval").
+    assert.equal((await me.from(table).update({ status: table === 'mkt_campaigns' ? 'awaiting_approval' : 'in_review' }).eq('id', id).select()).error, null, table)
   }
   // Nor by inserting it already approved.
   assert.equal((await me.from('mkt_offers').insert({ client_id: w.client.id, title: 'Shortcut', status: 'approved' })).error?.code, DENIED)
@@ -691,10 +692,11 @@ test('the pipeline is exactly as it was, and nothing the Marketing OS does produ
 })
 
 // ---------------------------------------------------------------- migration
-test('0038 can be applied again to a database that already has it, and closes what was opened in between', async () => {
-  const db = await commerceDatabase() // runs every migration once, 0038 included
+test('0038 and 0039 can be applied again to a database that already has them, and close what was opened in between', async () => {
+  const db = await commerceDatabase() // runs every migration once, 0038 and 0039 included
   try {
-    const sql = await readFile('supabase/migrations/0038_marketing_os.sql', 'utf8')
+    // 0039 changes what 0038 made (the campaign guard, statuses, new tables), so the marketing schema is the two together and is re-applied as such.
+    const sql = `${await readFile('supabase/migrations/0038_marketing_os.sql', 'utf8')}\n${await readFile('supabase/migrations/0039_marketing_integrity.sql', 'utf8')}`
     const admin = crypto.randomUUID()
     await db.query(`insert into auth.users (id, email) values ($1, 'owner@agency.example.test')`, [admin])
     await db.query(`update public.profiles set is_platform_admin = true where id = $1`, [admin])

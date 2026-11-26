@@ -118,11 +118,43 @@ function attrs(tag: string): Record<string, string> {
 // Producers other than Excel write namespace prefixes (<x:row>); every element is matched with or without one.
 const el = (name: string) => `(?:[\\w-]+:)?${name}`
 
+/**
+ * Every <name> element in a piece of XML, with its attributes and its body
+ * (null when it closes itself). Linear in the length of the text: it splits on
+ * the closing tag rather than asking a regular expression to find each one,
+ * because a file that never closes its tags would otherwise make every match
+ * scan to the end, and a 30 MB sheet of those would hold the server for hours.
+ * Elements of the same name are never nested in the parts read here.
+ */
+function* elements(xml: string, name: string): Generator<{ attrs: string; body: string | null }> {
+  const pieces = xml.split(new RegExp(`</${el(name)}\\s*>`))
+  const open = new RegExp(`<${el(name)}(?=[\\s/>])([^>]*)>`, 'g')
+  for (let i = 0; i < pieces.length; i++) {
+    const openers = [...pieces[i].matchAll(open)]
+    for (let k = 0; k < openers.length; k++) {
+      const m = openers[k]
+      if (m[1].endsWith('/')) { yield { attrs: m[1].slice(0, -1), body: null }; continue }
+      // Only the last opener before a closing tag owns it; any other was never closed and is empty.
+      const owns = k === openers.length - 1 && i < pieces.length - 1
+      yield { attrs: m[1], body: owns ? pieces[i].slice(m.index! + m[0].length) : '' }
+    }
+  }
+}
+
+const first = (xml: string, name: string): string | undefined => {
+  for (const e of elements(xml, name)) return e.body ?? ''
+  return undefined
+}
+
 /** The visible text of a string item: plain <t>, or the runs of rich text. Phonetic guides (<rPh>) are not part of the text. */
 function itemText(xml: string): string {
-  const withoutPhonetic = xml.replace(new RegExp(`<${el('rPh')}\\b[\\s\\S]*?</${el('rPh')}>`, 'g'), '')
+  const opener = new RegExp(`<${el('rPh')}(?=[\\s/>])`)
+  const withoutPhonetic = xml.split(new RegExp(`</${el('rPh')}\\s*>`)).map((piece) => {
+    const at = piece.search(opener)
+    return at < 0 ? piece : piece.slice(0, at)
+  }).join('')
   let out = ''
-  for (const m of withoutPhonetic.matchAll(new RegExp(`<${el('t')}(?:\\s[^>]*)?>([\\s\\S]*?)</${el('t')}>|<${el('t')}(?:\\s[^>]*)?/>`, 'g'))) out += decode(m[1] ?? '')
+  for (const t of elements(withoutPhonetic, 't')) out += decode(t.body ?? '')
   return out
 }
 
@@ -177,7 +209,7 @@ function dateStyles(styles: string | null): Set<number> {
     const a = attrs(m[1])
     custom.set(Number(a.numFmtId), a.formatCode ?? '')
   }
-  const xfs = new RegExp(`<${el('cellXfs')}\\b[^>]*>([\\s\\S]*?)</${el('cellXfs')}>`).exec(styles)?.[1] ?? ''
+  const xfs = first(styles, 'cellXfs') ?? ''
   let index = 0
   for (const m of xfs.matchAll(new RegExp(`<${el('xf')}\\b([^>]*?)(/>|>)`, 'g'))) {
     const id = Number(attrs(m[1]).numFmtId ?? 0)
@@ -270,29 +302,26 @@ export function readXlsx(bytes: Uint8Array, options: { sheet?: string } = {}): s
 
   const shared: string[] = []
   const sst = archive.text('xl/sharedStrings.xml')
-  if (sst) for (const m of sst.matchAll(new RegExp(`<${el('si')}\\b[^>]*>([\\s\\S]*?)</${el('si')}>|<${el('si')}\\s*/>`, 'g'))) shared.push(itemText(m[1] ?? ''))
+  if (sst) for (const si of elements(sst, 'si')) shared.push(si.body === null ? '' : itemText(si.body))
   const dates = dateStyles(archive.text('xl/styles.xml'))
 
   const rows: string[][] = []
   let width = 0
-  const rowRe = new RegExp(`<${el('row')}\\b([^>]*?)(?:/>|>([\\s\\S]*?)</${el('row')}>)`, 'g')
-  const cellRe = new RegExp(`<${el('c')}\\b([^>]*?)(?:/>|>([\\s\\S]*?)</${el('c')}>)`, 'g')
-  const valueRe = new RegExp(`<${el('v')}(?:\\s[^>]*)?>([\\s\\S]*?)</${el('v')}>`)
-  const inlineRe = new RegExp(`<${el('is')}\\b[^>]*>([\\s\\S]*?)</${el('is')}>`)
-  for (const r of sheet.matchAll(rowRe)) {
+  for (const r of elements(sheet, 'row')) {
+    if (r.body === null) continue
     const cells: string[] = []
     let next = 0
-    for (const c of (r[2] ?? '').matchAll(cellRe)) {
-      const a = attrs(c[1])
+    for (const c of elements(r.body, 'c')) {
+      const a = attrs(c.attrs)
       const index = (a.r ? columnIndex(a.r) : null) ?? next
       next = index + 1
       if (index >= MAX_COLUMNS) throw new TableReadError(`The sheet has more than ${MAX_COLUMNS} columns. Remove the columns you do not need, or export fewer.`)
-      const body = c[2] ?? ''
-      const raw = valueRe.exec(body)?.[1]
+      const body = c.body ?? ''
+      const raw = first(body, 'v')
       let value = ''
       switch (a.t) {
         case 's': value = shared[Number(raw)] ?? ''; break
-        case 'inlineStr': value = itemText(inlineRe.exec(body)?.[1] ?? ''); break
+        case 'inlineStr': value = itemText(first(body, 'is') ?? ''); break
         case 'str': value = decode(raw ?? ''); break
         case 'b': value = raw === undefined ? '' : raw.trim() === '1' ? 'TRUE' : 'FALSE'; break
         case 'e': value = decode(raw ?? ''); break
@@ -347,8 +376,6 @@ export function readTable(filename: string, bytes: Uint8Array): ReadTable {
   if (table.some((r) => r.length > MAX_COLUMNS)) throw new TableReadError(`The file has more than ${MAX_COLUMNS} columns. Remove the columns you do not need.`)
   return { format: 'csv', table }
 }
-
-export const ACCEPT = '.csv,.xlsx,text/csv,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 // ------------------------------------------------------------------ write
 const CRC_TABLE = (() => {
@@ -433,4 +460,19 @@ export function writeXlsx(rows: (string | number | null | undefined)[][], sheetN
     { name: 'xl/styles.xml', data: `${xml}<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/></cellXfs></styleSheet>` },
     { name: 'xl/worksheets/sheet1.xml', data: `${xml}<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${body}</sheetData></worksheet>` },
   ])
+}
+
+/**
+ * A table as CSV text that `parseCsv` reads back to exactly the same table.
+ * This is transport between the preview and the confirmation, never a file
+ * anyone downloads, so unlike `toCsv` it does not make formula-like cells
+ * inert: that would change "-5" or "+359" into something else on the way
+ * back. The separator is whichever one `parseCsv` will detect from the header.
+ */
+export function tableToCsv(table: string[][]): string {
+  const header = table[0] ?? []
+  const count = (c: string) => header.reduce((n, h) => n + h.split(c).length - 1, 0)
+  const sep = count(';') > Math.max(header.length - 1, 0) + count(',') ? ';' : ','
+  const cell = (s: string) => (s.includes(sep) || /[",;\n\r]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s)
+  return table.map((r) => r.map(cell).join(sep)).join('\r\n') + '\r\n'
 }

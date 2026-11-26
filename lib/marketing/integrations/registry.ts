@@ -1,7 +1,7 @@
 import { aiStatus } from '../ai/provider'
 import type { Db } from '../service'
 import { adLibraryDescriptor } from './adlibrary'
-import { higgsfieldDescriptor } from './higgsfield'
+import { higgsfieldDescriptor, higgsfieldProbe } from './higgsfield'
 import { metaDescriptor } from './meta'
 import { isSet, type Capability, type Env, type IntegrationDescriptor, type StatusReport } from './types'
 
@@ -55,7 +55,7 @@ const aiDescriptor: IntegrationEntry = {
       { key: 'drafts', label: 'Propose drafts (task, concept, experiment, brief note) for a person to create', available: status.on, reason },
       { key: 'records_only', label: 'Answer from records without AI', available: true },
       { key: 'actions', label: 'Publish ads, change budgets, send messages or approve anything', available: false, reason: 'Not available to the model at all. Nothing it proposes is executed without a person pressing a button.' },
-      { key: 'creative', label: 'Generate images or video', available: false, reason: 'Not implemented.' },
+      { key: 'creative', label: 'Generate images or video', available: false, reason: 'Not done by the AI provider. Image generation is the Higgsfield integration, started by a person from a brief.' },
     ]
   },
   status(env: Env): StatusReport {
@@ -208,7 +208,7 @@ const webhooks: IntegrationEntry = {
 export const INTEGRATIONS: IntegrationEntry[] = [
   { ...metaDescriptor, kind: 'external', runProvider: 'meta' },
   { ...adLibraryDescriptor, kind: 'external', runProvider: 'meta_ad_library' },
-  { ...higgsfieldDescriptor, kind: 'external' },
+  { ...higgsfieldDescriptor, kind: 'external', probe: (db) => higgsfieldProbe(db) },
   aiDescriptor,
   crm,
   landing,

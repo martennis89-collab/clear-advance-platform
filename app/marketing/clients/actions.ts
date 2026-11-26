@@ -248,8 +248,9 @@ export async function saveClientTreatment(form: FormData) {
 
 export async function acceptUpdate(form: FormData) {
   await run(home(text(form, 'code'), 'treatments'), 'write', async ({ db }) => {
-    const version = await acceptPlaybookUpdate(db, text(form, 'ct'))
-    return { ok: `Now on playbook version ${version}. Existing briefs and experiments keep the version they were made on.` }
+    const keep = form.getAll('keep').map(String).filter((id) => /^[0-9a-f-]{36}$/i.test(id))
+    const version = await acceptPlaybookUpdate(db, text(form, 'ct'), { keepConceptIds: keep })
+    return { ok: `Now on playbook version ${version}.${keep.length ? ` The previous wording of ${keep.length} concept${keep.length === 1 ? '' : 's'} was kept as this client's own.` : ''} Existing briefs and experiments keep the version they were made on.` }
   })
 }
 

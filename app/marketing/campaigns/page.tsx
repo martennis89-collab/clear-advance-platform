@@ -1,15 +1,16 @@
 import Link from 'next/link'
 import { BudgetPlanner } from '@/components/marketing/run-budget'
 import {
-  BUTTON, BUTTON_PRIMARY, CODE, Empty, Field, GRID2, INPUT, LINK, Notice, PageHeader, Panel, SourceTag, StatusTag, TABLE, TABLE_WRAP, TD, TEXTAREA, TH, fmtDate,
+  BUTTON, BUTTON_PRIMARY, CODE, Empty, Field, GRID2, INPUT, LINK, Notice, PageHeader, Panel, SourceTag, StatusTag, TABLE, TABLE_WRAP, TD, TEXTAREA, TH, Tag, fmtDate,
 } from '@/components/marketing/ui'
 import { requireMarketing } from '@/lib/marketing/access'
 import { fmtMoney } from '@/lib/marketing/metrics'
 import { adSetName, campaignName } from '@/lib/marketing/naming'
 import { getSettings, list } from '@/lib/marketing/service'
-import type { Ad, Campaign, Client, ClientTreatment, Treatment } from '@/lib/marketing/types'
+import { CAMPAIGN_DELIVERY_LABELS, campaignDelivery } from '@/lib/marketing/status'
+import { CAMPAIGN_STATUS_LABELS, type Ad, type Campaign, type Client, type ClientTreatment, type Treatment } from '@/lib/marketing/types'
 import { createCampaign } from './actions'
-import { CAMPAIGN_STATUSES, CHECKLIST, DEFAULT_STRUCTURE, PLATFORMS, STRUCTURE_FIELDS, checklistDone, labelOf, staffOptions } from './plan'
+import { CAMPAIGN_STATUSES, CHECKLIST, DEFAULT_STRUCTURE, PLATFORMS, STRUCTURE_FIELDS, checklistDone, isExternal, labelOf, staffOptions } from './plan'
 
 export const dynamic = 'force-dynamic'
 
@@ -20,7 +21,7 @@ export const dynamic = 'force-dynamic'
  * not a connection to Ads Manager: nothing on this page publishes, pauses or
  * spends.
  */
-export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ client?: string; status?: string; platform?: string; new?: string; error?: string; ok?: string }> }) {
+export default async function CampaignsPage({ searchParams }: { searchParams: Promise<{ client?: string; status?: string; origin?: string; platform?: string; new?: string; error?: string; ok?: string }> }) {
   const q = await searchParams
   const { db, can, session } = await requireMarketing()
 
@@ -28,18 +29,20 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
   const chosen = clients.find((c) => c.code === q.client) ?? null
   const status = CAMPAIGN_STATUSES.find((s) => s === q.status)
   const platform = PLATFORMS.find(([key]) => key === q.platform)?.[0]
+  const origin = q.origin === 'internal' || q.origin === 'external' ? q.origin : null
 
   let query = db.from('mkt_campaigns').select('*').order('created_at', { ascending: false }).limit(500)
   if (chosen) query = query.eq('client_id', chosen.id)
   if (status) query = query.eq('status', status)
   else query = query.neq('status', 'archived')
   if (platform) query = query.eq('platform', platform)
+  if (origin) query = query.eq('origin', origin)
   const campaigns = await list<Campaign>(query, 'campaigns')
   const ads = campaigns.length
-    ? await list<Pick<Ad, 'campaign_id' | 'delivery_status' | 'concept_id'>>(db.from('mkt_ads').select('campaign_id, delivery_status, concept_id').in('campaign_id', campaigns.map((c) => c.id)).limit(5000), 'ads')
+    ? await list<Pick<Ad, 'campaign_id' | 'publication_status' | 'delivery_status' | 'concept_id'>>(db.from('mkt_ads').select('campaign_id, publication_status, delivery_status, concept_id').in('campaign_id', campaigns.map((c) => c.id)).limit(5000), 'ads')
     : []
   const clientOf = new Map(clients.map((c) => [c.id, c]))
-  const filtered = Boolean(chosen || status || platform)
+  const filtered = Boolean(chosen || status || platform || origin)
   const newHref = `/marketing/campaigns?new=1${chosen ? `&client=${chosen.code}` : ''}`
 
   return (
@@ -69,7 +72,14 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
         <Field label="Status">
           <select name="status" defaultValue={status ?? ''} className={INPUT}>
             <option value="">All but archived</option>
-            {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{s.replace('_', ' ')}</option>)}
+            {CAMPAIGN_STATUSES.map((s) => <option key={s} value={s}>{CAMPAIGN_STATUS_LABELS[s]}</option>)}
+          </select>
+        </Field>
+        <Field label="Origin">
+          <select name="origin" defaultValue={origin ?? ''} className={INPUT}>
+            <option value="">Made here and recorded from the platform</option>
+            <option value="internal">Made here</option>
+            <option value="external">Recorded from the platform</option>
           </select>
         </Field>
         <Field label="Platform">
@@ -109,12 +119,16 @@ export default async function CampaignsPage({ searchParams }: { searchParams: Pr
                       <Link href={`/marketing/campaigns/${c.id}`} className={`${LINK} break-all`}>{c.name}</Link>
                       <p className="text-xs text-[var(--color-muted)]">
                         {labelOf(PLATFORMS, c.platform)} · {c.objective}
-                        {c.status === 'planned' || c.status === 'in_review' ? ` · checklist ${checklistDone(c)}/${CHECKLIST.length}` : ''}
+                        {c.status === 'draft' || c.status === 'awaiting_approval' ? ` · checklist ${checklistDone(c)}/${CHECKLIST.length}` : ''}
                         {unclassified ? ` · ${unclassified} unclassified ad${unclassified === 1 ? '' : 's'}` : ''}
                       </p>
                     </td>
                     <td className={TD}>{client ? <Link href={`/marketing/clients/${client.code}`} className={LINK}>{client.name}</Link> : '—'}</td>
-                    <td className={TD}><StatusTag status={c.status} /></td>
+                    <td className={TD}>
+                      <StatusTag status={c.status} />
+                      {isExternal(c) ? <Tag tone="wait" title="It was already running at the platform when it was first recorded. Nobody here approved it.">Externally live, not internally approved</Tag> : null}
+                      <span className="block text-xs text-[var(--color-muted)]">{CAMPAIGN_DELIVERY_LABELS[campaignDelivery(own)]}</span>
+                    </td>
                     <td className={TD}><SourceTag source={c.data_source} /></td>
                     <td className={`${TD} tabular-nums`}>{fmtMoney(c.monthly_budget, client?.currency)}</td>
                     <td className={`${TD} whitespace-nowrap`}>{fmtDate(c.launch_date)}</td>

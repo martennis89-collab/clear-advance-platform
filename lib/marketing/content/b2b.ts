@@ -181,7 +181,8 @@ const angles: SeedAngle[] = [
         'Рекламата обещава, страницата изпълнява', ['Рекламата обещава. Страницата изпълнява ли?', 'Доверието започва от съответствието между реклама и страница.'],
         'If we show message match, then marketing-aware clinics will recognise rigour and request a conversation.', { p: ['P01', 'P07'], m: ['M05', 'M01'], o: ['O07'], aw: [3, 4] }),
     ]),
-  angle(8, 'AI patient assistants', 'Answering patients when the clinic cannot',
+  // Held until the service is live for clients: a concept may describe only what is.
+  { ...angle(8, 'AI patient assistants', 'Answering patients when the clinic cannot',
     'Present the text assistant that answers a visitor\'s questions from the clinic\'s approved knowledge and passes consultation requests into the same pipeline. Stress control and limits.',
     'Пациентите питат и в 22:00.',
     'Describe only what is live for the clinic. The assistant does not diagnose or assess suitability, and answers only from approved knowledge. No claims of replacing staff.', [2, 3, 4], [
@@ -193,8 +194,9 @@ const angles: SeedAngle[] = [
         'AI асистентът отговаря само с информация, която Вие сте одобрили. Не поставя диагнози, не преценява кой е подходящ за лечение и при клинични въпроси насочва към консултация. Контролът остава във Вашата клиника.',
         'AI асистент под Ваш контрол', ['AI асистент, който казва само одобреното от Вас.', 'Без диагнози. Без импровизации. С Ваше одобрение.'],
         'If we lead with control and limits, then cautious clinicians will consider an assistant.', { p: ['P09', 'P02'], m: ['M06'], o: ['O04', 'O07'], aw: [3, 4], req: ['ai_assistant_live'] }),
-    ]),
-  angle(9, 'AI-powered dental marketing and operations', 'Using AI where it removes routine',
+    ]), requires: ['ai_assistant_live'] },
+  // Held until the service is live for clients: a concept may describe only what is.
+  { ...angle(9, 'AI-powered dental marketing and operations', 'Using AI where it removes routine',
     'Explain where AI helps in the agency\'s work for a clinic - drafting, analysis, consistency - and where people decide. Practical, not futuristic.',
     'AI за рутината. Хора за решенията.',
     'No claims of autonomous marketing; AI drafts are reviewed by people; clinical claims are reviewed by clinicians.', [2, 3], [
@@ -206,7 +208,7 @@ const angles: SeedAngle[] = [
         'Едни и същи въпроси, едни и същи напомняния, едни и същи обаждания. Част от тази рутина може да се поеме от добре настроена система, за да остане на екипа Ви време за пациентите в клиниката.',
         'По-малко рутина за рецепцията', ['Колко от работата на рецепцията е повторение?', 'Повече време за пациентите в клиниката.'],
         'If we speak to reception workload, then practice managers will champion the conversation.', { p: ['P03', 'P09'], m: ['M04', 'M06'], o: ['O03'], aw: [2, 3], req: ['ai_operations_live'], also: ['B2B-A14'] }),
-    ]),
+    ]), requires: ['ai_operations_live'] },
   angle(10, 'Transparent reporting', 'Reports a clinic owner can read',
     'Show what our report answers: spend, enquiries, relevance, bookings, attendance, what was learned and what happens next - each rate with its denominator, forecasts labelled as forecasts.',
     'Отчет, който се чете без речник.',

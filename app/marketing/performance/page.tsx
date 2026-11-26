@@ -6,6 +6,7 @@ import { dataWarnings, groupLines, loadClientPerformance, makeLine, resolvePerio
 import { DEFINITIONS, bottleneck, div, fmtCount, fmtMoney, fmtRate, maturityNote, type Outcomes } from '@/lib/marketing/metrics'
 import { getSettings, list } from '@/lib/marketing/service'
 import { FORMATS, type Angle, type Asset, type Client, type ClientTreatment, type Concept, type Hook, type Treatment } from '@/lib/marketing/types'
+import { PerformanceCharts } from './charts-panel'
 import { PeriodForm } from './period-form'
 
 export const dynamic = 'force-dynamic'
@@ -48,7 +49,21 @@ export default async function PerformancePage({ searchParams }: {
         title="Performance"
         lead="Delivery from the ad platform and outcomes from the CRM, side by side, with what each figure is a share of."
         crumbs={[['Marketing OS', '/marketing']]}
-        actions={<Link href={`/marketing/campaigns/import${client ? `?client=${client.code}` : ''}`} className={BUTTON}>Import performance</Link>}
+        actions={
+          <>
+            <Link href={`/marketing/campaigns/import${client ? `?client=${client.code}` : ''}`} className={BUTTON}>Import performance</Link>
+            {/* The same client and period as the page. By client is aggregates only, one row per clinic. */}
+            <details className="relative">
+              <summary className={`${BUTTON} cursor-pointer list-none`}>Export CSV</summary>
+              <ul className="absolute right-0 z-10 mt-1 w-56 rounded border border-[var(--color-line)] bg-[var(--color-panel)] py-1 text-sm shadow-sm">
+                {client ? (['campaign', 'ad', 'day'] as const).map((level) => (
+                  <li key={level}><a href={`/marketing/performance/export?client=${client.code}&${periodQuery}&level=${level}`} className="block px-3 py-1.5 hover:bg-[var(--color-page)]">{level === 'campaign' ? 'By campaign' : level === 'ad' ? 'By ad' : 'By day (delivery only)'}</a></li>
+                )) : <li className="px-3 py-1.5 text-xs text-[var(--color-muted)]">Choose a client for campaign, ad and day files.</li>}
+                <li><a href={`/marketing/performance/export?${periodQuery}&level=client`} className="block px-3 py-1.5 hover:bg-[var(--color-page)]">Summary by client (aggregates)</a></li>
+              </ul>
+            </details>
+          </>
+        }
       />
       <Notice error={q.error} ok={q.ok} />
 
@@ -163,6 +178,8 @@ async function ClientView({ db, client, period, today, tab }: { db: Db; client: 
           <Figure label={DEFINITIONS.contracted.label} value={p.hasCrm ? fmtMoney(m.contracted, crmCurrency) : '—'} note={`${p.outcomes?.salesCount ?? 0} sale(s) recorded. Contracted, not collected: collected revenue is not tracked.`} />
         </dl>
       </Panel>
+
+      <PerformanceCharts db={db} p={p} settings={settings} />
 
       <Panel title="By campaign" note="Outcomes here are enquiries matched by exact Meta id only. They will not add up to the totals above when some enquiries are unattributed.">
         {withData.length ? (

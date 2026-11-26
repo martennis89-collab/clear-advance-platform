@@ -1,7 +1,7 @@
 import Link from 'next/link'
 import { BUTTON_PRIMARY, BUTTON_SMALL, Caveat, Empty, Fact, Field, GRID2, INPUT, LINK, Panel, StatusTag, TEXTAREA, Tag } from '@/components/marketing/ui'
 import { fmtMoney } from '@/lib/marketing/metrics'
-import { diffPlaybooks, list, loadPlaybookVersion, type Db, type PlaybookDiff } from '@/lib/marketing/service'
+import { KEEPABLE_FIELDS, diffPlaybooks, list, loadPlaybookVersion, type Db, type PlaybookDiff } from '@/lib/marketing/service'
 import type { Client, ClientTreatment, Playbook, Treatment } from '@/lib/marketing/types'
 import { acceptUpdate, addTreatment, saveClientTreatment } from '../actions'
 
@@ -20,12 +20,20 @@ export async function TreatmentsTab({ db, client, writable }: { db: Db; client: 
     const playbook = playbooks.find((p) => p.id === ct.playbook_id) ?? null
     let diff: PlaybookDiff | null = null
     let diffMissing = false
+    // Concepts whose wording changed between the client's version and the latest: the client may keep its current wording for these.
+    let keepable: { id: string; code: string; title: string; fields: string[] }[] = []
     if (playbook && playbook.published_version > ct.playbook_version) {
       const [from, to] = await Promise.all([loadPlaybookVersion(db, playbook.id, ct.playbook_version), loadPlaybookVersion(db, playbook.id, playbook.published_version)])
-      if (to) diff = diffPlaybooks(from, to)
-      else diffMissing = true
+      if (to) {
+        diff = diffPlaybooks(from, to)
+        keepable = from ? diff.changed.filter((x) => x.type === 'concept').flatMap((x) => {
+          const fields = x.fields.filter((f) => (KEEPABLE_FIELDS as readonly string[]).includes(f))
+          const concept = to.concepts.find((c) => c.code === x.code)
+          return fields.length && concept && from.concepts.some((c) => c.id === concept.id) ? [{ id: concept.id, code: x.code, title: x.title, fields }] : []
+        }) : []
+      } else diffMissing = true
     }
-    return { ct, playbook, diff, diffMissing, treatment: treatments.find((t) => t.id === ct.treatment_id) ?? null }
+    return { ct, playbook, diff, diffMissing, keepable, treatment: treatments.find((t) => t.id === ct.treatment_id) ?? null }
   }))
   const unassigned = treatments.filter((t) => !cts.some((ct) => ct.treatment_id === t.id))
 
@@ -33,7 +41,7 @@ export async function TreatmentsTab({ db, client, writable }: { db: Db; client: 
     <div className="flex flex-col gap-4">
       {rows.length === 0 ? (
         <Empty>No treatment is assigned. A treatment gives this client its master playbook: angles, concepts, hooks and offer templates. Add one below.</Empty>
-      ) : rows.map(({ ct, playbook, diff, diffMissing, treatment }) => (
+      ) : rows.map(({ ct, playbook, diff, diffMissing, keepable, treatment }) => (
         <Panel
           key={ct.id}
           title={treatment?.name ?? 'Archived treatment'}
@@ -54,13 +62,26 @@ export async function TreatmentsTab({ db, client, writable }: { db: Db; client: 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-sm font-medium">Playbook update available: v{ct.playbook_version} → v{playbook.published_version}</p>
                 {writable ? (
-                  <form action={acceptUpdate}>
+                  <form action={acceptUpdate} id={`accept-${ct.id}`}>
                     <input type="hidden" name="code" value={client.code} />
                     <input type="hidden" name="ct" value={ct.id} />
                     <button type="submit" className={BUTTON_PRIMARY}>Accept update</button>
                   </form>
                 ) : null}
               </div>
+              {writable && keepable.length ? (
+                <fieldset className="flex flex-col gap-1.5 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-3 text-sm">
+                  <legend className="px-1 text-xs font-medium text-[var(--color-muted)]">Keep this client&apos;s current wording for (optional)</legend>
+                  {keepable.map((k) => (
+                    <label key={k.id} className="flex flex-wrap items-baseline gap-2">
+                      <input type="checkbox" name="keep" value={k.id} form={`accept-${ct.id}`} />
+                      <span className="font-medium">{k.code}</span> <span className="min-w-0 break-words">{k.title}</span>
+                      <span className="text-xs text-[var(--color-muted)]">({k.fields.map((f) => f.replaceAll('_', ' ')).join(', ')} changed)</span>
+                    </label>
+                  ))}
+                  <p className="text-[11px] leading-4 text-[var(--color-muted)]">For a ticked concept, the v{ct.playbook_version} wording of each changed field is saved as this client&apos;s own wording when you accept, so its briefs read as they do today. Wording the client already changed is kept as it is. Added and removed concepts cannot be kept.</p>
+                </fieldset>
+              ) : null}
               <p className="text-xs text-[var(--color-muted)]">Accepting moves this client to the newer version for work made from now on. Existing briefs and experiments keep the version they were made on. Client overrides are kept.</p>
               {diffMissing ? <Caveat>The snapshot of the newer version could not be read, so the difference cannot be shown.</Caveat> : null}
               {diff ? <Diff diff={diff} /> : null}

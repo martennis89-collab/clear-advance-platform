@@ -55,7 +55,7 @@ export default async function TestingPage({ searchParams }: {
         title="Testing lab"
         lead="Experiments are written down before they run: the hypothesis, the metric that decides, the date it will be judged. Afterwards a person records what the evidence supports."
         crumbs={[['Marketing OS', '/marketing']]}
-        actions={can('write') ? <Link href={newHref} className={BUTTON_PRIMARY}>New experiment</Link> : null}
+        actions={<>{can('write') ? <Link href={newHref} className={BUTTON_PRIMARY}>New experiment</Link> : null}<a href={`/marketing/testing/export${filterQuery ? `?${filterQuery}` : ''}`} className={BUTTON}>Export CSV</a></>}
       />
       <Notice error={q.error} ok={q.ok} />
 

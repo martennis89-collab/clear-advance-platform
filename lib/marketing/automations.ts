@@ -84,7 +84,7 @@ async function assetAwaitingReview(ctx: Context): Promise<Outcome> {
 }
 
 async function campaignReviewDue(ctx: Context): Promise<Outcome> {
-  const due = await list<Campaign>(ctx.db.from('mkt_campaigns').select('*').eq('status', 'live').lte('review_date', ctx.today), 'campaigns')
+  const due = await list<Campaign>(ctx.db.from('mkt_campaigns').select('*').eq('status', 'published').lte('review_date', ctx.today), 'campaigns')
   return createTasks(ctx, due.map((c) => ({
     client_id: c.client_id, title: `Review campaign: ${c.name.slice(0, 160)}`, body: 'Review delivery and the CRM outcomes for its enquiries, then set the next review date.',
     kind: 'review', category: 'review', due_date: ctx.today, assignee_id: c.owner_id, entity_type: 'campaign', entity_id: c.id,

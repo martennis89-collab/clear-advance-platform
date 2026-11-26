@@ -84,7 +84,7 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
     list<Pick<Asset, 'id' | 'title' | 'status' | 'client_id' | 'updated_at'>>(db.from('mkt_assets').select('id, title, status, client_id, updated_at').in('status', ['draft', 'revision_requested', 'in_review']).order('updated_at'), 'assets'),
     list<Pick<Brief, 'id' | 'title' | 'code' | 'client_id'>>(db.from('mkt_briefs').select('id, title, code, client_id').eq('status', 'in_review'), 'briefs'),
     list<Pick<Experiment, 'id' | 'title' | 'status' | 'review_date' | 'client_id'>>(db.from('mkt_experiments').select('id, title, status, review_date, client_id').in('status', ['running', 'in_review']), 'experiments'),
-    list<Pick<Campaign, 'id' | 'name' | 'status' | 'review_date' | 'launch_date' | 'client_id'>>(db.from('mkt_campaigns').select('id, name, status, review_date, launch_date, client_id').in('status', ['planned', 'in_review', 'approved', 'live']), 'campaigns'),
+    list<Pick<Campaign, 'id' | 'name' | 'status' | 'origin' | 'adopted_at' | 'review_date' | 'launch_date' | 'client_id'>>(db.from('mkt_campaigns').select('id, name, status, origin, adopted_at, review_date, launch_date, client_id').in('status', ['draft', 'awaiting_approval', 'approved', 'ready', 'published']), 'campaigns'),
     list<SyncRun>(db.from('mkt_sync_runs').select('id, provider, mode, status, error, started_at, finished_at').order('started_at', { ascending: false }).limit(200), 'sync runs'),
     list<Perf>(db.from('mkt_performance').select('client_id, campaign_id, ad_id, day, spend, impressions, clicks, source').gte('day', from30).lte('day', today).limit(20000), 'performance'),
     list<Opportunity>(db.from('mkt_opportunities').select('*').eq('status', 'open').order('score', { ascending: false }).limit(8), 'opportunities'),
@@ -103,7 +103,7 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
   const inReview = assets.filter((a) => a.status === 'in_review')
   const inProduction = assets.filter((a) => a.status !== 'in_review')
   const lateExperiments = experiments.filter((e) => e.review_date && e.review_date < today)
-  const lateCampaigns = campaigns.filter((c) => c.status === 'live' && c.review_date && c.review_date < today)
+  const lateCampaigns = campaigns.filter((c) => c.status === 'published' && c.review_date && c.review_date < today)
   const latestRun = new Map<string, SyncRun>()
   for (const r of runs) if (!latestRun.has(r.provider)) latestRun.set(r.provider, r)
   const failedRuns = [...latestRun.values()].filter((r) => r.status === 'failed')
@@ -193,7 +193,7 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
             {launches.length ? (
               <ul className="mt-1 flex flex-col gap-1">
                 {launches.slice(0, 6).map((c) => (
-                  <li key={c.id}><Link href={hrefFor('campaign', c.id)} className={LINK}>{c.name}</Link> <span className="text-[var(--color-muted)]">· {fmtDay(c.launch_date!)}{c.status !== 'approved' && c.status !== 'live' ? ` · ${words(c.status).toLowerCase()}, not approved` : ''}</span></li>
+                  <li key={c.id}><Link href={hrefFor('campaign', c.id)} className={LINK}>{c.name}</Link> <span className="text-[var(--color-muted)]">· {fmtDay(c.launch_date!)}{c.origin === 'external' && !c.adopted_at ? ' · externally live, not internally approved' : !['approved', 'ready', 'published'].includes(c.status) ? ` · ${words(c.status).toLowerCase()}, not approved` : ''}</span></li>
                 ))}
               </ul>
             ) : <p className="mt-1 text-[var(--color-muted)]">No launch is dated.</p>}
@@ -206,7 +206,7 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
       <dl key="counters" className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         {([
           ['Active clients', clients.filter((c) => c.status === 'active').length, '/marketing/clients?status=active', onboarding.length ? `${onboarding.length} onboarding` : undefined],
-          ['Live campaigns', campaigns.filter((c) => c.status === 'live').length, '/marketing/campaigns?status=live', 'Marked live; delivery is shown under spend'],
+          ['Published campaigns', campaigns.filter((c) => c.status === 'published').length, '/marketing/campaigns?status=published', 'Recorded as published; delivery is shown under spend'],
           ['Running experiments', experiments.filter((e) => e.status === 'running').length, '/marketing/testing?status=running', undefined],
           ['Creatives in production', inProduction.length, '/marketing/library?status=draft', 'Draft or revision requested'],
           ['Creatives awaiting approval', inReview.length, '/marketing/tasks?view=approvals', undefined],
