@@ -208,6 +208,44 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
   return added
 }
 
+/**
+ * Bring restrictions in the shipped library onto rows that already exist.
+ * `seedLibrary` never touches an existing row, so a fact a concept was later
+ * found to need ("the AI assistant is live") would otherwise never reach a
+ * database seeded before it was written down.
+ *
+ * It only ADDS a `requires` key, matched by code. It never removes one, never
+ * edits copy, and a row someone archived or rewrote keeps all of that. A
+ * concept needs what its angle needs, as when it was first seeded. Safe to run
+ * every time; the second run changes nothing.
+ */
+export async function applyContentGuards(db: Db, content: SeedContent): Promise<{ angles: number; concepts: number }> {
+  const wanted = { angles: new Map<string, string[]>(), concepts: new Map<string, string[]>() }
+  for (const pb of content.playbooks) for (const a of pb.angles) {
+    if (a.requires?.length) wanted.angles.set(a.code, a.requires)
+    for (const c of a.concepts) {
+      const requires = [...new Set([...(a.requires ?? []), ...(c.requires ?? [])])]
+      if (requires.length) wanted.concepts.set(c.code, requires)
+    }
+  }
+  const changed = { angles: 0, concepts: 0 }
+  const codes: string[] = []
+  for (const [kind, table] of [['angles', 'mkt_angles'], ['concepts', 'mkt_concepts']] as const) {
+    const want = wanted[kind]
+    if (!want.size) continue
+    const rows = await list<{ id: string; code: string; requires: string[] }>(db.from(table).select('id, code, requires').in('code', [...want.keys()]), table)
+    for (const row of rows) {
+      const missing = want.get(row.code)!.filter((r) => !(row.requires ?? []).includes(r))
+      if (!missing.length) continue
+      await must(db.from(table).update({ requires: [...(row.requires ?? []), ...missing] }).eq('id', row.id).select('id'), table)
+      changed[kind]++
+      codes.push(row.code)
+    }
+  }
+  if (codes.length) await log(db, 'library.guards_applied', {}, { ...changed, codes: codes.slice(0, 100) })
+  return changed
+}
+
 // --------------------------------------------------------------- playbooks
 export interface PlaybookSnapshot {
   playbook: Pick<Playbook, 'title' | 'sections' | 'maturity'>
