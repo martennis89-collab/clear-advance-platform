@@ -20,11 +20,15 @@ import type { Asset, Campaign, Client, ClientTreatment, Experiment, Playbook, Se
  *
  * Each rule runs in its own try/catch: one failing does not stop the rest,
  * and the report says which it was.
+ *
+ * The worker runs each rule as a scheduled job through lib/marketing/jobs.ts
+ * (its schedule is on its mkt_automations row); runAutomations below runs
+ * them all at once, unscheduled, and is kept for tests and manual use.
  */
 
 export interface RuleReport { code: string; enabled: boolean; ok: boolean; planned: number; applied: number; error: string | null }
-interface Outcome { planned: number; applied: number }
-interface Context { db: Db; today: string; dryRun: boolean }
+export interface Outcome { planned: number; applied: number }
+export interface Context { db: Db; today: string; dryRun: boolean }
 
 type NewTask = Pick<Task, 'title' | 'category'> & Partial<Pick<Task, 'client_id' | 'body' | 'kind' | 'priority' | 'due_date' | 'assignee_id' | 'entity_type' | 'entity_id'>> & { dedupe_key: string }
 

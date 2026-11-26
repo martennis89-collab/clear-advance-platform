@@ -1,6 +1,8 @@
 'use server'
 
 import { lines, run, text } from '@/lib/marketing/actions'
+import { UnknownJobError, loadJobs, runJobs, type JobReport } from '@/lib/marketing/jobs'
+import { hhmm, nextDue } from '@/lib/marketing/schedule'
 import { MarketingError, getSettings, log, must, saveVersion, type Db } from '@/lib/marketing/service'
 import { ROLE_LABELS, type MktRole, type Prompt, type Settings } from '@/lib/marketing/types'
 
@@ -234,5 +236,74 @@ export async function setAutomation(form: FormData) {
     await must(db.from('mkt_automations').update({ enabled, updated_by: session.id }).eq('code', code).select().single(), 'automation')
     await log(db, enabled ? 'automation.enabled' : 'automation.disabled', { type: 'automation' }, { code })
     return { ok: enabled ? 'Switched on.' : 'Switched off. Tasks it already created are not removed.' }
+  })
+}
+
+/**
+ * When a rule or job runs. One shape at a time (the table's constraints insist
+ * too): every N minutes (30 at least, because the worker is pinged every 15),
+ * daily at a local time, monthly on a day at a time, or manual only.
+ */
+export async function saveSchedule(form: FormData) {
+  await run(`${BACK}?tab=automations`, 'admin', async ({ db, session }) => {
+    const code = text(form, 'code')
+    const job = (await loadJobs(db)).find((j) => j.code === code)
+    if (!job) throw new MarketingError('That automation does not exist.')
+    const shape = text(form, 'shape')
+    const patch = { interval_minutes: null as number | null, daily_at: null as string | null, monthly_on: null as number | null }
+    if (shape === 'interval') {
+      const minutes = Number(text(form, 'interval_minutes'))
+      if (!Number.isInteger(minutes) || minutes < 30 || minutes > 10080) throw new MarketingError('The interval is a whole number of minutes from 30 to 10080 (one week).')
+      patch.interval_minutes = minutes
+    } else if (shape === 'daily' || shape === 'monthly') {
+      const time = hhmm(text(form, 'daily_at'))
+      if (!time) throw new MarketingError('Give the time as HH:MM, for example 08:00.')
+      patch.daily_at = time
+      if (shape === 'monthly') {
+        const day = Number(text(form, 'monthly_on'))
+        if (!Number.isInteger(day) || day < 1 || day > 31) throw new MarketingError('The day of the month is a number from 1 to 31 (a shorter month runs on its last day).')
+        patch.monthly_on = day
+      }
+    } else if (shape !== 'manual') throw new MarketingError('Choose how often it runs.')
+    const next = nextDue({ ...job, ...patch }, new Date())
+    await must(db.from('mkt_automations').update({ ...patch, next_due_at: next, updated_by: session.id }).eq('code', code).select().single(), 'automation')
+    await log(db, 'automation.rescheduled', { type: 'automation' }, { code, shape, interval_minutes: patch.interval_minutes, daily_at: patch.daily_at, monthly_on: patch.monthly_on })
+    return { ok: shape === 'manual' ? 'Saved: it now runs only when someone presses "Run now".' : 'Schedule saved.' }
+  })
+}
+
+/**
+ * Run one rule or job now, as the signed-in admin, through the same path the
+ * worker uses: its switch, its connection and the claim all apply, so this
+ * cannot run something twice at once or before its connection is verified.
+ */
+export async function runJobNow(form: FormData) {
+  await run(`${BACK}?tab=automations`, 'admin', async ({ db, session }) => {
+    const code = text(form, 'code')
+    let report: JobReport | undefined
+    try {
+      ;[report] = await runJobs(db, { only: code, actor: session.id })
+    } catch (err) {
+      if (err instanceof UnknownJobError) throw new MarketingError('That automation does not exist.')
+      throw err
+    }
+    if (!report) throw new MarketingError('That automation does not exist.')
+    if (report.status === 'paused') throw new MarketingError('All scheduled jobs are paused. Resume them first.')
+    if (report.status === 'disabled') throw new MarketingError('It is switched off. Switch it on first.')
+    if (report.status === 'waiting') throw new MarketingError(`Not run: ${report.result?.replace(/^waiting:\s*/, '')}. It runs once the connection is verified live on the Integration Centre.`)
+    if (report.status === 'busy') throw new MarketingError('It is running already. Try again in a few minutes.')
+    if (report.status === 'unknown') throw new MarketingError('There is no code behind that row, so there is nothing to run.')
+    if (report.status === 'failed' || report.status === 'timeout') throw new MarketingError(`It ran and failed: ${report.result ?? 'no detail'}.`)
+    return { ok: `Ran: ${report.result ?? 'done'}.` }
+  })
+}
+
+/** Pause or resume every scheduled job at once. While paused nothing runs, by schedule or by "Run now". */
+export async function setJobsPaused(form: FormData) {
+  await run(`${BACK}?tab=automations`, 'admin', async ({ db, session }) => {
+    const paused = text(form, 'paused') === '1'
+    await must(db.from('mkt_settings').update({ jobs_paused: paused, updated_by: session.id, updated_at: new Date().toISOString() }).eq('id', true).select().single(), 'settings')
+    await log(db, paused ? 'automation.paused' : 'automation.resumed', { type: 'settings' }, { jobs_paused: paused })
+    return { ok: paused ? 'All scheduled jobs are paused. Nothing runs until they are resumed.' : 'Resumed. Jobs that are due run on the next call of the worker.' }
   })
 }

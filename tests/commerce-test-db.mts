@@ -3,7 +3,10 @@ import { readFile, readdir } from 'node:fs/promises'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
 export async function commerceDatabase() {
-  const db = new PGlite()
+  // TEST_DB_FACTORY names a module whose create() returns a database with the
+  // same few methods, backed by a real server: used to run this suite against
+  // the PostgreSQL version production runs. Unset, as always: in-memory.
+  const db: PGlite = process.env.TEST_DB_FACTORY ? await (await import(process.env.TEST_DB_FACTORY)).create() : new PGlite()
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth; create table auth.users(id uuid primary key, email text, raw_user_meta_data jsonb);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;

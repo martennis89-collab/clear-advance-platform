@@ -8,11 +8,13 @@ import {
 import { requireMarketing, roleCan } from '@/lib/marketing/access'
 import { PRODUCTION_STANDARD } from '@/lib/marketing/brief'
 import { peopleNames } from '@/lib/marketing/people'
+import { CONNECTION_LABELS, JOBS, envAdapters, jobsPaused, loadJobs, verifiedConnections, waitingFor } from '@/lib/marketing/jobs'
+import { describeSchedule, nextDue, shapeOf } from '@/lib/marketing/schedule'
 import { getSettings, list } from '@/lib/marketing/service'
 import { ROLE_LABELS, type MktPermission, type MktRole, type Prompt, type Settings, type Staff } from '@/lib/marketing/types'
 import { staffNames } from '../intelligence/people'
 import {
-  addStaff, approvePrompt, changeStaff, restorePrompt, saveAllowlist, saveGeneral, saveHeuristics, savePrompt, saveRhythm, saveThresholds, setAutomation, withdrawPrompt,
+  addStaff, approvePrompt, changeStaff, restorePrompt, saveAllowlist, saveGeneral, saveHeuristics, savePrompt, runJobNow, saveRhythm, saveSchedule, saveThresholds, setAutomation, setJobsPaused, withdrawPrompt,
 } from './actions'
 
 export const dynamic = 'force-dynamic'
@@ -398,42 +400,126 @@ async function Prompts({ context: { db, can } }: { context: Context }) {
 }
 
 // ------------------------------------------------------------- automations
+const STATUS_TONE: Record<string, 'good' | 'stop' | 'wait'> = { ok: 'good', failed: 'stop', waiting: 'wait' }
+
 async function Automations({ context: { db, can } }: { context: Context }) {
-  const rows = await list<{ code: string; title: string; description: string; enabled: boolean; last_run_at: string | null; last_result: string | null }>(db.from('mkt_automations').select('*').order('title'), 'automations')
+  const [jobs, verified, paused] = await Promise.all([loadJobs(db), verifiedConnections(db), jobsPaused(db)])
+  const adapters = envAdapters()
   const admin = can('admin')
+  const now = new Date()
   return (
-    <Panel title="Automations" note="A fixed set of rules, each with a switch.">
+    <Panel title="Automations and scheduled jobs" note="A fixed set of rules and jobs, each with a switch and a schedule.">
       <div className="flex flex-col gap-3">
         <p className={`max-w-3xl text-sm ${MUTED}`}>
-          These are fixed rules written in code, not a workflow builder: there is nothing to configure beyond on and off, and no way to add one from here.
-          Each creates a task or a notification for a member of staff, or recomputes a list. None of them can spend money, change a budget, publish or pause an advertisement, send anything to a patient or a clinic, or send anything to an ad platform.
+          These are fixed rules and jobs written in code, not a workflow builder: what can be changed here is whether each runs and when, and there is no way to add one from here.
+          They create tasks and in-app notifications, recompute lists, and read from Meta. None of them can spend money, change a budget, publish or pause an advertisement, send an e-mail, send anything to a patient or a clinic, or send anything to an ad platform.
         </p>
-        {rows.length ? (
+        <Caveat>
+          What runs them: the database&rsquo;s scheduler (pg_cron) calls the worker every 15 minutes, but only once someone has switched that on: stored the worker&rsquo;s address and its bearer secret in the database vault and created the schedule (docs/marketing/RELEASE.md). The release does neither. Until then nothing runs by itself; &ldquo;Run now&rdquo; still works.
+          A job that needs a connection stays idle, and says &ldquo;Waiting&rdquo;, until a person has verified that connection live with &ldquo;Test connection&rdquo; on the <Link href="/marketing/integrations" className={LINK}>Integration Centre</Link>. A test-fixture run never counts.
+        </Caveat>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          {paused ? <Tag tone="stop">All scheduled jobs are paused</Tag> : <Tag tone="good">Scheduled jobs are running</Tag>}
+          <span className={MUTED}>{paused ? 'Nothing runs, by schedule or by "Run now", and nothing is marked as run, until they are resumed.' : 'Each runs when it is due and switched on.'}</span>
+          {admin ? (
+            <form action={setJobsPaused}>
+              <input type="hidden" name="paused" value={paused ? '0' : '1'} />
+              <button type="submit" className={BUTTON_SMALL}>{paused ? 'Resume' : 'Pause all scheduled jobs'}</button>
+            </form>
+          ) : null}
+        </div>
+        {jobs.length ? (
           <div className={TABLE_WRAP}>
             <table className={TABLE}>
-              <thead><tr><th className={TH}>Rule</th><th className={TH}>State</th><th className={TH}>Last run</th><th className={TH}>Last result</th>{admin ? <th className={TH}><span className="sr-only">Switch</span></th> : null}</tr></thead>
+              <thead><tr><th className={TH}>Rule or job</th><th className={TH}>Schedule</th><th className={TH}>Needs</th><th className={TH}>State</th><th className={TH}>Last run</th><th className={TH}>Result</th><th className={TH}>Next due</th>{admin ? <th className={TH}><span className="sr-only">Actions</span></th> : null}</tr></thead>
               <tbody>
-                {rows.map((a) => (
-                  <tr key={a.code}>
-                    <td className={`${TD} min-w-64`}><span className="font-medium">{a.title}</span><p className={`text-xs ${MUTED}`}>{a.description}</p></td>
-                    <td className={TD}>{a.enabled ? <Tag tone="good">On</Tag> : <Tag>Off</Tag>}</td>
-                    <td className={`${TD} whitespace-nowrap`}>{a.last_run_at ? fmtWhen(a.last_run_at) : <span className={MUTED}>Never run</span>}</td>
-                    <td className={`${TD} min-w-40 break-words`}>{a.last_result ?? <span className={MUTED}>—</span>}</td>
-                    {admin ? (
-                      <td className={TD}>
-                        <form action={setAutomation}>
-                          <input type="hidden" name="code" value={a.code} /><input type="hidden" name="enabled" value={a.enabled ? '0' : '1'} />
-                          <button type="submit" className={BUTTON_SMALL}>{a.enabled ? 'Switch off' : 'Switch on'}</button>
-                        </form>
+                {jobs.map((a) => {
+                  const shape = shapeOf(a)
+                  const waiting = a.enabled ? waitingFor(a, adapters, verified) : null
+                  const due = a.enabled && !waiting ? nextDue(a, now) : null
+                  return (
+                    <tr key={a.code}>
+                      <td className={`${TD} min-w-64`}>
+                        <span className="font-medium">{a.title}</span> <Tag>{a.kind === 'job' ? 'Job' : 'Rule'}</Tag>
+                        <p className={`text-xs ${MUTED}`}>{a.description}</p>
+                        <p className={`text-xs ${MUTED}`}><code className={CODE}>{a.code}</code>{JOBS[a.code] ? null : ' - no code behind this row, so it does nothing'}</p>
                       </td>
-                    ) : null}
-                  </tr>
-                ))}
+                      <td className={`${TD} min-w-44`}>
+                        <span>{describeSchedule(a)}</span>
+                        {admin ? (
+                          <details className="mt-1">
+                            <summary className={`cursor-pointer text-xs ${LINK}`}>Change</summary>
+                            <form action={saveSchedule} className="mt-2 flex flex-col gap-2">
+                              <input type="hidden" name="code" value={a.code} />
+                              <fieldset className="flex flex-col gap-1 text-xs">
+                                <legend className="sr-only">How often</legend>
+                                <label className="flex items-center gap-1.5"><input type="radio" name="shape" value="interval" defaultChecked={shape === 'interval'} /> Every N minutes</label>
+                                <label className="flex items-center gap-1.5"><input type="radio" name="shape" value="daily" defaultChecked={shape === 'daily'} /> Daily at a time</label>
+                                <label className="flex items-center gap-1.5"><input type="radio" name="shape" value="monthly" defaultChecked={shape === 'monthly'} /> Monthly on a day, at a time</label>
+                                <label className="flex items-center gap-1.5"><input type="radio" name="shape" value="manual" defaultChecked={shape === 'manual'} /> Manual only</label>
+                              </fieldset>
+                              <Field label="Minutes (at least 30)"><input className={INPUT} type="number" name="interval_minutes" min={30} max={10080} step={1} defaultValue={a.interval_minutes ?? 180} /></Field>
+                              <Field label={`Time (${a.timezone})`}><input className={INPUT} type="time" name="daily_at" defaultValue={a.daily_at ?? '08:00'} /></Field>
+                              <Field label="Day of the month"><input className={INPUT} type="number" name="monthly_on" min={1} max={31} step={1} defaultValue={a.monthly_on ?? 1} /></Field>
+                              <button type="submit" className={BUTTON_SMALL}>Save schedule</button>
+                            </form>
+                          </details>
+                        ) : null}
+                      </td>
+                      <td className={TD}>
+                        {a.requires ? (
+                          <>
+                            <span>{CONNECTION_LABELS[a.requires]}</span>
+                            <p className="mt-0.5">{verified.has(a.requires) && adapters.configured(a.requires) ? <Tag tone="good">Verified live</Tag> : !adapters.configured(a.requires) ? <Tag tone="wait">Not configured</Tag> : <Tag tone="wait">Not verified live</Tag>}</p>
+                          </>
+                        ) : <span className={MUTED}>Nothing</span>}
+                      </td>
+                      <td className={TD}>
+                        <div className="flex flex-col items-start gap-1">
+                          {a.enabled ? <Tag tone="good">On</Tag> : <Tag>Off</Tag>}
+                          {waiting ? <Tag tone="wait">Waiting: {CONNECTION_LABELS[a.requires!]} {waiting.endsWith('not configured') ? 'not configured' : 'not verified live'}</Tag> : null}
+                          {a.locked_until && Date.parse(a.locked_until) > now.getTime() ? <Tag tone="info">Running</Tag> : null}
+                        </div>
+                      </td>
+                      <td className={`${TD} whitespace-nowrap`}>
+                        {a.last_run_at ? fmtWhen(a.last_run_at) : <span className={MUTED}>Never run</span>}
+                        {a.last_duration_ms !== null && a.last_duration_ms !== undefined && a.last_run_at ? <p className={`text-xs ${MUTED}`}>{(a.last_duration_ms / 1000).toFixed(1)} s</p> : null}
+                      </td>
+                      <td className={`${TD} min-w-40 break-words`}>
+                        {a.last_status ? <Tag tone={STATUS_TONE[a.last_status] ?? 'quiet'}>{a.last_status}</Tag> : null}
+                        <p className="text-xs">{a.last_result ?? <span className={MUTED}>—</span>}</p>
+                      </td>
+                      <td className={`${TD} whitespace-nowrap`}>
+                        {!a.enabled ? <span className={MUTED}>Off</span>
+                          : shape === 'manual' ? <span className={MUTED}>Manual only</span>
+                          : paused ? <span className={MUTED}>Paused</span>
+                          : waiting ? <span className={MUTED}>When verified</span>
+                          : due && Date.parse(due) <= now.getTime() ? 'Due now' : due ? fmtWhen(due) : <span className={MUTED}>—</span>}
+                      </td>
+                      {admin ? (
+                        <td className={TD}>
+                          <div className="flex flex-col items-start gap-1">
+                            <form action={setAutomation}>
+                              <input type="hidden" name="code" value={a.code} /><input type="hidden" name="enabled" value={a.enabled ? '0' : '1'} />
+                              <button type="submit" className={BUTTON_SMALL}>{a.enabled ? 'Switch off' : 'Switch on'}</button>
+                            </form>
+                            {a.enabled && JOBS[a.code] ? (
+                              <form action={runJobNow}>
+                                <input type="hidden" name="code" value={a.code} />
+                                <button type="submit" className={BUTTON_SMALL} disabled={Boolean(waiting) || paused} title={paused ? 'All scheduled jobs are paused' : waiting ? 'Its connection is not verified live yet' : undefined}>Run now</button>
+                              </form>
+                            ) : null}
+                          </div>
+                        </td>
+                      ) : null}
+                    </tr>
+                  )
+                })}
               </tbody>
             </table>
           </div>
         ) : <p className={`text-sm ${MUTED}`}>No automations are defined in this database.</p>}
-        <p className={`text-xs ${MUTED}`}>&ldquo;On&rdquo; means the rule may run. Whether it has run is the &ldquo;last run&rdquo; column: a rule that has never run has done nothing.</p>
+        <p className={`text-xs ${MUTED}`}>&ldquo;On&rdquo; means it may run. Whether it has run is the &ldquo;last run&rdquo; column: one that has never run has done nothing. A missed slot (the worker was not called) runs once on the next call, not once per missed day. Results hold counts and codes only.</p>
         {!admin ? <ReadOnly /> : null}
       </div>
     </Panel>

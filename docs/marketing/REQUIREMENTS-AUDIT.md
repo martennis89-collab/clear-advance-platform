@@ -31,7 +31,7 @@ Three things are true and should not be lost in that sentence:
 | **Tested** | An automated test on the real migrations in an in-memory Postgres |
 | **Fixture** | Code exercised against a recorded or scripted provider response. Says nothing about the live service |
 
-The local stack: PostgreSQL 16 with migrations 0001-0039 applied in order; PostgREST in
+The local stack: PostgreSQL 16 for the three QA passes, and PostgreSQL 17.12 (production runs 17.6) for the final run, each with migrations 0001-0039 applied in order; PostgREST in
 front of it, so row level security decided every read and write; **the real Supabase
 storage service** (`supabase/storage-api`) with the private bucket; a small stand-in for
 Supabase Auth (password login and JWTs: the one part that is not the real thing).
@@ -41,14 +41,16 @@ Synthetic clients, enquiries and files only.
 
 | | |
 |---|---|
-| Automated tests | **542 of 542 pass**, on any calendar date. 49 test files; 16 are the Marketing OS's, with 250 tests |
+| Automated tests | **574 of 574 pass**, on any calendar date, in memory and again with every test database on a PostgreSQL 17.12 server. 52 test files; 19 are the Marketing OS's, with 282 tests |
 | Type check | Clean |
 | Production build | Succeeds; 53 `/marketing` routes |
 | Browser workflows | 30 workflow groups across three QA passes, all passing after fixes |
 | Defects found in browser QA and fixed | About 20 in application code, 5 closed in the database (below) |
 | Routes on the production build | 57 opened with realistic data: no server error, no console error, no sideways scroll |
 | Responsive | 56 routes at 1440, 768 and 375 px; AI strategist additionally at 320, 390 and 430 px |
-| Migration safety | 0038 + 0039 applied twice on a fresh database: a fingerprint of every existing column, policy, trigger and function body is identical before and after |
+| Migration safety | 0038 + 0039 applied twice on a fresh PostgreSQL 17 database: a fingerprint of every existing column, constraint, policy, trigger, index, grant and function body is identical before and after. Results in `RELEASE.md`, "PostgreSQL 17" |
+| Migration history | Production records 0001-0030 although 0031-0037 are applied. Reconciled object by object in `MIGRATION-RECONCILIATION.md`; the repair is prepared and has not been run |
+| Scheduled jobs | 13 (8 rules, 5 jobs) with schedules in Europe/Sofia, a claim that prevents overlap, a global pause, and no schedule created by the release. 26 tests; the worker and the Automations screen driven on the production build |
 
 ## The six release-critical defects
 
@@ -98,7 +100,7 @@ deletion behaviour; agency-only access; marketing staff without patient access; 
 | Economics calculator | Browser; arithmetic tested against hand-computed fixtures |
 | Reports: draft, commentary, approval, CSV, **application-generated PDF** | Browser: valid PDF, readable Bulgarian, watermark on anything not approved, internal notes absent |
 | CSV exports: coverage, campaign performance, client performance, experiments, research, creative inventory | Browser |
-| Tasks, calendar, Command Centre, My work, review queue, the eight automations | Browser; automations tested |
+| Tasks, calendar, Command Centre, My work, review queue, the eight rules and five scheduled jobs | Browser; rules and jobs tested |
 | AI strategist: ten operational questions, seven draft types, safety | Tested with a database behind each question; browser with a test adapter; the no-AI fallback on the production build |
 | Integration Centre: status, configuration, per-client settings, test connection, sync, failure messages | Browser, in fixture mode and with fixtures off |
 | Existing application | Browser: clinic dashboard, lead status change (history and tracking event still written), admin console |
@@ -165,9 +167,11 @@ collected revenue (not tracked anywhere in the platform).
 8. **A file matching only an archived asset** uploads, is recognised as a duplicate, and
    is removed again: nothing is orphaned, but the message could be clearer.
 9. **Submitting the uploader before the page finishes loading** does nothing useful.
-10. **"ортодонт"** appears in about 40 Invisalign strings; it is a specialist title and
-    nothing enforces that the clinician holds it. Likewise nothing enforces that a clinic
-    is a verified Invisalign provider before the brand name is used. Both are in the copy
-    guidance for the human review.
+10. **"ортодонт" and the Invisalign name** are now held, not merely flagged: a concept or
+    brief whose wording uses the specialist title needs the client's verified fact
+    "the treating clinician holds the orthodontist specialty", and one that uses the brand
+    name needs "Invisalign provider status" (`lib/marketing/terminology.ts`). The rule
+    matches wording; it cannot judge a claim made in other words, which is what the human
+    Bulgarian and clinical reviews are for. Neither review has happened.
 11. **No administrator guide** as a separate document: `MARKETING-OS.md` sections 5, 9
     and 11 and `RELEASE.md` cover it.

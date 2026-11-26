@@ -73,7 +73,8 @@ async function exercise(db: Database, code: string, today: string, arrange: () =
 
 test('the registry holds exactly the eight rules the migration has switches for', async () => {
   const db = await database()
-  const codes = (await rows<{ code: string }>(db, `select code from public.mkt_automations order by code`)).map((r) => r.code)
+  // The scheduled jobs (kind 'job', lib/marketing/jobs.ts) share the table; the rules are the rows of kind 'rule'.
+  const codes = (await rows<{ code: string }>(db, `select code from public.mkt_automations where kind = 'rule' order by code`)).map((r) => r.code)
   assert.deepEqual(Object.keys(RULES).sort(), codes)
   assert.equal(codes.length, 8)
   // A rule without a switch row is off.

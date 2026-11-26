@@ -960,3 +960,188 @@ begin
     execute format('create trigger mkt_guard_review_state before insert or update on public.%I for each row execute function app.mkt_guard_review_state()', t);
   end loop;
 end $$;
+
+-- ================================================ SCHEDULED OPERATIONS (scheduler task)
+-- Added by the scheduler task, after everything above. Re-runnable.
+--
+-- mkt_automations was a list of switches. It is now also the schedule: each row
+-- is a fixed piece of code (lib/marketing/automations.ts for the rules,
+-- lib/marketing/jobs.ts for the jobs) with a switch and WHEN it runs. Not a
+-- workflow builder: there is no condition, step or template here, and a row
+-- whose code has no function behind it does nothing.
+--
+--   kind              'rule' (creates tasks/notifications from records) or 'job'
+--                     (a sync, a check, the daily reminders).
+--   interval_minutes  every N minutes after the last run.
+--   daily_at          wall-clock time in `timezone`; with monthly_on, the time on that day.
+--   monthly_on        day of the month (a shorter month runs on its last day).
+--   requires          the connection that must have been VERIFIED LIVE (an ok live
+--                     verify or sync run in mkt_sync_runs, never a fixture run)
+--                     before the job may run. Until then it waits and does nothing.
+--   locked_until      held while one worker runs the job (mkt_claim_job), so two
+--                     overlapping calls cannot run it twice. A crashed run's lock
+--                     simply expires.
+--   next_due_at       when it runs next, as computed after its last run (lib/marketing/schedule.ts).
+--   last_status       'ok' | 'failed' | 'waiting'. last_result holds counts and codes only.
+--
+-- The schedule columns are filled once, when they are first added, and only where
+-- still empty; a re-run never resets what an administrator changed since.
+do $$
+declare
+  first_time boolean := not exists (
+    select 1 from information_schema.columns where table_schema = 'public' and table_name = 'mkt_automations' and column_name = 'daily_at');
+begin
+  alter table public.mkt_automations add column if not exists kind text not null default 'rule';
+  alter table public.mkt_automations add column if not exists interval_minutes integer;
+  alter table public.mkt_automations add column if not exists daily_at time;
+  alter table public.mkt_automations add column if not exists monthly_on smallint;
+  alter table public.mkt_automations add column if not exists timezone text not null default 'Europe/Sofia';
+  alter table public.mkt_automations add column if not exists requires text;
+  alter table public.mkt_automations add column if not exists locked_until timestamptz;
+  alter table public.mkt_automations add column if not exists next_due_at timestamptz;
+  alter table public.mkt_automations add column if not exists last_status text;
+  alter table public.mkt_automations add column if not exists last_duration_ms integer;
+  if first_time then
+    update public.mkt_automations set daily_at = '08:00'
+     where code in ('experiment_review_due', 'refresh_opportunities', 'campaign_review_due', 'asset_awaiting_review', 'playbook_update_available', 'sync_failed')
+       and interval_minutes is null and daily_at is null and monthly_on is null;
+    update public.mkt_automations set monthly_on = 1, daily_at = '08:30'
+     where code = 'report_period_ended' and interval_minutes is null and daily_at is null and monthly_on is null;
+    -- Daily, so a missed Monday is caught the same day; the rule itself acts only on a Monday.
+    update public.mkt_automations set daily_at = '07:30'
+     where code = 'weekly_rhythm' and interval_minutes is null and daily_at is null and monthly_on is null;
+  end if;
+end $$;
+
+alter table public.mkt_automations drop constraint if exists mkt_automations_kind_check;
+alter table public.mkt_automations add constraint mkt_automations_kind_check check (kind in ('rule', 'job'));
+-- 30 minutes is the floor: the worker is pinged every 15, and nothing here needs more often.
+alter table public.mkt_automations drop constraint if exists mkt_automations_interval_check;
+alter table public.mkt_automations add constraint mkt_automations_interval_check check (interval_minutes is null or interval_minutes between 30 and 10080);
+alter table public.mkt_automations drop constraint if exists mkt_automations_monthly_check;
+alter table public.mkt_automations add constraint mkt_automations_monthly_check check (monthly_on is null or monthly_on between 1 and 31);
+-- One shape per job: an interval, or a time of day (optionally on one day of the month).
+alter table public.mkt_automations drop constraint if exists mkt_automations_shape_check;
+alter table public.mkt_automations add constraint mkt_automations_shape_check check (interval_minutes is null or (daily_at is null and monthly_on is null));
+alter table public.mkt_automations drop constraint if exists mkt_automations_requires_check;
+alter table public.mkt_automations add constraint mkt_automations_requires_check check (requires is null or requires in ('meta', 'ai', 'higgsfield', 'adlibrary'));
+alter table public.mkt_automations drop constraint if exists mkt_automations_last_status_check;
+alter table public.mkt_automations add constraint mkt_automations_last_status_check check (last_status is null or last_status in ('ok', 'failed', 'waiting'));
+alter table public.mkt_automations drop constraint if exists mkt_automations_timezone_check;
+alter table public.mkt_automations add constraint mkt_automations_timezone_check check (timezone ~ '^[A-Za-z_]+(/[A-Za-z0-9_+-]+){0,2}$');
+
+-- One switch for all of them. While true the worker runs no job, scheduled or
+-- asked for by name, claims nothing and advances nothing; mkt_claim_job refuses
+-- too, so no caller can get round it. Changed by a marketing admin (mkt_settings
+-- is configuration: the admin policy applies).
+alter table public.mkt_settings add column if not exists jobs_paused boolean not null default false;
+
+-- The jobs. Inserted once; a re-run leaves an edited row as it is.
+--
+-- Meta cadence: every 180 minutes per job, one account read per client, plus a
+-- 14-day refresh once a day. We EXPECT that 8 reads a day x N clients is far
+-- below Meta's per-ad-account limits, but this is NOT VERIFIED: Meta's rate
+-- limiting page could not be read from the environment this was written in
+-- (lib/marketing/integrations/meta.ts, META_FACTS). The interval is a setting on
+-- the Automations tab, the adapter backs off when Meta says so, and the usage
+-- Meta reports is recorded on every run (stats.usage_pct).
+insert into public.mkt_automations (code, title, description, kind, interval_minutes, daily_at, monthly_on, requires, enabled) values
+  ('meta_sync', 'Meta campaign and performance sync', 'Reads campaigns, ad sets, ads and the recent days of figures for every client with an ad account and sync switched on. Read only.', 'job', 180, null, null, 'meta', true),
+  ('meta_refresh_14d', 'Meta 14-day refresh', 'Reads the previous 14 days of figures again, because Meta revises recent days. Read only.', 'job', null, '05:30', null, 'meta', true),
+  ('reminders', 'Task and approval reminders', 'One in-app notification a day to each person with overdue or due-today tasks or, for approvers, items awaiting approval. No e-mail.', 'job', null, '08:15', null, null, true),
+  ('integration_health', 'Integration health check', 'Runs the read-only verify of each integration whose credentials are set, and records the result. Integrations nobody set up are skipped.', 'job', 360, null, null, null, true),
+  ('credential_expiry', 'Credential expiry check', 'Expiry dates are not reported by the provider APIs used here. Notifies marketing admins once a day when an integration''s latest live check failed authentication.', 'job', null, '07:00', null, null, true)
+on conflict (code) do nothing;
+
+-- Claim a job for one run: one conditional UPDATE, so of two overlapping workers
+-- exactly one gets the row back. The Supabase client cannot express this
+-- update-returning race safely, which is why it is a function. security definer
+-- so that the caller needs no wider grant; the check inside decides who may: the
+-- service role (the scheduled worker) or a marketing admin pressing "Run now".
+-- A disabled job cannot be claimed, so it never runs.
+create or replace function public.mkt_claim_job(p_code text, p_lock_minutes integer default 15)
+returns setof public.mkt_automations
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not (coalesce(current_setting('role', true), '') = 'service_role' or (auth.uid() is not null and app.mkt_can('admin'))) then
+    raise exception 'marketing: running a job needs the admin permission' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.mkt_settings where jobs_paused) then
+    return;
+  end if;
+  return query
+    update public.mkt_automations
+       set locked_until = now() + make_interval(mins => greatest(1, least(coalesce(p_lock_minutes, 15), 120)))
+     where code = p_code and enabled and (locked_until is null or locked_until < now())
+    returning *;
+end;
+$$;
+
+-- Record how a claimed run ended and release the lock. p_ran_at is the caller's
+-- clock (the instant the schedule was evaluated at); the same people may already
+-- edit this row directly, so taking it from them widens nothing.
+create or replace function public.mkt_finish_job(p_code text, p_status text, p_result text, p_duration_ms integer, p_next_due timestamptz, p_ran_at timestamptz default null)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not (coalesce(current_setting('role', true), '') = 'service_role' or (auth.uid() is not null and app.mkt_can('admin'))) then
+    raise exception 'marketing: running a job needs the admin permission' using errcode = '42501';
+  end if;
+  if p_status not in ('ok', 'failed') then
+    raise exception 'marketing: a finished run is ok or failed' using errcode = '23514';
+  end if;
+  update public.mkt_automations
+     set last_run_at = coalesce(p_ran_at, now()), last_status = p_status, last_result = left(coalesce(p_result, ''), 300),
+         last_duration_ms = greatest(0, coalesce(p_duration_ms, 0)), next_due_at = p_next_due, locked_until = null
+   where code = p_code;
+end;
+$$;
+
+revoke all on function public.mkt_claim_job(text, integer) from public, anon;
+revoke all on function public.mkt_finish_job(text, text, text, integer, timestamptz, timestamptz) from public, anon;
+grant execute on function public.mkt_claim_job(text, integer) to authenticated, service_role;
+grant execute on function public.mkt_finish_job(text, text, text, integer, timestamptz, timestamptz) to authenticated, service_role;
+
+-- What pings the worker: pg_cron, which production already runs for delivery
+-- (0017). This migration creates only the function it would call, modelled on
+-- app.dispatch_from_cron(). It schedules NOTHING: applying it starts no job.
+--
+-- Switching the schedule on is a deliberate act after the release is deployed
+-- and the connections are verified (docs/marketing/RELEASE.md, "Scheduling the
+-- worker"): a person stores the URL and the bearer secret in Vault and runs
+-- cron.schedule once. Without both secrets the function returns null and sends
+-- nothing, so even a scheduled job is inert. A re-run of this migration leaves
+-- whatever schedule a person created exactly as it is.
+--
+-- Where the extensions are absent (the test database, plain local Postgres) the
+-- block is a no-op. Dynamic SQL, so that it is not even parsed there.
+do $$
+begin
+  if exists (select 1 from pg_extension where extname = 'pg_cron')
+     and exists (select 1 from pg_extension where extname = 'pg_net')
+     and exists (select 1 from pg_namespace where nspname = 'vault') then
+    execute $fn$
+      create or replace function app.marketing_run_from_cron() returns bigint
+      language plpgsql security definer set search_path = public as $body$
+      declare endpoint text; token text; request_id bigint;
+      begin
+        select decrypted_secret into endpoint from vault.decrypted_secrets where name = 'clear_advance_marketing_run_url';
+        select decrypted_secret into token from vault.decrypted_secrets where name = 'clear_advance_marketing_run_secret';
+        if endpoint is null or token is null then return null; end if;
+        if endpoint !~ '^https://' then raise exception 'invalid marketing run URL'; end if;
+        -- The worker may run for up to 300 seconds (maxDuration); pg_net waits as long.
+        select net.http_post(url := endpoint, headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || token),
+          body := '{}'::jsonb, timeout_milliseconds := 300000) into request_id;
+        return request_id;
+      end $body$;
+    $fn$;
+    execute 'revoke all on function app.marketing_run_from_cron() from public, anon, authenticated, service_role';
+  end if;
+end $$;
+-- ================================================ end SCHEDULED OPERATIONS

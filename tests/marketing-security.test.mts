@@ -737,7 +737,7 @@ test('0038 and 0039 can be applied again to a database that already has them, an
     assert.deepEqual((await db.query(`select methodology_name, agency_code from public.mkt_settings`)).rows, [{ methodology_name: 'Edited name', agency_code: 'CAX' }])
     assert.deepEqual((await db.query(`select code, name from public.mkt_clients`)).rows, [{ code: 'KEEP', name: 'Kept Clinic' }])
     assert.deepEqual((await db.query(`select role, active from public.mkt_staff where user_id = $1`, [member])).rows, [{ role: 'director', active: true }])
-    assert.deepEqual((await db.query(`select count(*)::int n, count(*) filter (where not enabled)::int off from public.mkt_automations`)).rows, [{ n: 8, off: 1 }])
+    assert.deepEqual((await db.query(`select count(*)::int n, count(*) filter (where not enabled)::int off from public.mkt_automations`)).rows, [{ n: 13, off: 1 }])
     // And it still works: the director reads, a signed-out visitor does not.
     const read = async (role: string, sub: string) => db.transaction(async (tx) => {
       await tx.exec(`set local role ${role}`)

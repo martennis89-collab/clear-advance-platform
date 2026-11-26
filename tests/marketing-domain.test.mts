@@ -859,12 +859,14 @@ test('the copy scan flags each kind of risky wording, in Bulgarian and in Englis
 test('the copy scan is quiet on clean copy, and "100%" is not mistaken for 0% finance', () => {
   for (const clean of [
     'Запазете консултация и научете какви са възможностите за подравняване.',
-    'Разговор с ортодонт за това какво е подходящо за вас.',
+    'Разговор с лекуващия лекар за това какво е подходящо за вас.',
     'Book a consultation and find out which options suit you.',
     'Усмихвайте се спокойно на всяка среща.',
     '',
   ]) assert.deepEqual(scanCopy(clean), [], clean)
   assert.deepEqual(scanCopy('100% дигитално планиране'), ['Possible guarantee'])
+  // A protected title is not clean copy: it is a reminder, and only that (see marketing-terminology.test.mts).
+  assert.equal(scanCopy('Разговор с ортодонт за това какво е подходящо за вас.').length, 1)
   assert.ok(!scanCopy('Над 50% от пациентите избират сутрешен час').includes('Financing claim: must be verified with the clinic'))
 })
 
