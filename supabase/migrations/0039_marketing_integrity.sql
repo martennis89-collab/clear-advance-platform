@@ -258,8 +258,14 @@ begin
     new.asset_sha256 := asset.sha256;
     -- An import or a sync records what is already running; a person linking a
     -- creative to a published ad is choosing what patients see.
-    recorded := case when tg_op = 'INSERT' then new.status_source in ('import', 'sync')
-                     else old.status_source in ('import', 'sync') and new.status_source = old.status_source end;
+    -- "Already running" is a fact about the CAMPAIGN, which a person cannot
+    -- change: it came from the platform and has not been adopted into the
+    -- internal workflow. It is deliberately not read from the ad's own
+    -- status_source, which the same person could set in an earlier edit.
+    recorded := exists (
+      select 1 from public.mkt_campaigns c
+      where c.id = new.campaign_id and c.origin = 'external' and c.adopted_at is null
+    );
     if auth.uid() is not null and not recorded and new.publication_status = 'published'
        and asset.status not in ('approved', 'ready') then
       raise exception 'marketing: only an approved creative can be put on a published ad. Approve this version first; the ad keeps the version it has until then'

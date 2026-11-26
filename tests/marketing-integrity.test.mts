@@ -125,8 +125,14 @@ test('a new version of an approved creative starts as a draft; the approved one 
   assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Shortcut', asset_id: v2.id, publication_status: 'published', status_source: 'manual' })).error?.code, REFUSED)
   // An ad not yet published may carry a draft, as a plan.
   assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Planned', asset_id: v2.id, publication_status: 'not_published', status_source: 'manual' })).error, null)
-  // An import records what is running, approved or not.
-  assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Seen at Meta', asset_id: v2.id, publication_status: 'published', status_source: 'import' })).error, null)
+  // Calling the ad "imported" does not get round that on a campaign made here:
+  // what counts is where the CAMPAIGN came from, which a person cannot set.
+  assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: campaign.id, name: 'Relabelled', asset_id: v2.id, publication_status: 'published', status_source: 'import' })).error?.code, REFUSED)
+  // On a campaign that was already running at the platform, linking the
+  // creative it ran with records history, approved here or not.
+  const external = await me.from('mkt_campaigns').insert({ client_id: client.id, name: 'Seen at Meta', origin: 'external', data_source: 'import', status: 'published', external_status: 'ACTIVE' }).select().single()
+  assert.equal(external.error, null)
+  assert.equal((await me.from('mkt_ads').insert({ client_id: client.id, campaign_id: external.data!.id, name: 'Seen at Meta', asset_id: v2.id, publication_status: 'published', status_source: 'import' })).error, null)
 
   // Once v2 is approved it may replace v1, and the ad records the new exact version.
   await me.from('mkt_assets').update({ status: 'approved' }).eq('id', v2.id)
