@@ -253,7 +253,11 @@ was created in the Marketing OS since release.
 - **Something is wrong in the screens:** revert the merge commit on `main` (Vercel
   redeploys the previous build). The tables stay, unused. Nothing else is affected.
 - **Something is wrong in the database objects and they must go:** export first if
-  anything in them matters (`pg_dump --schema=public --table='mkt_*'`), then:
+  anything in them matters (`pg_dump --schema=public --table='mkt_*'`). Then, **in the
+  Supabase dashboard, Storage: empty the `marketing-assets` bucket and delete it.**
+  That step cannot be done in SQL: production refuses a direct `delete` from
+  `storage.objects` and `storage.buckets` ("Use the Storage API instead"), and inside a
+  transaction the refusal would undo everything else in it. Then run:
 
   ```sql
   -- Removes ONLY Marketing OS objects. Run in one transaction.
@@ -273,8 +277,6 @@ was created in the Marketing OS since release.
       execute format('drop function if exists %s cascade', r.f);
     end loop;
   end $$;
-  delete from storage.objects where bucket_id = 'marketing-assets';
-  delete from storage.buckets where id = 'marketing-assets';
   drop policy if exists "marketing assets read by staff" on storage.objects;
   drop policy if exists "marketing assets added by writers" on storage.objects;
   drop policy if exists "marketing assets removed by writers" on storage.objects;
@@ -285,15 +287,25 @@ was created in the Marketing OS since release.
   (`npx supabase migration repair --status reverted 0038 0039 --remote`) so a later
   `db push` applies them again, and delete the two Vault secrets if they were stored.
   This script was run on a scratch PostgreSQL 17.12 database built from migrations
-  0001-0039 with the schedule switched on (without the storage lines, which need
-  Supabase Storage): it removed all 41 tables, every `mkt_` function and the schedule,
-  left the delivery schedule and every existing table, policy, trigger, grant and
-  function unchanged, and 0038-0039 applied again cleanly afterwards. It has not been
-  run against production. Supabase may refuse a direct delete from `storage.objects`;
-  if it does, empty the `marketing-assets` bucket in the dashboard (Storage) and run the
-  rest.
+  0001-0039 with the schedule switched on. A listing of every object in the database
+  (tables, columns, constraints, indexes, policies, functions with their grants,
+  triggers, types, schemas, extensions, default privileges, cron jobs: 1,935 items
+  before the release, 3,317 with it) was identical before the release and after the
+  script, as were the row counts of every existing table; 0038-0039 applied again
+  cleanly afterwards. The bucket and its three policies could not be part of that run
+  (no Supabase Storage on a plain PostgreSQL); the three `drop policy` lines are the
+  mirror of the three `create policy` lines in 0038. It has not been run against
+  production.
+
+  **What it cannot recover:** anything created in the Marketing OS after release. The
+  rows in the `mkt_` tables and the files in the bucket are deleted, not restored, and
+  there is no backup on the current plan, so the `pg_dump` above is the only copy.
+  It does not touch, and so does not need to recover, any existing table, row or
+  setting: 0038 and 0039 write to nothing that existed before them. It does not revert
+  the code (revert the merge commit), the history repair for 0031-0037 (leave it: it is
+  correct), or Vault secrets (delete them by hand if they were stored).
 - **A restore from backup** is not needed for anything this release does, because it
-  changes no existing data.
+  changes no existing data. There is no backup to restore from on the current plan.
 
 ## PostgreSQL 17
 
