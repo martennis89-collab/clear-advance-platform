@@ -84,7 +84,7 @@ export function Shell({ email, role, isPlatformAdmin, clients, savedViews, unrea
         <div className="flex items-center justify-end gap-2 px-4 pt-3 sm:px-6">
           <SaveViewButton />
         </div>
-        <main id="main" className="mx-auto flex max-w-7xl flex-col gap-5 px-4 pb-16 pt-2 sm:px-6">{children}</main>
+        <main id="main" className="mx-auto flex min-w-0 max-w-7xl flex-col gap-5 px-4 pb-16 pt-2 sm:px-6 [&>*]:min-w-0">{children}</main>
       </div>
     </div>
   )

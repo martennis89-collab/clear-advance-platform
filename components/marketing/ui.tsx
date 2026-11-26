@@ -95,7 +95,7 @@ export function PageHeader({ title, lead, actions, crumbs }: { title: string; le
 
 export function Panel({ title, note, actions, children, id }: { title?: string; note?: ReactNode; actions?: ReactNode; children: ReactNode; id?: string }) {
   return (
-    <section id={id} className="rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
+    <section id={id} className="min-w-0 rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
       {title ? (
         <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-line)] px-4 py-2.5">
           <div className="min-w-0">
@@ -105,7 +105,7 @@ export function Panel({ title, note, actions, children, id }: { title?: string; 
           {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
         </header>
       ) : null}
-      <div className="p-4">{children}</div>
+      <div className="min-w-0 p-4">{children}</div>
     </section>
   )
 }
@@ -183,7 +183,7 @@ export const BUTTON = 'inline-flex items-center justify-center rounded border bo
 export const BUTTON_PRIMARY = 'inline-flex items-center justify-center rounded border border-[var(--color-accent)] bg-[var(--color-accent)] px-3 py-1.5 text-sm font-medium text-white hover:opacity-90'
 export const BUTTON_SMALL = 'inline-flex items-center justify-center rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-2 py-1 text-xs hover:border-[var(--color-ink)]'
 export const BUTTON_DANGER = 'inline-flex items-center justify-center rounded border border-red-300 bg-[var(--color-panel)] px-2 py-1 text-xs text-red-800 hover:border-red-600'
-export const TABLE_WRAP = 'overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]'
+export const TABLE_WRAP = 'min-w-0 max-w-full overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]'
 export const TABLE = 'w-full border-collapse text-sm'
 export const TH = 'whitespace-nowrap border-b border-[var(--color-line)] px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]'
 export const TD = 'border-b border-[var(--color-line)] px-3 py-2 align-top'
