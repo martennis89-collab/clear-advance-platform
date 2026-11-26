@@ -83,6 +83,7 @@ async function assetAwaitingReview(ctx: Context): Promise<Outcome> {
   })))
 }
 
+// "Published" is the campaign workflow's running state (migration 0039 renamed "live"); whether its ads deliver is a separate fact.
 async function campaignReviewDue(ctx: Context): Promise<Outcome> {
   const due = await list<Campaign>(ctx.db.from('mkt_campaigns').select('*').eq('status', 'published').lte('review_date', ctx.today), 'campaigns')
   return createTasks(ctx, due.map((c) => ({

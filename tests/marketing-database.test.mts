@@ -259,8 +259,9 @@ test('a brief is named by the convention, versioned, and refuses what belongs to
   assert.equal((await createBrief(me, briefFor(lib, client, ct.id))).code, `CA_${client.code}_BRF_A01_C01_H01_STATIC45_V03`)
   assert.equal((await createBrief(me, briefFor(lib, client, ct.id, { format: 'ugc_video' }))).code, `CA_${client.code}_BRF_A01_C01_H01_UGC_V01`)
   assert.equal((await createBrief(me, briefFor(lib, client, ct.id, { hookId: null, hookText: 'Свой хук' }))).code, `CA_${client.code}_BRF_A01_C01_STATIC45_V01`)
-  // The short code C01 exists under two angles; the angle in the name tells them apart.
-  assert.equal((await createBrief(me, briefFor(lib, client, ct.id, { conceptId: lib.concept['BRF-A02-C01'], angleId: lib.angle['BRF-A02'], hookId: null, format: 'static_1x1' }))).code, `CA_${client.code}_BRF_A02_C01_STATIC11_V01`)
+  // The short code C01 exists under two angles; the angle in the name tells them apart. (A02-C01 needs verified financing,
+  // which this client does not have: it is held, so it is briefed by an approver who says they know - see marketing-held.test.mts.)
+  assert.equal((await createBrief(me, briefFor(lib, client, ct.id, { conceptId: lib.concept['BRF-A02-C01'], angleId: lib.angle['BRF-A02'], hookId: null, format: 'static_1x1', acknowledgeHeld: true, canApprove: true }))).code, `CA_${client.code}_BRF_A02_C01_STATIC11_V01`)
 
   // An offer: this client's is used and its version recorded; another client's is refused.
   const other = await mktClient(db)

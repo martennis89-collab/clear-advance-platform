@@ -118,7 +118,10 @@ export default async function ReconcileClient({ params, searchParams }: { params
       <Panel id="import" title="1. Bring in campaigns and performance" note="Imported campaigns and ads arrive with their publication and delivery status unknown. That is the truth about them until someone checks.">
         <div className="flex flex-col gap-3 text-sm">
           <p className="flex flex-wrap gap-2">
-            <Link href={`/marketing/import?client=${client.code}`} className={BUTTON_PRIMARY}>Import a CSV or XLSX export</Link>
+            <Link href={`/marketing/campaigns/import?client=${client.code}`} className={BUTTON_PRIMARY}>Import performance (CSV or XLSX)</Link>
+            <Link href={`/marketing/import/campaigns?client=${client.code}`} className={BUTTON}>Import campaigns</Link>
+            <Link href={`/marketing/import/ads?client=${client.code}`} className={BUTTON}>Import ads</Link>
+            <Link href="/marketing/import" className={BUTTON}>All imports</Link>
             <Link href="/marketing/integrations" className={BUTTON}>Meta sync on Integrations</Link>
           </p>
           {r.imports.length ? (
@@ -145,7 +148,7 @@ export default async function ReconcileClient({ params, searchParams }: { params
         <div className="flex flex-col gap-2 text-sm">
           <p className="flex flex-wrap gap-2">
             <Link href={`/marketing/library?client=${client.code}`} className={BUTTON_PRIMARY}>Upload in the creative library</Link>
-            <Link href={`/marketing/import?client=${client.code}`} className={BUTTON}>Import creative metadata</Link>
+            <Link href={`/marketing/import/creatives?client=${client.code}`} className={BUTTON}>Import creative metadata</Link>
           </p>
           <p className="text-[var(--color-muted)]">{r.assets.length} creatives on file for {client.name}; {looseAssets.length} of them have no concept yet (step 4).</p>
         </div>
@@ -174,7 +177,7 @@ export default async function ReconcileClient({ params, searchParams }: { params
           {!r.index.concepts.length ? (
             <Empty action={<Link href={`/marketing/clients/${client.code}?tab=treatments`} className={LINK}>Assign a treatment</Link>}>This client has no treatment with a playbook, so there are no concepts to classify against.</Empty>
           ) : !shown.length ? (
-            <Empty action={view !== 'all' ? <Link href={`${here({ view: 'all', page: null })}#classify`} className={LINK}>Show all ads</Link> : <Link href={`/marketing/import?client=${client.code}`} className={LINK}>Import ads</Link>}>
+            <Empty action={view !== 'all' ? <Link href={`${here({ view: 'all', page: null })}#classify`} className={LINK}>Show all ads</Link> : <Link href={`/marketing/campaigns/import?client=${client.code}`} className={LINK}>Import ads</Link>}>
               {view === 'all' ? 'No ads on file for this client yet.' : 'No ad in this list. Everything here is classified.'}
             </Empty>
           ) : (
