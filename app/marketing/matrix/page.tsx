@@ -5,7 +5,7 @@ import { loadMatrix } from '@/lib/marketing/matrix'
 import { list } from '@/lib/marketing/service'
 import type { CellSummary } from '@/lib/marketing/status'
 import { APPLICABILITY_LABELS, AWARENESS, EVIDENCE_LABELS, OPERATIONAL_LABELS, type PlaybookItem } from '@/lib/marketing/types'
-import { VIEWS, applyFilters, cellMatches, queryOf, readFilters, str, type MatrixQuery } from './filters'
+import { QUICK_VIEWS, VIEWS, applyFilters, cellMatches, queryOf, quickViewHref, readFilters, str, type MatrixQuery } from './filters'
 
 export const dynamic = 'force-dynamic'
 
@@ -76,10 +76,41 @@ export default async function MatrixPage({ searchParams }: { searchParams: Promi
   const shownConcepts = new Set(angles.flatMap((a) => a.concepts.map((c) => c.concept.id))).size
   const filtered = f.narrows || Boolean(f.client)
 
+  // One row of preset views per client, generated from the clients that have a column. A client's links open the first treatment it markets, and each says how many concepts it would show.
+  const quick = [...new Map([...treatments].reverse().flatMap((t) => t.columns.map((col) => [col.client.id, { client: col.client, treatment: t }] as const))).values()]
+    .sort((a, b) => a.client.name.localeCompare(b.client.name))
+    .map(({ client, treatment: t }) => {
+      const cells = [...new Map(t.angles.flatMap((a) => a.concepts.map((c) => [c.concept.id, c.cells[client.id]] as const))).values()].filter((c): c is CellSummary => Boolean(c))
+      const n = (view: string) => cells.filter((c) => cellMatches(c, { ...readFilters({}), view, onCells: true, narrows: true })).length
+      return { client, treatment: t, counts: Object.fromEntries(QUICK_VIEWS.map(([view]) => [view, n(view)])) }
+    })
+
   return (
     <div className="flex flex-col gap-4">
       {header}
       <Notice error={str(q.error)} ok={str(q.ok)} />
+
+      {quick.length ? (
+        <details open={quick.length <= 6} className="rounded border border-[var(--color-line)] bg-[var(--color-panel)] px-4 py-2.5 text-sm">
+          <summary className="cursor-pointer font-medium">Quick views per client</summary>
+          <ul className="mt-2 flex flex-col divide-y divide-[var(--color-line)]">
+            {quick.map(({ client, treatment: t, counts }) => (
+              <li key={client.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5">
+                <span className="w-full font-medium sm:w-44 sm:shrink-0">{client.name} <span className="text-xs font-normal text-[var(--color-muted)]">{t.treatment.code}</span></span>
+                {QUICK_VIEWS.map(([view, label]) => {
+                  const active = f.view === view && f.client === client.code && treatment.treatment.id === t.treatment.id
+                  return (
+                    <Link key={view} href={quickViewHref(client.code, view, t.treatment.code)} aria-current={active ? 'page' : undefined} className={`${LINK} text-xs ${active ? 'font-medium text-[var(--color-ink)]' : ''}`}>
+                      {label} <span className="tabular-nums text-[var(--color-muted)]">({counts[view]})</span>
+                    </Link>
+                  )
+                })}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-1 text-[11px] leading-4 text-[var(--color-muted)]">Counts are concepts of that treatment for that client. &ldquo;Needs more data&rdquo; is insufficient data or inconclusive evidence; &ldquo;Produce next&rdquo; is applicable and not planned, in angle priority order.</p>
+        </details>
+      ) : null}
 
       <nav aria-label="Treatment" className="-mb-px flex gap-1 overflow-x-auto border-b border-[var(--color-line)]">
         {treatments.map((t) => {

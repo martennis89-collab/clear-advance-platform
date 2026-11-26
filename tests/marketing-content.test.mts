@@ -6,11 +6,15 @@ import { EVIDENCE_CLASSES, FORMATS, KNOWLEDGE_CATEGORIES } from '../lib/marketin
 
 // The facts a concept may depend on. status.ts turns a missing one into
 // "requires review", so a key outside this list would never be satisfiable.
-const REQUIRES = ['financing', 'pricing', 'children', 'teens', 'scanner', 'clinician_credentials', 'clinic_media', 'patient_consent', 'case_studies']
+const REQUIRES = ['financing', 'pricing', 'children', 'teens', 'scanner', 'clinician_credentials', 'clinic_media', 'patient_consent', 'case_studies', 'ai_assistant_live', 'ai_operations_live']
 const OFFER_KEYS = ['outcome', 'confidence', 'uncertainty', 'effort', 'first_step', 'pricing', 'includes', 'differentiator', 'proof']
 const B2B_CTA = 'Заяви разговор с нас'
-// Words that only appear in copy when it promises, ranks or hurries.
-const FORBIDDEN = /гаранц|най-добр|№\s*1|100\s?%|само днес|последни места/i
+// Words that only appear in copy when it promises, ranks or hurries - or states a
+// duration, a price or a financing term that no clinic fact stands behind.
+const FORBIDDEN = /гаранц|най-добр|№\s*1|100\s?%|само днес|последни места|безболезнен|без болка|завинаги|перфектн|за \d+ (дни|седмици|месеца)|\d+\s?(лв|евро|€)|0\s?%/i
+// Latin-script tokens that legitimately sit in Bulgarian copy. Anything else in
+// Latin letters inside Cyrillic copy is a typing slip (a Latin "а", "о" or "р").
+const LATIN_ALLOWED = new Set(['Invisalign', 'ClearAdvance', 'AI', 'Meta', 'Facebook', 'Instagram', '3D'])
 
 const playbooks = CONTENT.playbooks
 const concepts = (pb: (typeof playbooks)[number]) => pb.angles.flatMap((a) => a.concepts.map((c) => ({ angle: a, concept: c })))
@@ -194,4 +198,83 @@ test('extra treatments and the weekly rhythm are in place', () => {
   assert.deepEqual((CONTENT.weeklyRhythm ?? []).map((r) => r.day), ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Daily', 'Monthly'])
   for (const r of CONTENT.weeklyRhythm ?? []) assert.ok(r.title && r.body.length > 40, r.day)
   assert.ok((CONTENT.weeklyRhythm ?? []).filter((r) => /do not force a campaign change just because the task exists/i.test(r.body)).length >= 3)
+})
+
+// ------------------------------------------------------------ quality pass
+// The library is a reviewed first version: its size is frozen so that an edit to
+// wording cannot quietly add or drop an angle, concept, hook or item.
+const allAngles = playbooks.flatMap((pb) => pb.angles)
+const allConcepts = playbooks.flatMap((pb) => concepts(pb))
+const allHooks = allConcepts.flatMap(({ angle: a, concept: c }) => c.hooks.map((h) => ({ angle: a, concept: c, text: h.text })))
+const normal = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim()
+const copyOf = (c: (typeof allConcepts)[number]['concept']) => [c.primary_text ?? '', c.headline ?? '', c.cta ?? '', ...c.hooks.map((h) => h.text)]
+
+test('the library has exactly the frozen counts', () => {
+  assert.equal(playbooks.length, 9, 'playbooks')
+  assert.equal(allAngles.length, 63, 'angles')
+  assert.equal(allConcepts.length, 138, 'concepts')
+  assert.equal(allHooks.length, 277, 'hooks')
+  assert.equal(playbooks.reduce((n, pb) => n + pb.items.length, 0), 202, 'playbook items')
+  assert.equal(CONTENT.knowledge.length, 45, 'knowledge items')
+  assert.equal(CONTENT.prompts.length, 14, 'prompts')
+})
+
+test('no hook is repeated anywhere in the library', () => {
+  const seen = new Map<string, string>()
+  for (const h of allHooks) {
+    const key = normal(h.text)
+    assert.ok(!seen.has(key), `${h.concept.code} repeats a hook of ${seen.get(key)}: ${h.text}`)
+    seen.set(key, h.concept.code)
+  }
+})
+
+test('hooks within one angle are genuinely different openings', () => {
+  const words = (s: string) => new Set(normal(s).split(' ').filter((w) => [...w].length > 3))
+  const jaccard = (a: Set<string>, b: Set<string>) => {
+    const union = new Set([...a, ...b]).size
+    return union ? [...a].filter((w) => b.has(w)).length / union : 0
+  }
+  for (const a of allAngles) {
+    const hooks = a.concepts.flatMap((c) => c.hooks.map((h) => ({ code: c.code, text: h.text, words: words(h.text) })))
+    for (let i = 0; i < hooks.length; i++) {
+      for (let j = i + 1; j < hooks.length; j++) {
+        const score = jaccard(hooks[i].words, hooks[j].words)
+        assert.ok(score < 0.8, `${a.code}: "${hooks[i].text}" (${hooks[i].code}) and "${hooks[j].text}" (${hooks[j].code}) overlap ${score.toFixed(2)}`)
+      }
+    }
+  }
+})
+
+test('Bulgarian copy has no Latin letters except the allowed names', () => {
+  const texts = [
+    ...allConcepts.flatMap(({ concept: c }) => copyOf(c).map((t) => ({ code: c.code, t }))),
+    ...allAngles.map((a) => ({ code: a.code, t: a.example_hook ?? '' })),
+  ]
+  for (const { code, t } of texts) {
+    for (const token of t.split(/[^\p{L}\p{N}]+/u).filter(Boolean)) {
+      if (!/[A-Za-z]/.test(token)) continue
+      assert.ok(!/[Ѐ-ӿ]/.test(token), `${code}: mixed Latin and Cyrillic in "${token}"`)
+      assert.ok(LATIN_ALLOWED.has(token), `${code}: Latin token "${token}" is not on the allowlist`)
+    }
+  }
+})
+
+test('B2B copy that offers the AI assistant or AI operations waits for them to be live', () => {
+  // Both are a pilot. A concept that sells them must stay "requires review" until
+  // the fact is verified, whether the key sits on the concept or its angle.
+  for (const { angle: a, concept: c } of concepts(B2B)) {
+    if (!/\bAI\b|асистент/i.test(copyOf(c).join(' '))) continue
+    const keys = [...(c.requires ?? []), ...(a.requires ?? [])]
+    assert.ok(keys.some((k) => k === 'ai_assistant_live' || k === 'ai_operations_live'), `${c.code} offers AI without an ai_*_live requirement`)
+  }
+})
+
+test('every requires value anywhere is a known fact', () => {
+  for (const pb of playbooks) {
+    for (const a of pb.angles) {
+      for (const r of a.requires ?? []) assert.ok(REQUIRES.includes(r), `${a.code} requires ${r}`)
+      for (const c of a.concepts) for (const r of c.requires ?? []) assert.ok(REQUIRES.includes(r), `${c.code} requires ${r}`)
+    }
+    for (const i of pb.items) for (const r of (i.data?.requires as string[] | undefined) ?? []) assert.ok(REQUIRES.includes(r), `${pb.treatment.code} ${i.code} requires ${r}`)
+  }
 })

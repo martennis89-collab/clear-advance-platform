@@ -19,8 +19,9 @@ import type { Ad, Applicability, Asset, Brief, Client, Concept, EvidenceStatus, 
 
 export interface ConceptRecords {
   briefs: Pick<Brief, 'status'>[]
-  assets: Pick<Asset, 'status'>[]
-  ads: Pick<Ad, 'publication_status' | 'delivery_status' | 'last_delivery_on'>[]
+  /** `id` and `asset_id` let a creative that already ran in an ad be told apart from one still waiting to be used. */
+  assets: (Pick<Asset, 'status'> & { id?: string })[]
+  ads: (Pick<Ad, 'publication_status' | 'delivery_status' | 'last_delivery_on'> & { asset_id?: string | null })[]
   experiments: Pick<Experiment, 'status' | 'evidence_status' | 'evaluated_at' | 'review_date'>[]
   /** True when the client's plan includes it although nothing has been made yet. */
   planned?: boolean
@@ -37,7 +38,10 @@ export function operationalStatus(r: ConceptRecords): OperationalStatus {
   if (live.some((a) => a.publication_status === 'published' && a.delivery_status === 'delivering')) return 'active_delivery'
   if (live.some((a) => a.publication_status === 'published')) return 'published'
 
-  const assets = r.assets.filter((a) => a.status !== 'archived')
+  // A creative that is in a paused or stopped ad has been used: it is not waiting to be published.
+  // Without this a paused concept read as "ready to publish" for as long as its creative stayed approved.
+  const ran = new Set(live.filter((a) => a.asset_id && (a.publication_status === 'paused' || a.delivery_status === 'stopped')).map((a) => a.asset_id))
+  const assets = r.assets.filter((a) => a.status !== 'archived' && !(a.id && ran.has(a.id)))
   const briefs = r.briefs.filter((b) => b.status !== 'archived')
   if (assets.some((a) => a.status === 'ready')) return 'ready_to_publish'
   if (assets.some((a) => a.status === 'approved')) return 'approved'
@@ -106,6 +110,8 @@ export const REQUIRE_LABELS: Record<string, string> = {
   clinic_media: 'real clinic photos or video',
   patient_consent: 'patient consent for imagery',
   case_studies: 'verified case studies',
+  ai_assistant_live: 'AI patient assistant is live and may be advertised',
+  ai_operations_live: 'AI operations service is available to sell',
 }
 
 export interface CellSummary {

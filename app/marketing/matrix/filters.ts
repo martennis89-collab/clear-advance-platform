@@ -20,7 +20,11 @@ export const VIEWS: [string, string, string][] = [
   ['untested', 'Untested', 'Evidence is untested and the concept is not ruled out for the client'],
   ['planned', 'Planned', 'In the plan, nothing made yet'],
   ['in_production', 'In production', 'From brief created to ready to publish'],
-  ['testing', 'Testing now (active delivery)', 'An ad is published and delivery was observed'],
+  ['testing', 'Testing now', 'An ad is published with delivery observed, or an experiment is running'],
+  ['never_tested', 'Never tested', 'No experiment has run or been evaluated, and the concept is not ruled out for the client'],
+  ['awaiting_approval', 'Awaiting approval', 'A creative has been sent for review and is not approved yet'],
+  ['needs_more_data', 'Needs more data', 'Evidence is insufficient data or inconclusive'],
+  ['produce_next', 'Produce next', 'Applicable to the client and not planned; angles in priority order'],
   ['promising', 'Promising', 'Evidence is promising'],
   ['validated', 'Validated', 'Evidence is validated'],
   ['unsuccessful', 'Unsuccessful', 'Evidence is unsuccessful'],
@@ -35,7 +39,13 @@ const VIEW_TEST: Record<string, (c: CellSummary) => boolean> = {
   untested: (c) => c.evidence === 'untested' && c.applicability !== 'not_applicable',
   planned: (c) => c.operational === 'planned',
   in_production: (c) => PRODUCTION.includes(c.operational),
-  testing: (c) => c.operational === 'active_delivery',
+  // Delivery observed is testing whether or not an experiment was written down; a running experiment is testing whether or not delivery is on file yet.
+  testing: (c) => c.operational === 'active_delivery' || c.runningExperiments > 0,
+  never_tested: (c) => c.applicability !== 'not_applicable' && c.completedExperiments === 0 && c.runningExperiments === 0 && c.evidence === 'untested',
+  awaiting_approval: (c) => c.operational === 'awaiting_review',
+  needs_more_data: (c) => c.evidence === 'insufficient_data' || c.evidence === 'inconclusive',
+  // "Requires review" is not ready to produce: a fact it depends on is unverified. Angles already come in priority order from loadMatrix.
+  produce_next: (c) => c.applicability === 'applicable' && c.operational === 'not_planned',
   promising: (c) => c.evidence === 'promising',
   validated: (c) => c.evidence === 'validated',
   unsuccessful: (c) => c.evidence === 'unsuccessful',
@@ -117,6 +127,15 @@ export function applyFilters(matrix: Matrix, f: Filters): Filtered {
   })
   return { treatments: matrix.treatments, treatment, columns, angles }
 }
+
+/** The quick links at the top of the matrix: one preset view per client, as a URL. */
+export const QUICK_VIEWS: [string, string][] = [
+  ['testing', 'Testing now'], ['never_tested', 'Never tested'], ['awaiting_approval', 'Awaiting approval'],
+  ['needs_more_data', 'Needs more data'], ['promising', 'Promising'], ['produce_next', 'Produce next'],
+]
+
+export const quickViewHref = (clientCode: string, view: string, treatment?: string): string =>
+  `/marketing/matrix?${new URLSearchParams({ ...(treatment ? { treatment } : {}), client: clientCode, view }).toString()}`
 
 /** The filters as a query string, with some replaced; used for links that keep the current view. */
 export function queryOf(q: MatrixQuery, change: Partial<Record<keyof MatrixQuery, string | null>> = {}): string {

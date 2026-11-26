@@ -58,6 +58,28 @@ export interface StatusReport {
   detail: string
 }
 
+/**
+ * How a statement about a provider is known. The five words are the only ones
+ * used, on the page and in docs/marketing/INTEGRATIONS.md, so that "it works"
+ * is never said of something that was only ever run against a fixture.
+ */
+export type Verification = 'verified_docs' | 'fixtures_only' | 'awaiting_credentials' | 'awaiting_permission' | 'unsupported'
+
+export const VERIFICATION_LABELS: Record<Verification, string> = {
+  verified_docs: 'Verified against official documentation',
+  fixtures_only: 'Verified with fixtures only',
+  awaiting_credentials: 'Awaiting live credentials',
+  awaiting_permission: 'Awaiting external permission',
+  unsupported: 'Unsupported',
+}
+
+export interface Fact {
+  statement: string
+  state: Verification
+  /** Where it was read and when, or why it could not be. */
+  source: string
+}
+
 export interface IntegrationDescriptor {
   id: string
   name: string
@@ -68,14 +90,60 @@ export interface IntegrationDescriptor {
   requiredPermissions: string[]
   setup: string[]
   docsNote: string
-  /** Set when the adapter was written from memory and has not met the real service. */
+  /** Set when the adapter has not met the real service. */
   unverifiedNote?: string
+  /** What is known about the provider, each statement with how it is known. Rendered as-is. */
+  facts?: Fact[]
+  /** Official pages for the setup steps. A link here is a page that was named in a source we read, not a promise it loads. */
+  links?: { label: string; url: string }[]
+  /** Non-secret settings kept per client in mkt_clients and editable on the Integration Centre. */
+  clientSettings?: string[]
   capabilities(env: Env): Capability[]
   /** `lastLiveRun` is the most recent run with mode 'live', or null. A fixture run is never passed. */
   status(env: Env, lastLiveRun: SyncRun | null): StatusReport
 }
 
 export const isSet = (env: Env, name: string): boolean => Boolean(env[name]?.trim())
+
+// ------------------------------------------------------------- fixture mode
+export const FIXTURES_ENV = 'MARKETING_INTEGRATION_FIXTURES'
+export const FIXTURES_ACK_ENV = 'MARKETING_FIXTURES_ACK'
+
+/**
+ * Whether "Test connection" and "Sync now" may run against the fixture
+ * provider, for browser QA without credentials.
+ *
+ * Three conditions, all required, because local QA runs `next start` and so
+ * NODE_ENV is 'production' there and cannot be the guard: the flag is exactly
+ * "true", the explicit acknowledgement is exactly "not-live", and Vercel does
+ * not say this is the production deployment. Neither variable is ever set in
+ * production; if one is, VERCEL_ENV still refuses it there.
+ */
+export function fixtureMode(env: Env): { on: boolean; reason: string } {
+  if (env.VERCEL_ENV?.trim() === 'production') return { on: false, reason: 'Fixtures are unavailable on the production deployment, whatever the variables say.' }
+  if (env[FIXTURES_ENV]?.trim() !== 'true') return { on: false, reason: `Fixture mode is off (${FIXTURES_ENV} is not "true").` }
+  if (env[FIXTURES_ACK_ENV]?.trim() !== 'not-live') return { on: false, reason: `Fixture mode needs ${FIXTURES_ACK_ENV}=not-live as well, so it cannot be switched on by one stray variable.` }
+  return { on: true, reason: 'Fixture mode is on. Runs started with it are recorded as fixture runs and never count as a connection.' }
+}
+
+export const FIXTURE_SCENARIOS = ['ok', 'expired_token', 'missing_permission', 'rate_limited', 'network_error'] as const
+export type FixtureScenario = (typeof FIXTURE_SCENARIOS)[number]
+export const FIXTURE_SCENARIO_LABELS: Record<FixtureScenario, string> = {
+  ok: 'Works', expired_token: 'Expired token', missing_permission: 'Missing permission', rate_limited: 'Rate limited', network_error: 'Network error',
+}
+
+/** A short sentence for a person, by error kind: what went wrong and what to do. Never the provider's raw text alone. */
+export const ERROR_ADVICE: Record<ErrorKind, string> = {
+  auth: 'Authentication failed: the credential is missing, invalid or expired. Replace it in the deployment environment and redeploy.',
+  permission: 'Permission denied: the credential works but is not allowed to do this. Grant the access listed under "Permissions needed".',
+  rate_limit: 'Rate limited: the provider asked us to slow down. Wait a while (an hour is safe) and try again.',
+  not_found: 'Not found: the provider does not know that id, or this credential cannot see it. Check the id on the client\'s configuration.',
+  timeout: 'Timed out: the provider did not answer in time. Try again; if it persists, use a shorter window.',
+  network: 'Network error: the provider could not be reached from the server.',
+  invalid_response: 'Unexpected answer: the provider answered in a shape this adapter does not recognise. Nothing was written.',
+  not_configured: 'Not configured: a required setting is missing. See the configuration list.',
+  unknown: 'The provider refused the request.',
+}
 
 export function envState(names: string[], env: Env): { name: string; set: boolean }[] {
   return names.map((name) => ({ name, set: isSet(env, name) }))

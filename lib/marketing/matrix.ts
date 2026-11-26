@@ -43,8 +43,8 @@ export async function loadMatrix(db: Db, filter: MatrixFilter = {}, today = new 
     conceptIds.length ? list<ConceptAngle>(db.from('mkt_concept_angles').select('*').in('concept_id', conceptIds), 'links') : Promise.resolve([]),
     list<Override>(db.from('mkt_client_overrides').select('*').in('client_treatment_id', liveCts.map((c) => c.id)).eq('entity_type', 'concept'), 'overrides'),
     list<Brief>(db.from('mkt_briefs').select('client_id, concept_id, status').in('client_id', clientIds), 'briefs'),
-    list<Asset>(db.from('mkt_assets').select('client_id, concept_id, status').in('client_id', clientIds), 'assets'),
-    list<Ad>(db.from('mkt_ads').select('client_id, concept_id, publication_status, delivery_status, last_delivery_on').in('client_id', clientIds), 'ads'),
+    list<Asset>(db.from('mkt_assets').select('id, client_id, concept_id, status').in('client_id', clientIds), 'assets'),
+    list<Ad>(db.from('mkt_ads').select('client_id, concept_id, asset_id, publication_status, delivery_status, last_delivery_on').in('client_id', clientIds), 'ads'),
     list<Experiment>(db.from('mkt_experiments').select('id, client_id, concept_id, status, evidence_status, evaluated_at, review_date').in('client_id', clientIds), 'experiments'),
   ])
 

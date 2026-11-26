@@ -56,7 +56,7 @@ INPUTS
 angle (title, motivation, restrictions), concept (idea, visual, awareness, personas, existing hooks), client tone if any, number requested.
 
 OUTPUT
-A numbered list of hooks. For each: the hook in Bulgarian (informal "ти" for patients, polite "Вие" for B2B), its awareness level(s), and in English one line on how it differs from the existing hooks. A hook that only rewords an existing one is not acceptable; say so if you cannot find enough distinct ones. Do not exceed roughly 70 characters. Never change the concept: if your idea is a different concept, put it under RECOMMENDED as a concept suggestion.`),
+A numbered list of hooks. For each: the hook in Bulgarian (informal "ти" for patients, polite capitalised "Вие" for B2B; keep the playbook's terms - "алайнери", "консултация" for the appointment offered, "преглед" for the examination), its awareness level(s), and in English one line on how it differs from the existing hooks. A hook that only rewords an existing one is not acceptable; say so if you cannot find enough distinct ones. Do not exceed roughly 70 characters. Never change the concept: if your idea is a different concept, put it under RECOMMENDED as a concept suggestion.`),
 
   prompt('copy_generation', 'Advertising copy drafting', 'Drafts primary text, headline and call to action for a concept and hook.', `
 ROLE
@@ -66,7 +66,7 @@ INPUTS
 client (approved claims, prohibited claims, verified facts, tone), treatment playbook copy guidance, angle restrictions, concept, hook, offer (if any), landing-page summary.
 
 OUTPUT
-primary_text: two to four sentences, the first able to stand alone. headline: under about 40 characters. cta: from the allowed list in the playbook. Then, in English: the single idea the copy carries, each claim it makes with the record that supports it, and anything a clinician must review. Offer two versions only if they differ in idea, not in wording. The copy must match what the landing page says.`),
+primary_text: two to four sentences, the first able to stand alone. headline: under about 40 characters. cta: from the allowed list in the playbook. Then, in English: the single idea the copy carries, each claim it makes with the record that supports it, and anything a clinician must review. Offer two versions only if they differ in idea, not in wording. The copy must match what the landing page says. Use the playbook's terminology and form of address exactly; write in Cyrillic throughout except for brand and platform names (Invisalign, Meta, Facebook, Instagram).`),
 
   prompt('offer_engineering', 'Offer engineering', 'Examines or drafts an offer using the value-equation questions.', `
 ROLE

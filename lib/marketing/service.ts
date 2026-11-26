@@ -2,7 +2,8 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildBrief, productionPrompt, type BriefInput } from './brief'
 import type { ImportPlan } from './csv'
 import { creativeName, nextShort, parseCreativeName, shortOf } from './naming'
-import type { Angle, Asset, Brief, Client, ClientTreatment, Concept, ConceptAngle, Experiment, Hook, Playbook, PlaybookItem, Settings, Treatment } from './types'
+import { applicability, REQUIRE_LABELS } from './status'
+import type { Angle, Asset, Brief, Client, ClientTreatment, Concept, ConceptAngle, Experiment, Hook, Override, Playbook, PlaybookItem, Settings, Treatment } from './types'
 
 /**
  * The Marketing OS's writes that are more than one statement, or that a test
@@ -282,9 +283,11 @@ export function diffPlaybooks(from: PlaybookSnapshot | null, to: PlaybookSnapsho
   const conceptCode = new Map(to.concepts.concat(from?.concepts ?? []).map((c) => [c.id, c.code]))
   compare('hook', from?.hooks ?? [], to.hooks, (x) => `${conceptCode.get(x.concept_id) ?? '?'}-${x.short_code}`, (x) => x.text, skip)
   compare('item', from?.items ?? [], to.items, (x) => `${x.kind}:${x.code}`, (x) => x.title, skip)
-  if (from && JSON.stringify(from.playbook.sections) !== JSON.stringify(to.playbook.sections)) {
-    const keys = new Set([...Object.keys(from.playbook.sections), ...Object.keys(to.playbook.sections)])
-    out.changed.push({ type: 'playbook', code: 'sections', title: to.playbook.title, fields: [...keys].filter((k) => from.playbook.sections[k] !== to.playbook.sections[k]) })
+  if (from) {
+    // Keys starting with "_" are sign-offs about the playbook (who read the Bulgarian, who reviewed it clinically), not its content.
+    const keys = new Set([...Object.keys(from.playbook.sections), ...Object.keys(to.playbook.sections)].filter((k) => !k.startsWith('_')))
+    const fields = [...keys].filter((k) => from.playbook.sections[k] !== to.playbook.sections[k])
+    if (fields.length) out.changed.push({ type: 'playbook', code: 'sections', title: to.playbook.title, fields })
   }
   return out
 }
@@ -346,14 +349,58 @@ export async function assignTreatment(db: Db, clientId: string, treatmentId: str
   return row
 }
 
-/** Move a client treatment to the playbook's latest published version. Briefs and experiments keep the version they recorded. */
-export async function acceptPlaybookUpdate(db: Db, clientTreatmentId: string): Promise<number> {
+/** The concept wording a client may keep from an older version when it accepts a newer one. */
+export const KEEPABLE_FIELDS = ['idea', 'primary_text', 'headline', 'visual', 'cta'] as const
+
+/**
+ * Move a client treatment to the playbook's latest published version. Briefs and experiments keep the version they recorded.
+ *
+ * `keepConceptIds` keeps this client's CURRENT wording for those concepts: the
+ * previous master text of each changed field is written into the client's
+ * override for that concept, so the client goes on reading what it read before
+ * while everything else moves on. Nothing is invented: the text is the older
+ * published version's. Wording the client already overrode is left as it is,
+ * and a concept that was added or removed has no older wording to keep.
+ */
+export async function acceptPlaybookUpdate(db: Db, clientTreatmentId: string, options: { keepConceptIds?: string[] } = {}): Promise<number> {
   const ct = (await must(db.from('mkt_client_treatments').select('*').eq('id', clientTreatmentId).maybeSingle(), 'client treatment')) as unknown as ClientTreatment | null
   if (!ct?.playbook_id) throw new MarketingError('This treatment has no playbook.')
   const playbook = (await must(db.from('mkt_playbooks').select('published_version').eq('id', ct.playbook_id).maybeSingle(), 'playbook')) as unknown as { published_version: number }
   if (playbook.published_version === ct.playbook_version) return ct.playbook_version
+
+  const keep = [...new Set(options.keepConceptIds ?? [])]
+  const kept: string[] = []
+  if (keep.length) {
+    const [before, after] = await Promise.all([loadPlaybookVersion(db, ct.playbook_id, ct.playbook_version), loadPlaybookVersion(db, ct.playbook_id, playbook.published_version)])
+    if (!before || !after) throw new MarketingError('The older wording cannot be kept: a version snapshot is missing. Accept the update without keeping wording, or keep the client on its version.')
+    const overrides = await list<Override>(db.from('mkt_client_overrides').select('*').eq('client_treatment_id', ct.id).eq('entity_type', 'concept').in('entity_id', keep), 'overrides')
+    for (const id of keep) {
+      const old = before.concepts.find((c) => c.id === id)
+      const now = after.concepts.find((c) => c.id === id)
+      if (!old || !now) continue
+      const existing = overrides.find((o) => o.entity_id === id)
+      const fields: Record<string, string> = { ...(existing?.fields ?? {}) }
+      let changed = false
+      for (const key of KEEPABLE_FIELDS) {
+        const was = (old as unknown as Record<string, string | null>)[key] ?? ''
+        const is = (now as unknown as Record<string, string | null>)[key] ?? ''
+        // The client's own wording wins and is not touched. An empty older field has nothing to keep: an override cannot say "show nothing".
+        if (was === is || fields[key] || !was) continue
+        fields[key] = was
+        changed = true
+      }
+      if (!changed) continue
+      fields._kept_from_version = String(ct.playbook_version)
+      await must(db.from('mkt_client_overrides').upsert(
+        { client_treatment_id: ct.id, entity_type: 'concept', entity_id: id, fields, updated_at: new Date().toISOString() },
+        { onConflict: 'client_treatment_id,entity_type,entity_id' },
+      ).select(), 'override')
+      kept.push(now.code)
+    }
+  }
+
   await must(db.from('mkt_client_treatments').update({ playbook_version: playbook.published_version }).eq('id', ct.id).select(), 'update')
-  await log(db, 'client.playbook_update_accepted', { type: 'client_treatment', id: ct.id, clientId: ct.client_id }, { from: ct.playbook_version, to: playbook.published_version })
+  await log(db, 'client.playbook_update_accepted', { type: 'client_treatment', id: ct.id, clientId: ct.client_id }, { from: ct.playbook_version, to: playbook.published_version, kept_wording: kept })
   return playbook.published_version
 }
 
@@ -374,6 +421,41 @@ export interface NewBrief {
   cta: string
   visualDirection: string
   objective: string
+  /** The person says they know the concept is held for this client and writes the brief anyway. Honoured only with `canApprove`. */
+  acknowledgeHeld?: boolean
+  /** Whether the caller holds the 'approve' permission. Passed in by the action, which knows the person. */
+  canApprove?: boolean
+}
+
+/**
+ * Why a concept may not be relied on for a client yet, or null. A concept that
+ * needs a fact the clinic has not verified (financing terms, a live service)
+ * is held; one a person ruled out is held with their reason. The angle's own
+ * restrictions count as the concept's: a team-made concept under an angle that
+ * needs a fact needs it too.
+ */
+export async function conceptHold(db: Db, ct: Pick<ClientTreatment, 'id'>, client: Pick<Client, 'verified_facts'>, concept: Pick<Concept, 'id' | 'requires'>, angle: Pick<Angle, 'requires'> | null): Promise<string | null> {
+  const override = (await must(db.from('mkt_client_overrides').select('applicability, applicability_reason').eq('client_treatment_id', ct.id).eq('entity_type', 'concept').eq('entity_id', concept.id).maybeSingle(), 'override')) as Pick<Override, 'applicability' | 'applicability_reason'> | null
+  const requires = [...new Set([...(concept.requires ?? []), ...(angle?.requires ?? [])])]
+  const a = applicability({ requires }, client, override)
+  if (a.status === 'applicable') return null
+  if (a.status === 'not_applicable') return `marked not applicable for this client${a.reason ? ` (${a.reason})` : ''}`
+  if (a.decidedBy === 'person') return `held for review for this client${a.reason ? ` (${a.reason})` : ''}`
+  const missing = requires.filter((f) => !client.verified_facts.includes(f))
+  return `needs verified ${missing.map((m) => REQUIRE_LABELS[m] ?? m).join(', ')}`
+}
+
+/** Whether a brief that was written while its concept was held may be approved now: null when it may, the reason when not. */
+export async function briefHold(db: Db, brief: Pick<Brief, 'content' | 'client_id' | 'client_treatment_id' | 'concept_id' | 'angle_id'>): Promise<string | null> {
+  if (brief.content?.held !== 'yes') return null
+  if (!brief.client_treatment_id || !brief.concept_id) return 'the concept or treatment it was written for is gone'
+  const [client, concept, angle] = await Promise.all([
+    must(db.from('mkt_clients').select('verified_facts').eq('id', brief.client_id).maybeSingle(), 'client') as unknown as Promise<Pick<Client, 'verified_facts'> | null>,
+    must(db.from('mkt_concepts').select('id, requires').eq('id', brief.concept_id).maybeSingle(), 'concept') as unknown as Promise<Pick<Concept, 'id' | 'requires'> | null>,
+    brief.angle_id ? (must(db.from('mkt_angles').select('requires').eq('id', brief.angle_id).maybeSingle(), 'angle') as unknown as Promise<Pick<Angle, 'requires'> | null>) : Promise.resolve(null),
+  ])
+  if (!client || !concept) return 'the concept it was written for is gone'
+  return conceptHold(db, { id: brief.client_treatment_id }, client, concept, angle)
 }
 
 export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
@@ -397,12 +479,22 @@ export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
   const override = (await must(db.from('mkt_client_overrides').select('fields').eq('client_treatment_id', ct.id).eq('entity_type', 'concept').eq('entity_id', concept.id).maybeSingle(), 'override')) as { fields: Record<string, string> } | null
   const prompt = (await must(db.from('mkt_prompts').select('body, version, status').eq('code', 'production_standard').maybeSingle(), 'prompt')) as { body: string; version: number; status: string } | null
 
+  // A held concept is preserved and can still be written up, but only by someone who may approve, who says they know, and the brief carries it.
+  const hold = await conceptHold(db, ct, client, concept, angle)
+  if (hold && !(input.acknowledgeHeld && input.canApprove)) {
+    throw new MarketingError(`${concept.code} is held for ${client.name}: ${hold}. ${input.canApprove ? 'Tick "I understand it is held" to write the brief anyway; it cannot be approved until this is settled.' : 'Verify the fact on the client\'s Profile tab, or ask someone who may approve to decide.'}`)
+  }
+
   const content = buildBrief({
     client, treatmentName: treatment.name, angle, concept, hook, hookText: input.hookText, offer,
     persona: item('persona', input.personaCode), motivation: item('motivation', input.motivationCode), objection: item('objection', input.objectionCode),
     awareness: input.awareness, format: input.format, cta: input.cta, visualDirection: input.visualDirection, objective: input.objective,
     overrides: override?.fields,
   })
+  if (hold) {
+    content.held = 'yes'
+    content.prohibited_claims = [`HELD: ${hold}. Not to be produced or published until this is settled.`, content.prohibited_claims].filter(Boolean).join('\n')
+  }
   // Only an approved production prompt replaces the built-in standard.
   const standard = prompt?.status === 'approved' ? prompt.body : undefined
 
@@ -419,7 +511,7 @@ export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
     playbook_version: ct.playbook_version, offer_version: offer?.version ?? null,
   }).select().single(), 'brief')) as unknown as Brief
   await saveVersion(db, 'brief', row.id, 1, { content: row.content, prompt: row.prompt })
-  await log(db, 'brief.created', { type: 'brief', id: row.id, clientId: client.id }, { code })
+  await log(db, 'brief.created', { type: 'brief', id: row.id, clientId: client.id }, { code, ...(hold ? { held: true } : {}) })
   return row
 }
 
