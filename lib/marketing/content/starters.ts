@@ -410,7 +410,7 @@ const GENERAL: SeedPlaybook = {
     ], ['children']),
     angle('GEN-A04', 'Convenience and continuity', 'Easy to reach, easy to return to', 'Promote the practical facts that make a clinic easy to use, and the value of a dentist who knows you.', 'Зъболекар близо до теб.', 'Only verified hours, location and booking methods.', [3, 4, 5], [
       concept('GEN-A04-C01', 'Close and easy to book', 'Location-led message for people nearby.', 'Clinic exterior or reception photograph.', ['static_4x5', 'clinic_footage'],
-        'Търсиш зъболекар близо до дома или работата? Намираме се наблизо и можеш да запазиш час за минути. Ела да се запознаем.',
+        'Търсиш зъболекар близо до дома или работата? Намираме се наблизо и записването на час е лесно. Ела да се запознаем.',
         'Зъболекар близо до теб', VISIT, ['Зъболекар близо до теб.', 'Наблизо сме. Запази час лесно.'],
         'If we lead with proximity, then people nearby without a dentist will book, because convenience decides routine care.', { p: ['P01', 'P05'], m: ['M04'], o: ['O02'], aw: [3, 4, 5], req: ['clinic_media'] }),
       concept('GEN-A04-C02', 'A dentist who knows you', 'The value of continuity: history, preferences, trust.', 'Doctor-led or team portrait.', ['doctor_video', 'static_4x5'],
@@ -503,7 +503,7 @@ const PEDIATRIC: SeedPlaybook = {
         'If we frame care by stage, then parents will see a reason to come now, whatever the child\'s age.', { p: ['P01', 'P03'], m: ['M04', 'M01'], o: ['O02'], aw: [2, 3] }),
       concept('PED-A04-C02', 'Monitoring is care too', 'Reassures that many visits end with "all is well, see you next time".', 'Typographic static.', ['static_4x5'],
         'Не всяко посещение завършва с лечение. Често детският зъболекар просто проследява развитието и ти дава съвети. Това също е грижа.',
-        'Проследяването също е грижа', VISIT, ['Понякога най-добрата новина е „всичко е наред“.', 'Преглед не значи лечение.'],
+        'Проследяването също е грижа', VISIT, ['Понякога новината е просто „всичко е наред“.', 'Преглед не значи лечение.'],
         'If we state that monitoring is common, then parents fearful of unnecessary treatment will book.', { p: ['P01', 'P04'], m: ['M04', 'M05'], o: ['O04'], aw: [3] }),
     ]),
     angle('PED-A05', 'Trust', 'A clinician who is good with children', 'Introduce the pediatric clinician and the way they work with children and parents.', 'Запознай се с детския ни зъболекар.', 'Verified qualifications; "pediatric specialist" only where formally held.', [3, 4, 5], [
@@ -691,7 +691,7 @@ const PROSTHODONTICS: SeedPlaybook = {
         'If we show the people and process, then trust will rise among comparers.', { p: ['P01', 'P04'], m: ['M05'], o: ['O02', 'O04'], aw: [3, 4], req: ['clinic_media'] }),
       concept('PRO-A05-C02', 'Meet the clinician', 'Introduction of the treating clinician.', 'Portrait.', ['static_4x5', 'doctor_video'],
         'Запознай се с лекаря, който ще планира и проведе твоето протетично лечение. Първата среща е преглед и разговор за възможностите.',
-        'Запознай се с лекаря', CONSULT, ['Запознай се с лекаря, преди да решиш.', 'Протетичното лечение започва с разговор.'],
+        'Запознай се с лекаря', CONSULT, ['Кой ще планира протетичното ти лечение?', 'Протетичното лечение започва с разговор.'],
         'If a real clinician is introduced, then ready-to-act adults will book.', { p: ['P03', 'P04'], m: ['M05'], o: ['O05'], aw: [4, 5], req: ['clinic_media'] }),
     ], ['clinician_credentials']),
   ],

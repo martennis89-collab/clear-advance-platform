@@ -117,8 +117,8 @@ export const KNOWLEDGE: SeedKnowledge[] = [
     'production_standard', ['higgsfield', 'production']),
 
   // ----------------------------------------------------------------- reporting
-  draft('K-REP-01', 'Reporting standard: the nine questions a client report answers',
-    'A client report answers, in this order: 1. What was spent? 2. What was delivered (impressions, reach)? 3. How many enquiries were received? 4. How many were relevant (qualified, as a share of enquiries)? 5. How many booked a consultation (share of qualified)? 6. How many attended (share of booked)? 7. How many started treatment, and what revenue did the clinic record? 8. What did we test and what did we learn, including what did not work? 9. What will we do next, and why? Every rate names what it is a share of; a zero denominator is shown as a dash; forecasts are labelled as forecasts; the source of each figure (manual, import, sync) is shown. Draft wording of the nine questions: to be confirmed against the agency\'s own list.',
+  rule('K-REP-01', 'Reporting standard: the nine questions a client report answers',
+    'A client report answers, in this order: 1. How much was invested? 2. How many enquiries were generated? 3. How many were qualified? 4. How many consultations were booked? 5. How many consultations were attended? 6. How many patients proceeded with treatment, where known? 7. What did we learn? 8. What is the current bottleneck? 9. What are we changing next? Every rate names what it is a share of; a zero denominator is shown as a dash; forecasts are labelled as forecasts; the source of each figure (manual, import, sync) is shown. A report is approved by a person before it is shared and is never sent automatically.',
     'reporting_standard', ['reporting']),
 
   // ---------------------------------------------------------------- compliance
