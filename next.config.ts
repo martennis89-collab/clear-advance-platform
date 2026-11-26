@@ -6,7 +6,13 @@ const nextConfig: NextConfig = {
   // exhaustion on a developer machine with browsers open, and would do the same
   // on a typical two-core CI runner. Four is ample for thirteen routes and makes
   // the build's memory use predictable rather than a function of the host.
-  experimental: { cpus: 4 },
+  experimental: {
+    cpus: 4,
+    // A month of Ads Manager export is several megabytes and goes through a
+    // Server Action to be previewed before anything is written. The default
+    // limit is 1 MB; the import itself refuses anything over 5 MB.
+    serverActions: { bodySizeLimit: '6mb' },
+  },
   /* config options here */
   reactCompiler: true,
 };
