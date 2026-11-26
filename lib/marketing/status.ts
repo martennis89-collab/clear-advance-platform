@@ -107,6 +107,8 @@ export const REQUIRE_LABELS: Record<string, string> = {
   teens: 'treats teenagers',
   scanner: 'intraoral scanner',
   clinician_credentials: 'clinician qualifications',
+  orthodontist: 'the treating clinician holds the orthodontist specialty (the title „ортодонт“ may be used)',
+  invisalign_provider: 'Invisalign provider status (the brand name may be used)',
   clinic_media: 'real clinic photos or video',
   patient_consent: 'patient consent for imagery',
   case_studies: 'verified case studies',

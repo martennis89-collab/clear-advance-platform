@@ -1,3 +1,4 @@
+import { terminologyHints } from './terminology'
 import { AWARENESS, FORMATS, type Angle, type Client, type Concept, type Hook, type Offer, type PlaybookItem } from './types'
 
 /**
@@ -199,7 +200,7 @@ const FLAGS: [RegExp, string][] = [
 
 /** Wording worth a reviewer's second look. A flag is a prompt to check, not a finding of fault. */
 export function scanCopy(text: string): string[] {
-  return [...new Set(FLAGS.filter(([re]) => re.test(text)).map(([, label]) => label))]
+  return [...new Set([...FLAGS.filter(([re]) => re.test(text)).map(([, label]) => label), ...terminologyHints(text)])]
 }
 
 // ----------------------------------------------------------------- diversity

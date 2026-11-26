@@ -6,7 +6,7 @@ import { EVIDENCE_CLASSES, FORMATS, KNOWLEDGE_CATEGORIES } from '../lib/marketin
 
 // The facts a concept may depend on. status.ts turns a missing one into
 // "requires review", so a key outside this list would never be satisfiable.
-const REQUIRES = ['financing', 'pricing', 'children', 'teens', 'scanner', 'clinician_credentials', 'clinic_media', 'patient_consent', 'case_studies', 'ai_assistant_live', 'ai_operations_live']
+const REQUIRES = ['financing', 'pricing', 'children', 'teens', 'scanner', 'clinician_credentials', 'orthodontist', 'invisalign_provider', 'clinic_media', 'patient_consent', 'case_studies', 'ai_assistant_live', 'ai_operations_live']
 const OFFER_KEYS = ['outcome', 'confidence', 'uncertainty', 'effort', 'first_step', 'pricing', 'includes', 'differentiator', 'proof']
 const B2B_CTA = 'Заяви разговор с нас'
 // Words that only appear in copy when it promises, ranks or hurries - or states a

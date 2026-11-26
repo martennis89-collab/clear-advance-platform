@@ -11,11 +11,14 @@ import { INVISALIGN } from './invisalign.ts'
 import { KNOWLEDGE } from './knowledge.ts'
 import { PROMPTS } from './prompts.ts'
 import { STARTERS } from './starters.ts'
+import { withTerminology } from '../terminology.ts'
 
 const NO_FORCING = 'Do not force a campaign change just because the task exists.'
 
 export const CONTENT: SeedContent = {
-  playbooks: [INVISALIGN, ...STARTERS, B2B],
+  // Every angle and concept also requires the clinic facts its own wording
+  // implies (the title „ортодонт“, the Invisalign name, a scanner, financing).
+  playbooks: [INVISALIGN, ...STARTERS, B2B].map(withTerminology),
   knowledge: KNOWLEDGE,
   prompts: PROMPTS,
   // Treatments a clinic may offer that have no playbook yet. They exist so a

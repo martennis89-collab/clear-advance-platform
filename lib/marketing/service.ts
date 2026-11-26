@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { buildBrief, productionPrompt, type BriefInput } from './brief'
+import { requiredFacts } from './terminology'
 import type { ImportPlan } from './csv'
 import { creativeName, nextShort, parseCreativeName, shortOf } from './naming'
 import { applicability, REQUIRE_LABELS } from './status'
@@ -473,9 +474,11 @@ export interface NewBrief {
  * restrictions count as the concept's: a team-made concept under an angle that
  * needs a fact needs it too.
  */
-export async function conceptHold(db: Db, ct: Pick<ClientTreatment, 'id'>, client: Pick<Client, 'verified_facts'>, concept: Pick<Concept, 'id' | 'requires'>, angle: Pick<Angle, 'requires'> | null): Promise<string | null> {
+export async function conceptHold(db: Db, ct: Pick<ClientTreatment, 'id'>, client: Pick<Client, 'verified_facts'>, concept: Pick<Concept, 'id' | 'requires'>, angle: Pick<Angle, 'requires'> | null, wording: (string | null | undefined)[] = []): Promise<string | null> {
   const override = (await must(db.from('mkt_client_overrides').select('applicability, applicability_reason').eq('client_treatment_id', ct.id).eq('entity_type', 'concept').eq('entity_id', concept.id).maybeSingle(), 'override')) as Pick<Override, 'applicability' | 'applicability_reason'> | null
-  const requires = [...new Set([...(concept.requires ?? []), ...(angle?.requires ?? [])])]
+  // What the stored record requires, plus what the wording actually going into this brief implies:
+  // a hook someone typed, or a client's own override, is held to the same rule as the library's copy.
+  const requires = [...new Set([...(concept.requires ?? []), ...(angle?.requires ?? []), ...requiredFacts(...wording)])]
   const a = applicability({ requires }, client, override)
   if (a.status === 'applicable') return null
   if (a.status === 'not_applicable') return `marked not applicable for this client${a.reason ? ` (${a.reason})` : ''}`
@@ -494,7 +497,7 @@ export async function briefHold(db: Db, brief: Pick<Brief, 'content' | 'client_i
     brief.angle_id ? (must(db.from('mkt_angles').select('requires').eq('id', brief.angle_id).maybeSingle(), 'angle') as unknown as Promise<Pick<Angle, 'requires'> | null>) : Promise.resolve(null),
   ])
   if (!client || !concept) return 'the concept it was written for is gone'
-  return conceptHold(db, { id: brief.client_treatment_id }, client, concept, angle)
+  return conceptHold(db, { id: brief.client_treatment_id }, client, concept, angle, [brief.content?.hook, brief.content?.copy, brief.content?.core_message])
 }
 
 export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
@@ -519,7 +522,9 @@ export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
   const prompt = (await must(db.from('mkt_prompts').select('body, version, status').eq('code', 'production_standard').maybeSingle(), 'prompt')) as { body: string; version: number; status: string } | null
 
   // A held concept is preserved and can still be written up, but only by someone who may approve, who says they know, and the brief carries it.
-  const hold = await conceptHold(db, ct, client, concept, angle)
+  const hold = await conceptHold(db, ct, client, concept, angle, [
+    concept.primary_text, concept.headline, concept.cta, hook?.text, input.hookText, input.cta, ...Object.values(override?.fields ?? {}),
+  ])
   if (hold && !(input.acknowledgeHeld && input.canApprove)) {
     throw new MarketingError(`${concept.code} is held for ${client.name}: ${hold}. ${input.canApprove ? 'Tick "I understand it is held" to write the brief anyway; it cannot be approved until this is settled.' : 'Verify the fact on the client\'s Profile tab, or ask someone who may approve to decide.'}`)
   }
