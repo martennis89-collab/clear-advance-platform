@@ -9,6 +9,7 @@ import { hrefFor } from '@/lib/marketing/links'
 import { div, fmtCount, fmtMoney } from '@/lib/marketing/metrics'
 import { list } from '@/lib/marketing/service'
 import type { Activity, Asset, Brief, Campaign, Client, DataSource, Experiment, Learning, Opportunity, Performance, Task } from '@/lib/marketing/types'
+import { ClientHealth, WorkPipeline } from '@/components/marketing/ops-overview'
 import { approveOpportunity, convertOpportunityToTask, deferOpportunity, dismissOpportunity, refreshOpportunityList } from './actions'
 import { OPEN_STATUSES, addDays, byUrgency, fmtDay, fmtLongDay, linkedHref, loadStaff, sofiaToday, title as words } from './tasks/shared'
 
@@ -50,7 +51,12 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
       ))}
     </nav>
   )
-  const header = <PageHeader title="Command Centre" lead={`${fmtLongDay(today)} · Sofia`} actions={switcher} />
+  const header = (
+    <PageHeader
+      title="Command Centre" lead={`${fmtLongDay(today)} · Sofia`}
+      actions={<><Link href="/marketing/reconcile" className={BUTTON_SMALL}>Reconciliation</Link><Link href="/marketing/review" className={BUTTON_SMALL}>Review queue</Link>{switcher}</>}
+    />
+  )
 
   if (!treatments.length && !playbooks.length) {
     return (
@@ -157,6 +163,10 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
 
   // ---------------------------------------------------------------- sections
   const sections: Record<string, ReactNode> = {
+    // What needs producing, approving, testing, evidence and review, then the clients whose records cannot yet be relied on.
+    pipeline: <WorkPipeline key="pipeline" db={db} />,
+    clientHealth: <ClientHealth key="clientHealth" db={db} clients={clients} />,
+
     attention: (
       <Panel key="attention" title="Needs attention now" note={attention.length ? 'Each line opens the record it is about.' : undefined}>
         {attention.length ? <ul className="divide-y divide-[var(--color-line)] text-sm">{attention}</ul> : <p className="text-sm text-[var(--color-muted)]">Nothing is waiting on you.</p>}
@@ -383,8 +393,8 @@ export default async function CommandCentre({ searchParams }: { searchParams: Pr
 
   // What is waiting comes first for everyone. After it the founder reads the business and the director reads the day: same sections, different order.
   const order: Record<View, string[]> = {
-    founder: ['attention', 'counters', 'spend', 'changes', 'opportunities', 'learnings', 'health', 'activity'],
-    director: ['attention', 'today', 'counters', 'opportunities', 'spend', 'changes', 'health', 'learnings', 'activity'],
+    founder: ['attention', 'pipeline', 'clientHealth', 'opportunities', 'counters', 'spend', 'changes', 'learnings', 'health', 'activity'],
+    director: ['attention', 'today', 'pipeline', 'clientHealth', 'opportunities', 'counters', 'spend', 'changes', 'health', 'learnings', 'activity'],
   }
 
   return (
