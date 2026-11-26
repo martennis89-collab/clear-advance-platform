@@ -1,308 +1,173 @@
-# Marketing OS: requirements audit
+# Marketing OS: final requirements audit
 
-The specification, part by part, against what exists on 26 November 2026. Written to be
-checked, so it says "not built" where that is the case.
+State on 26 November 2026, after the final completion and stabilisation run. Written to
+be checked: where something is not built, not verified or depends on someone else, it
+says so.
 
-## How to read "verified"
+## Release status
 
-Four levels, used precisely:
+**The branch is ready to merge and release** in the sense the completion instruction
+defines: every release-critical item is built, enforced server-side and verified; the
+application is usable with no external credentials; the migrations are proven not to
+touch anything existing. Nothing has been deployed and no migration has been applied to
+a hosted database: that needs Martin's approval at the time (`docs/marketing/RELEASE.md`).
+
+Three things are true and should not be lost in that sentence:
+
+1. **No integration has been run live.** There were no credentials. Meta, the Ad Library,
+   Higgsfield and the AI provider are verified against fixtures and, as far as could be
+   reached, against the providers' official SDK source. The providers' documentation
+   websites could not be reached from the build environment.
+2. **The Bulgarian copy and the clinical content have not been reviewed by a person.**
+   A model improved them. The system records that neither sign-off exists and shows it.
+3. **There is no staging environment.** Verification was on a local stack built from the
+   real migrations, described below.
+
+## How it was verified
 
 | Level | Meaning |
 |---|---|
-| **Browser** | Done by hand-driven Chromium against a local Postgres with every migration applied and PostgREST in front of it, signed in as a real user under row level security |
-| **Tested** | Covered by an automated test on the real migrations (in-memory Postgres) |
-| **Rendered** | The page was opened in the browser with realistic records and showed no error; its forms were not submitted |
-| **Built** | Code exists and typechecks. Not exercised |
+| **Browser** | A workflow driven in Chromium: form opened, realistic synthetic data entered, submitted, the response read, the page reloaded, persistence and related records checked in the database, the permission checked as a lower role and by direct API request, and a bad input tried |
+| **Tested** | An automated test on the real migrations in an in-memory Postgres |
+| **Fixture** | Code exercised against a recorded or scripted provider response. Says nothing about the live service |
 
-The local stack was Postgres 16 + PostgREST + a small stand-in for Supabase Auth, because
-the Supabase container images could not be downloaded in the build environment. It is
-the real database and the real REST layer. It is **not** Supabase Auth and it has **no
-Storage service**, so sign-in was a stand-in and **no file upload was ever exercised**.
+The local stack: PostgreSQL 16 with migrations 0001-0039 applied in order; PostgREST in
+front of it, so row level security decided every read and write; **the real Supabase
+storage service** (`supabase/storage-api`) with the private bucket; a small stand-in for
+Supabase Auth (password login and JWTs: the one part that is not the real thing).
+Synthetic clients, enquiries and files only.
 
-Nothing was run against Meta, Higgsfield or an AI provider. No credentials were supplied.
+### Numbers
 
-## Numbers
-
-- Automated tests: **433 in the suite, 432 pass.** 141 are new for this module
-  (domain 63, database 17, security 17, integrations 22, AI 12, content 10).
-- The one failure, `tests/newsletter-analytics.test.mts`, is in the newsletter module and
-  **also fails on the untouched `main` commit**: it depends on the calendar date and
-  started failing when the date passed 25 November. Not caused by this work, not fixed.
-- One existing test was changed: `tests/delete-client.test.mts` now ignores foreign keys
-  with `ON DELETE SET NULL` (they cannot block a delete). The marketing client's link to
-  its organisation is the first such key.
-- `npm run typecheck`: clean. `npm run build`: succeeds.
-- Seed library: 9 playbooks, 63 angles, 138 concepts, 277 hooks, 45 knowledge items,
-  14 prompts.
-
-## What was done in the browser
-
-- Every `/marketing` route opened as a platform admin with an empty database, then again
-  with realistic records: no server error, no console error.
-- Master library loaded through its button.
-- Known-client setup for Dr Anton Petev: draft created, terms loaded as unconfirmed, no
-  organisation invented.
-- The onboarding wizard, steps 1 to 7, to activation: brand saved, Invisalign assigned,
-  playbook version pinned, 17 of 36 concepts held for unverified facts with the reason,
-  7 onboarding tasks created.
-- A brief built in the studio's builder, sent for review and approved; the review task
-  closed itself.
-- A task created; an opportunity converted to a task; a report draft generated.
-- A playbook version published by a director; the client was offered the update and not
-  moved.
-- AI strategist asked a question with no AI configured: answered from records, labelled.
-- Access: a clinic owner, a signed-in user with no access and an anonymous visitor get
-  404 (or the login page) on every marketing page, export and search endpoint tried. A
-  marketing director who is not a platform admin reaches the Marketing OS and gets 404 on
-  `/admin` and on a clinic's dashboard and leads. A producer is shown no Approve button.
-- 30 pages at 375 px wide.
-
-Created through the real service functions on that stack rather than by clicking:
-clients, briefs, assets (by link), a campaign, a 38-row performance import, an
-experiment and its evaluation. So those functions ran under real row level security,
-but their **forms** were only rendered.
-
-## Not exercised at all
-
-File upload and storage. Asset approval by clicking. The campaign plan form. The CSV
-import screen's mapping step. Experiment evaluation by clicking. Research save, import
-and research-to-concept. The offer builder. Calendar rescheduling. Settings edits.
-Knowledge editing, version compare and restore. Matrix overrides. Economics model
-saving. Bulk task operations. The command palette. The print layout. Every Integration
-Centre action. The worker route beyond "401 without a secret". Tablet widths. Any
-accessibility tooling. The existing clinic screens beyond one landing page.
-
-## Requirement by requirement
-
-**Parts I-II: vision, existing application, architecture**
-
-| Requirement | State |
+| | |
 |---|---|
-| Integrated into the existing application; no second auth, CRM or app | Done. Same deployable, database and login |
-| Existing functionality protected | Tested by the existing 292 tests (291 pass; see above). No existing table altered. Existing clinic screens not walked in the browser |
-| Modular monolith with domain boundaries | Done (`MARKETING-OS.md` §3) |
-| Domain events | **Not built as an event system.** Service functions plus eight fixed automations do the work the examples describe |
-| Durable, idempotent background processing | Partial. One worker route, idempotent by dedupe keys, tested. **Not scheduled.** No queue |
-| Zod, TanStack Table/Query, Recharts, drag-and-drop, dark mode | **None used.** The repository has none of them and the module follows it. There are no charts |
-| pgvector / semantic search | **Not built.** Search is substring matching across 15 record types |
-| Vitest and Playwright in the repository | **Not added.** Tests use the repository's `node:test`. The browser scripts used for QA are not committed |
-| Thumbnails, asset versioning, hash deduplication | Versioning and deduplication tested. **No thumbnail generation**: images are shown from signed links at full size |
-| Structured logs, sync logs, AI usage logs, health | Sync runs, AI usage and an audit trail are tables. **No error-monitoring hook, no new health check** |
+| Automated tests | **542 of 542 pass**, on any calendar date. 49 test files; 16 are the Marketing OS's, with 250 tests |
+| Type check | Clean |
+| Production build | Succeeds; 53 `/marketing` routes |
+| Browser workflows | 30 workflow groups across three QA passes, all passing after fixes |
+| Defects found in browser QA and fixed | About 20 in application code, 5 closed in the database (below) |
+| Routes on the production build | 57 opened with realistic data: no server error, no console error, no sideways scroll |
+| Responsive | 56 routes at 1440, 768 and 375 px; AI strategist additionally at 320, 390 and 430 px |
+| Migration safety | 0038 + 0039 applied twice on a fresh database: a fingerprint of every existing column, policy, trigger and function body is identical before and after |
 
-**Part III: design and navigation**
+## The six release-critical defects
 
-| Requirement | State |
+| Defect | Resolution | Verified |
+|---|---|---|
+| **Approved asset editable while staying approved** | Database trigger. The file of an approved or ready asset cannot be changed (the error says to upload a new version). Any other approval-relevant change returns it to draft. Each version is its own row; approval history is an append-only table written by trigger; an ad records the exact asset version and file hash it carries; the approver is always the signed-in person. Briefs and offers lose approval the same way | Tested (13 integrity tests). Browser: rename keeps approval; changing format drops it with a message; in-place file replacement refused three ways (storage upsert, storage PUT, direct SQL); v2 starts as draft while v1 stays approved |
+| **Campaign could be marked live without approval** | New workflow enforced by trigger: draft → awaiting approval → approved → ready → published ↔ paused → archived. Approved, ready and published are unreachable without an approver. "Active delivery" is derived from ads, not stored. Imported and synced campaigns are recorded as external with the platform's own status and a separate review status, can never be given an approver, and can be marked reviewed or adopted into the workflow | Tested. Browser: every illegal jump refused through the screen and by direct PATCH with both a producer's and a director's token |
+| **Import rollback destroyed earlier figures** | Every write an import makes is recorded with what it replaced. Apply and rollback are each one database transaction under a per-client lock. Rollback restores previous figures, in either order for overlapping imports, and leaves anything a later import, a sync or a person has since changed. An identical file writes nothing. A failure part-way writes nothing | Tested (initial, duplicate, updated, overlapping both orders, partial failure, manual and sync figures, unauthorised). Browser: sums compared in the database after each of nine steps, ending with one hand-entered day restored exactly as typed |
+| **AI strategist page overflowed on a phone** | The real cause: unbroken environment-variable names in a narrow cell. Long tokens now wrap; hidden labels are contained | Browser: 0 px overflow at 320, 375, 390, 430 and 1440, empty and with a long conversation. The page also reaches a quiet network state |
+| **Date-dependent newsletter test** | The test now stamps its own timestamps. Production newsletter code unchanged | Passes on any date |
+| **Deletion test ignored SET NULL keys** | Reviewed and kept, with new tests: deleting an organisation through the real `delete_client` leaves the marketing client unlinked with all its history, returns nothing from the funnel for that organisation, never gave its users access, and no `mkt_` table may reference a tenant table other than through that one link | Tested |
+
+### Further gaps found during QA and closed in the database
+
+| Gap | Now |
 |---|---|
-| Sixteen areas, grouped | Done: six groups in the sidebar. Rendered |
-| Global search, command palette | Built; search endpoint verified to 404 for outsiders. Palette interaction not exercised |
-| Client switcher, breadcrumbs, saved views, quick create | Built |
-| Treatment switcher | Only on the coverage matrix |
-| Recently viewed, favourites | **Not built**, except favourite assets and saved views |
-| Keyboard shortcuts | Ctrl/Cmd+K only |
-| Table, board, matrix, gallery, calendar views | Built |
-| Light and dark mode | Light only; the application has no dark mode |
-| Responsive | 29 of 30 pages have no sideways scroll at 375 px. **Known defect:** `/marketing/strategist` scrolls 44 px sideways on a phone; cause not found |
+| An ad planned with a draft creative could be marked published by direct request | Refused at publication as well as at linking |
+| Relabelling an ad as "imported" bypassed the approved-creative rule | The exception depends on the campaign having come from the platform, which a person cannot set |
+| A producer could insert a fake successful connector run | Connector runs need the admin permission |
+| A producer could change a client's ad account or sync setting | Admin permission, by trigger |
+| A producer could mark library content "reviewed" by direct request | Approve permission, by trigger |
 
-**Parts IV-VII: intelligence, methodology, playbooks, B2B**
+## Completion checklist
 
-| Requirement | State |
+### 1. Release-critical: all done
+
+Asset integrity; campaign approval; safe imports; mobile layout; deterministic tests;
+deletion behaviour; agency-only access; marketing staff without patient access; no
+`tracking_events` from marketing actions; migrations additive and re-runnable.
+
+### 2. Required practical functionality
+
+| Area | State |
 |---|---|
-| Versioned knowledge with source, evidence class, confidence, approval | Built and rendered. Editing, compare and restore not exercised |
-| Distinguishing platform requirements, documentation, expert opinion, operating rules, hypotheses, observations, validated findings | Done; seven classes, shown on every item |
-| Inheritance: master → treatment → client, with overrides and effective preview | Tested (pinning, overrides, history kept) and seen in the browser |
-| Update notifications, change comparison | Browser |
-| **Selective** acceptance of updates | **Not built.** A client accepts a whole version or stays |
-| Rollback | Knowledge and prompts: built. **Playbooks: not built** |
-| Patient Acquisition Engine, Andromeda principles, value equation, customer principles, awareness, testing framework | Loaded. Methodology name editable |
-| Official Meta documentation references | **None loaded.** A placeholder item says a person must add and review them. No Andromeda requirement or number is claimed |
-| Invisalign playbook: 12 angles, ≥3 concepts and ≥5 hooks each, personas, motivations, objections | Done and tested: 36 concepts, 73 hooks, 14 personas, 15 motivations, 17 objections |
-| Seven starter playbooks | Done, marked starter. **Thinner than Invisalign**: 2 concepts per angle and shared boilerplate for restrictions, landing page and production |
-| B2B playbook, 15 angles, CTA „Заяви разговор с нас“ | Done and tested |
-| Treatments addable without code | Built |
+| Usable without credentials | **Yes.** The whole QA ran that way |
+| Client onboarding, configuration, known clients | Browser |
+| Master playbooks loaded; inheritance; overrides; updates with selective "keep our wording" | Browser and tested. Selective keeping applies to changed wording of existing concepts; added or removed concepts simply arrive or leave |
+| Creative coverage matrix, three derived statuses, quick views, drill-down | Tested through every transition in order; browser against real records. A concept tested only as a comparison variant counts as tested and reads "inconclusive", not the experiment's verdict |
+| Creative studio, held concepts, brief versions and export | Browser |
+| File uploads to private storage, previews, signed access, validation, duplicates, versions, approval history, archive | Browser, against the real storage service, images and video |
+| Offers: create, version, approve, retire | Browser |
+| Campaign planning, approval, ad linking, status confirmation | Browser |
+| CSV and XLSX imports: performance, campaigns, ads, creative metadata, research; templates | Browser. XLSX written by the application, by openpyxl and by LibreOffice all read |
+| Historical reconciliation | Browser: stages with live counts, rule-based suggestions, bulk classification, status confirmation, historical experiments with a source. Nothing unknown is defaulted |
+| Experiments, evidence assessment, learnings, promotion to master | Browser |
+| Performance with CRM counts, attribution, charts | Browser: totals matched the database to the cent; six server-rendered charts with text alternatives |
+| Economics calculator | Browser; arithmetic tested against hand-computed fixtures |
+| Reports: draft, commentary, approval, CSV, **application-generated PDF** | Browser: valid PDF, readable Bulgarian, watermark on anything not approved, internal notes absent |
+| CSV exports: coverage, campaign performance, client performance, experiments, research, creative inventory | Browser |
+| Tasks, calendar, Command Centre, My work, review queue, the eight automations | Browser; automations tested |
+| AI strategist: ten operational questions, seven draft types, safety | Tested with a database behind each question; browser with a test adapter; the no-AI fallback on the production build |
+| Integration Centre: status, configuration, per-client settings, test connection, sync, failure messages | Browser, in fixture mode and with fixtures off |
+| Existing application | Browser: clinic dashboard, lead status change (history and tracking event still written), admin console |
 
-Content caveats that matter:
+### 3. Depends on something outside this repository
 
-- **The Bulgarian copy has not been read by a native speaker.** It passes an automated
-  check for guarantees, superlatives and false urgency, nothing more.
-- B2B angles 8 and 9 advertise the AI patient assistant, which per `CLAUDE.md` is a
-  one-clinic pilot that is not switched on. They should not run until it is.
-- "Invisalign" is used as a brand name in copy. Nothing enforces that a clinic is a
-  verified provider.
-- 34 of 45 knowledge items are loaded as approved because they restate the
-  specification. That approval is the loader's, not a person's.
-
-**Parts VIII-IX: clients and the matrix**
-
-| Requirement | State |
+| Item | What is needed |
 |---|---|
-| Client workspace | Eight tabs, rendered. Reports and integrations are not tabs on the client; they are filtered views elsewhere |
-| Onboarding wizard with drafts and a review step | Browser |
-| Automatic assignment of playbooks, tasks, standards | Browser and tested |
-| Unsuitable concepts held with a reason | Browser and tested |
-| Existing clients, linked not duplicated; Petev's terms unconfirmed | Browser. ClearAdvance and Diamond set-up use the same code path and were not clicked |
-| Import and reconciliation of Higgsfield projects and spreadsheets | **Partial.** Performance CSV and research CSV only. Existing creatives are uploaded one at a time. No Higgsfield import |
-| Cross-client matrix with filters, saved views, search, export | Rendered; the export endpoint verified for access. **No date filter. No performance figures in cells** |
-| Three separate statuses, derived, with audited manual overrides | Tested extensively; rendered |
+| Meta read integration, live | A system-user token, the API version, each client's ad account id. First action: Test connection. Field names come from Meta's official SDK v27.0; whether `ads_read` alone suffices, the meaning of specific error codes, rate-limit headers and how long Meta restates recent days are **not verified** and will show on first contact |
+| Budgets from Meta | **Not imported.** Meta's per-currency minor-unit rule could not be verified; a wrong budget is worse than none |
+| Meta Ad Library, live | Its own token; identity confirmation and app access on Meta's side. Its coverage of commercial ads by country is not verified |
+| Higgsfield image generation, live | `HIGGSFIELD_CREDENTIALS` and a model endpoint. Built to the contract in Higgsfield's official client library; the model catalogue could not be read, so the endpoint has no default |
+| AI strategist with a model | `MARKETING_AI_ENABLED=true` and a key. Never run with a real model |
+| Native-speaker review of Bulgarian copy; clinical review of playbooks | People. Recorded per playbook in the review queue |
+| The agency's real "Meta Ad Research" spreadsheet | The file. A template and a forgiving header matcher exist; columns can be re-mapped in the preview |
+| Historical campaigns, creatives and test outcomes | Only ClearAdvance has them. The reconciliation workflow is where they go |
+| Client configurations, including Dr Anton Petev's terms | Confirmation by a person; loaded as unconfirmed |
 
-**Parts X-XI: studio and library**
+### 4. Explicitly deferred (agreed; not blockers)
 
-| Requirement | State |
+Dark mode. Drag and drop. Semantic search. A custom automation builder. Creative
+collections. Public shareable report links. Publishing to Meta, budget changes and any
+autonomous external action. Further playbook expansion. Statistical modelling beyond the
+evidence assessment. UI customisation. Provider webhooks.
+
+Also not built, and not needed for this release: Higgsfield video; cost figures from
+Higgsfield; token expiry introspection for Meta; first/last-touch attribution models;
+contact-attempt and treatment-start figures (the CRM does not record them separately);
+collected revenue (not tracked anywhere in the platform).
+
+## Security and privacy, final
+
+| Check | Result |
 |---|---|
-| Brief builder from effective configuration | Browser |
-| Editable structured briefs, versions, compare, copy, export | Create and approve in the browser; edit, compare and export built |
-| Selecting brand assets and reference creatives in the builder | **Not built** |
-| Generating copy variations | **Not built.** The brief uses the concept's copy |
-| Requesting creative generation | **Not built** (no Higgsfield API) |
-| Higgsfield prompt export and manual workflow | Rendered |
-| Diversity checker | Built and tested. **It is a word-overlap heuristic, not AI**, and says it knows nothing of Meta's grouping |
-| Asset upload, metadata, preview | Built. **Never exercised**: no storage service locally |
-| Review, annotate, request revision, approve | Built with a 15-item checklist. "Annotate" is a review note and comments, not marks on the image |
-| Rights and patient-consent rules | Tested: the database refuses approval without them |
-| Bulk tag, favourites, version compare, duplicate detection | Built; duplicate detection tested |
-| Collections, secure sharing, bulk download | **Not built** |
-| Naming convention | Tested, round-trips. Agency code is a setting; **the pattern itself is not configurable** |
+| Clinic users, users with no access, anonymous visitors | 72 URLs (every page type, every export and download route): 404 or the login page |
+| Direct API with a clinic owner's token | 12 `mkt_` tables and five functions return nothing; rollback refused |
+| Marketing director who is not a platform admin | Zero rows from `leads`, `appointments`, `sales`, `organizations` |
+| Stored files | Private bucket. Refused to anonymous requests, to the public URL and to a clinic owner's token; shown to staff through signed links |
+| Uploads | Type and size checked in the browser and again on the server against the stored object; refused objects are removed |
+| Approvals, publication, rollback, settings, review marks | Decided by database triggers and policies, each tested by direct request |
+| Credentials | Environment only. Never in the database, a log, a response or a model's context (tested) |
+| AI context | No lead name, phone, e-mail or id can enter it (tested). Imported and research text is wrapped as untrusted; an injected instruction cannot produce a draft |
+| External data sharing | None. Nothing is sent to an ad platform. No marketing action produced a `tracking_events` row (counted before and after) |
+| Worker route | 401 without its secret; returns counts only |
+| Cross-client views | Aggregates only; rates with small denominators withheld |
 
-**Parts XII-XIII: campaigns and testing**
+## Known limits
 
-| Requirement | State |
-|---|---|
-| Campaign planning, launch checklist, approval, preview | Rendered |
-| Default architecture and budget heuristics, labelled as heuristics | Built; heuristics editable |
-| Meta read integration | Built, fixture-tested, **never run live**, field names unverified |
-| Meta writes behind approval | **Not built, deliberately** (`MARKETING-OS.md` D9). A dry-run payload is shown |
-| Publication versus delivery kept apart; status from data | Tested; seen with imported data |
-| Manual linking and confirmation | Rendered |
-| Experiments with every required field; observational versus controlled | Rendered; evaluation tested |
-| Decision support with evidence, reasoning, confidence, impact, action, risk; configurable thresholds; no universal rules | Tested |
-| Evidence quality, inconclusive outcomes, no manufactured significance | Tested. One statistical test (two proportions), refused for small samples |
-
-**Part XIV: research**
-
-Built: records, filters, CSV import, analysis by a person, research-to-concept with a
-duplication check. **None of it exercised.** No screenshot upload on a research record.
-Ad Library adapter untested against the real API.
-
-**Parts XV-XVII: performance, economics, cross-client**
-
-| Requirement | State |
-|---|---|
-| Full funnel from spend to accepted treatment | Rendered with realistic data; arithmetic tested |
-| Contact attempts; treatment proposals; treatment starts as distinct from acceptance | **Not available.** The CRM has "contacted" and "won". The follow-up module's finer stages are not read |
-| Collected revenue | **Not tracked anywhere in the platform.** Not shown |
-| Landing page visitors | Only if present in an imported file |
-| Attribution by exact identifier; unattributed never assigned | Tested and rendered |
-| First and last touch, attribution confidence, authorised reconciliation of unattributed enquiries | **Not built.** A lead carries one set of identifiers |
-| Event-date versus cohort reporting stated | Rendered on the page |
-| Every denominator defined, zero handled | Tested |
-| Privacy defaults, event allowlist, audit interface | Nothing is sent anywhere. The allowlist is a setting that sends nothing. The "audit interface" is one settings tab |
-| Economics calculator, three scenarios, saved models, actual versus forecast | Rendered; arithmetic tested; saving not exercised |
-| Learnings, promotion to master with review | Tested |
-| Cross-client comparison | By angle and concept only. **Not by offer, persona, market, campaign structure, landing page or follow-up** |
-| Opportunity engine with dismiss, defer, approve, convert | Tested; convert done in the browser. Ten kinds of opportunity, all rule-based |
-
-**Part XVIII: AI strategist**
-
-Built: provider adapter (Anthropic and OpenAI), retrieval from records, untrusted-data
-wrapping, draft proposals a person must create, usage logging, prompt library with
-versions and approval. Tested with fixtures. **Never run with a model.** Without a key it
-answers from records, which was done in the browser.
-
-One thing to check before switching it on: the Anthropic adapter sends a refusal-fallback
-option and a beta header that the engineer took from current guidance. It has not been
-run, so a first call may be rejected until that is adjusted.
-
-Not built: testing a prompt from the prompt screen; a dedicated clinical-claim review
-flow (the prompt exists; the review aid is the keyword scan and the checklist).
-
-**Parts XIX-XX: operations and reporting**
-
-| Requirement | State |
-|---|---|
-| Command Centre with founder and director views | Rendered both |
-| Calendar: month, week, agenda, filters, export | Rendered. Rescheduling is by a date form, **not drag and drop**. One fixed time zone (Europe/Sofia). The export is a download, not a subscribable feed |
-| Weekly rhythm | Loaded; editable |
-| Tasks: list, board, dependencies, recurrence, comments, mentions, bulk | Create done in the browser; the rest built |
-| Attachments | **Not built.** Link an asset or a URL |
-| Approval workflows for the nine listed things | Enforced by database triggers and tested for briefs, assets, offers, campaigns, reports, knowledge, prompts, learnings and playbook versions. **Brand profiles, budget changes and experiment decisions have no approval step** |
-| Director workspace with SOPs and glossary | Rendered |
-| Reports: periods, kinds, drafts, approval, history, freshness, missing-data warnings | Draft generated in the browser; approval built |
-| PDF | Through the browser's print dialog. **No PDF is generated by the application** |
-| Shareable authorised views; branded templates | **Not built** |
-| Never sent automatically | True: nothing in this module sends anything |
-| Clinic-facing visibility | Not exposed. Clinics see nothing |
-
-**Parts XXI-XXV: integrations, data, security, automation, imports**
-
-| Requirement | State |
-|---|---|
-| Integration Centre with status, requirements, capabilities, history, test, sync | Rendered. No action pressed |
-| Credentials configured in the interface, per organisation | **Not built, deliberately.** Environment variables, one token for the agency |
-| Webhooks | **Not built** |
-| Typed adapters, fixtures, mock never shown as live | Tested |
-| Data integrity: keys, constraints, idempotent imports and sync, audit | Tested |
-| ERD and architecture diagram | In `MARKETING-OS.md` |
-| Tenant isolation and granular permissions, enforced server-side | Tested (17 security tests) and checked in the browser |
-| Roles: clinic administrator, clinic user | Exist as the application's own roles and have **no** access here |
-| Retention settings, export and deletion workflows for marketing data | **Not built** |
-| Compliance checklist | Built. A person approves; nothing here is legal or clinical sign-off |
-| Automation engine: conditions, schedules, dry run, approvals | **Eight fixed rules with on/off switches.** Not configurable beyond that. Dry run exists in code, not on screen |
-| Import: CSV | Built with preview, validation, duplicate handling, rollback. Tested through the service; the screen was only rendered |
-| Import: XLSX, strategy documents, brand documents, Higgsfield metadata | **Not built** |
-| Reconciliation workspace | **No dedicated screen.** Imported ads appear as "Unclassified" on their campaign for a person to assign. **No AI-assisted classification**; matching is by naming convention only |
-
-**Parts XXVI-XXVIII: QA, deployment, documentation**
-
-| Scenario | State |
-|---|---|
-| A. New clinic | Browser, end to end |
-| B. Creative production | Brief built and approved in the browser. **Upload, review and approval of the asset not exercised** |
-| C. Campaign and testing | Through service functions on the real stack with imported data; the matrix updated. Not by clicking, and not with the Meta fixture in the browser |
-| D. Experiment evaluation | Through the service function; learning and task created. Not by clicking |
-| E. Playbook update | Browser, to "update offered". Accepting it was tested, not clicked |
-| F. Cross-client intelligence | Page rendered; aggregation and suppression not checked against hand-computed figures |
-| G. Marketing director | Browser, as a non-admin director |
-| H. Missing credentials | This is the only way it was ever run |
-| I. Unauthorised access | Browser and 17 tests |
-| J. Regression | Existing tests. Existing screens not walked |
-
-Deployment: documented, **not performed**. Documentation: this file, `MARKETING-OS.md`,
-the integration guide, the director's guide, the founder's overview. There is no
-separate administrator guide; the relevant parts are in `MARKETING-OS.md` §5, §9 and §11.
-
-## Known defects and open questions
-
-1. **`CLAUDE.md` has no unlock for this module** and was not edited. See
-   `MARKETING-OS.md` §2.
-2. **An approved record can be edited in place** by anyone who can write, and stays
-   approved, unless the edit goes through a function that resets it (briefs, offers and
-   knowledge do; a direct change to an approved asset's file does not). Closing this
-   changes who can edit what, so it was left for a decision.
-3. **A campaign can be marked live without approval.** Imports create campaigns as live,
-   so guarding the status would break them.
-4. **"Approved by" and "status confirmed by" are not tied to the person acting** at the
-   database level.
-5. **Re-importing the same days and then rolling the second import back** loses the
-   first import's figures for those days.
-6. A manual ad status is overridden by the next Meta sync (a choice that was made for
-   you; say if it should be the other way).
-7. Days are UTC days for both delivery and the enquiry cohort, so figures near midnight
-   Sofia time fall on the neighbouring day.
-8. Client totals count every enquiry in the period; campaign and ad rows count only
-   exact identifier matches. They do not add up, and the screen says so.
-9. `/marketing/strategist` scrolls sideways on a phone.
-10. The playbook header shows the treatment name twice when the English and Bulgarian
-    names are the same.
-11. The newsletter test that fails on `main`.
-
-## What is needed from ClearAdvance
-
-1. Decide on the `CLAUDE.md` unlock.
-2. Review the branch; decide on defects 2-6.
-3. Have a native speaker read the Bulgarian copy, and a clinician read the starter
-   playbooks, before a client inherits them.
-4. Approve applying migration 0038 and deploying.
-5. Confirm each client's configuration, and Dr Anton Petev's terms.
-6. Supply credentials if wanted (`INTEGRATIONS.md`) and verify the Meta field names
-   against Meta's documentation before the first sync.
-7. Import the history that only you have: an Ads Manager export per client, the existing
-   creative files, and what you remember of past tests.
+1. **Knowledge items, prompts and reports** have their approver stamped by the database,
+   but editing an approved one in place does not drop its approval at database level
+   (the screens do). Briefs, offers and assets are enforced in the database.
+2. **The import concurrency lock** cannot be demonstrated in the single-connection test
+   database. Its effect (two imports of one client never interleave) is by construction.
+3. **An ad or campaign an import created** survives that import's rollback if anything
+   came to depend on it, and can then remain with no figures. Intended; visible in
+   reconciliation.
+4. **Days are UTC days**, for delivery and for the enquiry cohort.
+5. **Client totals count every enquiry**; campaign and ad rows count exact identifier
+   matches. The screen says which is which and shows the unattributed separately.
+6. **Fixture data** is marked by a name prefix and by its sync run, not by a column on
+   each figure. Fixture mode is refused in production.
+7. **The effective-configuration preview** shows the master headline as the core message
+   even when the client has its own headline. The brief itself uses the client's.
+8. **A file matching only an archived asset** uploads, is recognised as a duplicate, and
+   is removed again: nothing is orphaned, but the message could be clearer.
+9. **Submitting the uploader before the page finishes loading** does nothing useful.
+10. **"ортодонт"** appears in about 40 Invisalign strings; it is a specialist title and
+    nothing enforces that the clinician holds it. Likewise nothing enforces that a clinic
+    is a verified Invisalign provider before the brand name is used. Both are in the copy
+    guidance for the human review.
+11. **No administrator guide** as a separate document: `MARKETING-OS.md` sections 5, 9
+    and 11 and `RELEASE.md` cover it.

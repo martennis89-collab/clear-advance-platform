@@ -23,7 +23,7 @@ export const TONES = {
 export type Tone = keyof typeof TONES
 
 export function Tag({ tone = 'quiet', children, title }: { tone?: Tone; children: ReactNode; title?: string }) {
-  return <span title={title} className={`inline-block whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] leading-4 ${TONES[tone]}`}>{children}</span>
+  return <span title={title} className={`inline-block max-w-full whitespace-normal break-words sm:whitespace-nowrap rounded border px-1.5 py-0.5 text-[11px] leading-4 ${TONES[tone]}`}>{children}</span>
 }
 
 const OPERATIONAL_TONE: Record<OperationalStatus, Tone> = {

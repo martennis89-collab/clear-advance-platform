@@ -1,17 +1,20 @@
 # ClearAdvance Marketing OS
 
-**Status, 25 November 2026:** built on the branch `claude/clearadvance-marketing-os-4np6mb`.
-Not merged, not deployed. Migration `0038` is applied to **no hosted database**. No
-credential for Meta, Higgsfield or an AI provider was supplied, so no live call to any of
-them has ever been made from this code. Nothing here can spend money, publish an
-advertisement or send anything to a patient or an ad platform.
+**Status, 26 November 2026:** built and stabilised on the branch
+`claude/clearadvance-marketing-os-4np6mb`. Not merged, not deployed. Migrations `0038` and
+`0039` are applied to **no hosted database**. No credential for Meta, Higgsfield or an AI
+provider was supplied, so no live call to any of them has ever been made from this code.
+Nothing here can spend money, publish an advertisement or send anything to a patient or
+an ad platform.
 
-Specification: "Master Build Instruction - ClearAdvance Marketing OS", supplied by Martin
-on 25 November 2026.
+Specification: "Master Build Instruction - ClearAdvance Marketing OS" (25 November 2026)
+and "Final Completion, Stabilization and Release" (26 November 2026), both supplied by
+Martin.
 
-Read section 2 first. It is the part that needs a decision.
+Section 2 records how this module came to be permitted.
 
-Companion documents: [`docs/marketing/REQUIREMENTS-AUDIT.md`](docs/marketing/REQUIREMENTS-AUDIT.md)
+Companion documents: [`docs/marketing/RELEASE.md`](docs/marketing/RELEASE.md) (the one
+production release procedure), [`docs/marketing/REQUIREMENTS-AUDIT.md`](docs/marketing/REQUIREMENTS-AUDIT.md)
 (the specification, requirement by requirement, with what is built and what is not),
 [`docs/marketing/INTEGRATIONS.md`](docs/marketing/INTEGRATIONS.md) (credentials and setup),
 [`docs/marketing/DIRECTOR-GUIDE.md`](docs/marketing/DIRECTOR-GUIDE.md) (how to work in it
@@ -29,51 +32,29 @@ creative, an ad, delivery, an experiment, and what the evidence is.
 
 It is an agency tool. No clinic user can open it or read any of its tables.
 
-## 2. This build collides with `CLAUDE.md`, and `CLAUDE.md` has not been changed
+## 2. Authorisation
 
 `CLAUDE.md` forbids, "until explicitly unlocked": cost and ad-spend figures, attribution
 reporting with filters and exports, campaign and ad-spend ingestion, AI features,
-automations, and a client onboarding wizard. It says that a task which seems to need one
-should stop and ask.
+automations, and a client onboarding wizard. The first build went ahead on Martin's
+instruction in conversation and deliberately left `CLAUDE.md` unedited, because a rule
+should not be changed by the session that benefits from changing it.
 
-The specification asks for all of them by name and says not to stop for approval. It was
-supplied by Martin, who also wrote those rules, so the work went ahead on that
-instruction. But an instruction in a conversation is not the same thing as the rule in
-the repository, and **the rule has deliberately not been edited by the session that
-benefited from editing it.** Until Martin adds an unlock to `CLAUDE.md` himself, the next
-person or session to read that file will correctly conclude this module should not exist.
+On 26 November 2026 Martin authorised the entry explicitly. `CLAUDE.md` now carries
+"Unlocked 2026-11-26 by Martin: the Marketing OS", inserted before "Currently in scope"
+and changing nothing else in the file. What it permits, for this module only: ad-spend
+and cost figures; attribution reporting, charts, filters and exports; campaign and
+ad-spend ingestion; AI features; the fixed automations; a marketing-client onboarding
+wizard; creative production, experiment management and read-only integrations.
 
-Proposed wording, for Martin to adopt, change or reject:
-
-> **Unlocked 2026-11-25 by Martin: the Marketing OS, Clear Advance's own agency
-> workspace** (`/marketing`, `lib/marketing/`, `MARKETING-OS.md`, migration 0038). For this
-> module only it is an exception to: ad-spend and cost figures, attribution reporting with
-> filters and exports, campaign and ad-spend ingestion, AI features, the fixed automations,
-> and an onboarding wizard for marketing clients. Keep it that narrow:
->
-> - Agency only. Every `mkt_` table is readable only by marketing staff
->   (`app.is_mkt_staff()`). No policy on a `mkt_` table may be widened to organisation
->   members. Clinic-facing screens are a separate unlock.
-> - Marketing staff get no patients. The only bridge to the CRM is `mkt_funnel`, which
->   returns counts. No `mkt_` column or function may carry a lead's id, name, phone,
->   e-mail, note or answers.
-> - A marketing client links to its organisation and never duplicates it. Creating an
->   organisation, a login or an API key stays in the console.
-> - Marketing code never writes `leads`, `appointments`, `sales` or
->   `lead_status_history`, and produces no `tracking_events` row.
-> - Nothing about a patient or an outcome goes to an ad platform from this module.
-> - Meta is read-only. No call that creates, edits, pauses or budgets anything at Meta.
->   Direct Google Ads API calls stay locked. Ad-platform tokens live in the environment.
-> - AI is off unless `MARKETING_AI_ENABLED` is exactly `true`. A model drafts and
->   recommends; it never approves, publishes, spends or sends.
-> - The automations are a fixed list with switches, not a builder. They create tasks and
->   notifications and nothing else.
-> - The service-role client is used by `/api/v1/marketing/run` and nowhere else here.
-> - Still locked: writes to Meta, Google Ads, SMS/Viber, billing, a workflow builder,
->   clinic-facing marketing screens, e-mailing reports.
-
-The limits in that proposal are the limits the code was built to. They hold today whether
-or not the wording is adopted.
+What it keeps, each as a written limit: agency-only access; no patient data in any `mkt_`
+table and no marketing-staff access to patients; no writes to the CRM and no
+`tracking_events`; nothing sent to an ad platform; Meta read-only; credentials in the
+environment only; a model drafts and never approves, publishes, spends or sends;
+approval decided by the database; imports that never destroy figures; nothing in code
+marking content reviewed. Production migration, deployment and each credential still
+need Martin's approval at the time. Every existing restriction outside this module is
+untouched.
 
 ## 3. Architecture
 
@@ -190,7 +171,7 @@ Where the specification's entity list and this model differ, on purpose:
 | D7 | Unattributed enquiries stay unattributed | A lead with no campaign or ad identifier is shown in its own row. Nothing is assigned by guesswork |
 | D8 | No credentials in the database | A Meta token that can read an ad account is worth more than the CAPI token the database already encrypts. Environment variables; the screens show only whether each is set |
 | D9 | Meta is read-only; no write is implemented | The specification asks for writes "behind approval". An approval screen in front of a call that can spend a client's money is still a call that can spend a client's money, and none of it could be tested without a live account. A dry-run payload preview is provided instead |
-| D10 | Higgsfield is a manual workflow | No verified public API contract was available to build against. The interface exists; the adapter does not |
+| D10 | Higgsfield: an image adapter built to the official client library, plus the manual workflow | The provider's documentation site could not be reached; its official client library documents the HTTP contract for image generation, and the adapter follows that and nothing else. Video, cost and the web app's brand and project features are not available through it. The manual workflow produces the same records and needs no credential |
 | D11 | Briefs are assembled, not generated | The brief is the client's configuration plus the concept, laid out the same way every time. It works with no AI key, is reproducible, and cannot invent a claim |
 | D12 | The opportunity engine is rules, not a model | Each opportunity names the records it was raised from. A person can check it |
 | D13 | Automations are a fixed list with switches | `CLAUDE.md` rules out a workflow builder, and seven rules do not need one |

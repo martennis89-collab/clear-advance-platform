@@ -136,7 +136,13 @@ export async function untestedAngles(db: Db, today: string, clientCode?: string 
   if (!matrix.treatments.length) missing.push(`No client${s.client ? ` ${s.client.code}` : ''} has ${treatment ? `${treatment.code} ` : 'a treatment '}assigned with a playbook, so there are no angles to check.`)
   else if (!rows.length) missing.push(`Every applicable angle${treatment ? ` of ${treatment.code}` : ''} has been tested at least once${forWhom(s)}.`)
   const next = s.client
-    ? rows.filter((r) => r.untested_at[0].applicability === 'applicable').slice(0, 2).map((r) => `Plan ${r.angle} "${cut(r.title, 50)}" for ${s.client!.code}: highest-priority applicable angle never tested.`)
+    ? rows.filter((r) => r.untested_at[0].applicability === 'applicable').slice(0, 2).map((r) => {
+        // An angle already running has not been tested until someone evaluates it: the step is an experiment, not a plan.
+        const running = ['published', 'active_delivery'].includes(r.untested_at[0].operational)
+        return running
+          ? `Set up an experiment for ${r.angle} "${cut(r.title, 50)}" for ${s.client!.code}: it is already running and nothing evaluates it.`
+          : `Plan ${r.angle} "${cut(r.title, 50)}" for ${s.client!.code}: highest-priority applicable angle never tested.`
+      })
     : rows.slice(0, 3).map((r) => `${r.angle} is untested at ${r.untested_at.map((u) => u.client).join(', ')}.`)
   return block('untested_angles', `Angles never tested${treatment ? ` (${treatment.code})` : ''}${forWhom(s)}`, false, { treatment: treatment?.code ?? null, angles: rows.map(({ id: _id, ...r }) => r) }, lines,
     [...rows.slice(0, 15).map((r) => ({ kind: 'angle', id: r.id, ref: r.angle, label: r.angle })), ...(s.client ? [clientRef(s.client)] : [])], missing, next)
