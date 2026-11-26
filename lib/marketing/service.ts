@@ -427,11 +427,20 @@ export async function createBrief(db: Db, input: NewBrief): Promise<Brief> {
 export async function editBrief(db: Db, briefId: string, content: Record<string, string>, regeneratePrompt: boolean, prompt?: string): Promise<Brief> {
   const brief = (await must(db.from('mkt_briefs').select('*').eq('id', briefId).maybeSingle(), 'brief')) as unknown as Brief | null
   if (!brief) throw new MarketingError('That brief does not exist.')
-  const nextPrompt = regeneratePrompt ? productionPrompt(content, brief.format) : (prompt ?? brief.prompt)
+  // A brief written against the approved production standard is regenerated
+  // against the approved standard as it is now, and records which version.
+  let standard: { body: string; version: number } | null = null
+  if (regeneratePrompt && brief.prompt_code === 'production_standard') {
+    const row = (await must(db.from('mkt_prompts').select('body, version, status').eq('code', 'production_standard').maybeSingle(), 'prompt')) as { body: string; version: number; status: string } | null
+    if (row?.status === 'approved') standard = row
+  }
+  const nextPrompt = regeneratePrompt ? productionPrompt(content, brief.format, standard?.body) : (prompt ?? brief.prompt)
   if (JSON.stringify(content) === JSON.stringify(brief.content) && nextPrompt === brief.prompt) return brief
   const version = brief.version + 1
   const row = (await must(db.from('mkt_briefs').update({
-    content, prompt: nextPrompt, version, status: brief.status === 'approved' || brief.status === 'in_review' ? 'draft' : brief.status, approved_by: null, updated_at: new Date().toISOString(),
+    content, prompt: nextPrompt, version,
+    ...(regeneratePrompt ? { prompt_code: standard ? 'production_standard' : null, prompt_version: standard?.version ?? null } : {}),
+    status: brief.status === 'approved' || brief.status === 'in_review' ? 'draft' : brief.status, approved_by: null, updated_at: new Date().toISOString(),
   }).eq('id', briefId).select().single(), 'brief')) as unknown as Brief
   await saveVersion(db, 'brief', briefId, version, { content, prompt: nextPrompt })
   await log(db, 'brief.edited', { type: 'brief', id: briefId, clientId: brief.client_id }, { version })
@@ -634,14 +643,39 @@ export async function markDelivery(db: Db, clientId: string, today = new Date().
   }
 }
 
-/** Undo an import: its figures and the campaigns and ads it created go; what it merely updated stays. */
+/** Undo an import: its figures go, and the campaigns and ads it created go unless something else now depends on them. Days it replaced are not restored. */
 export async function rollbackImport(db: Db, importId: string): Promise<void> {
   const row = (await must(db.from('mkt_imports').select('*').eq('id', importId).maybeSingle(), 'import')) as { id: string; status: string; client_id: string | null } | null
   if (!row || row.status === 'rolled_back') return
   await must(db.from('mkt_performance').delete().eq('import_id', importId), 'figures')
-  await must(db.from('mkt_ads').delete().eq('import_id', importId), 'ads')
-  await must(db.from('mkt_campaigns').delete().eq('import_id', importId), 'campaigns')
-  await must(db.from('mkt_research').delete().eq('import_id', importId), 'research')
+  // An ad or campaign this import created goes only if nothing else has come
+  // to depend on it since: figures from a later import or entered by hand, a
+  // concept someone assigned, an experiment. Deleting the ad would take all of
+  // that with it, and none of it was this import's to remove.
+  const ads = await list<{ id: string; concept_id: string | null; asset_id: string | null }>(db.from('mkt_ads').select('id, concept_id, asset_id').eq('import_id', importId), 'ads')
+  if (ads.length) {
+    const ids = ads.map((a) => a.id)
+    const [figures, variants] = await Promise.all([
+      list<{ ad_id: string }>(db.from('mkt_performance').select('ad_id').in('ad_id', ids), 'remaining figures'),
+      list<{ ad_id: string }>(db.from('mkt_experiment_variants').select('ad_id').in('ad_id', ids), 'variants'),
+    ])
+    const kept = new Set([...figures, ...variants].map((r) => r.ad_id))
+    const removable = ads.filter((a) => !kept.has(a.id) && !a.asset_id).map((a) => a.id)
+    if (removable.length) await must(db.from('mkt_ads').delete().in('id', removable), 'ads')
+  }
+  const campaigns = await list<{ id: string }>(db.from('mkt_campaigns').select('id').eq('import_id', importId), 'campaigns')
+  if (campaigns.length) {
+    const ids = campaigns.map((c) => c.id)
+    const [adsLeft, figuresLeft] = await Promise.all([
+      list<{ campaign_id: string }>(db.from('mkt_ads').select('campaign_id').in('campaign_id', ids), 'remaining ads'),
+      list<{ campaign_id: string }>(db.from('mkt_performance').select('campaign_id').in('campaign_id', ids), 'remaining campaign figures'),
+    ])
+    const kept = new Set([...adsLeft, ...figuresLeft].map((r) => r.campaign_id))
+    const removable = ids.filter((id) => !kept.has(id))
+    if (removable.length) await must(db.from('mkt_campaigns').delete().in('id', removable), 'campaigns')
+  }
+  // A research record someone has since reviewed or built a concept from stays.
+  await must(db.from('mkt_research').delete().eq('import_id', importId).eq('status', 'unreviewed'), 'research')
   await must(db.from('mkt_imports').update({ status: 'rolled_back' }).eq('id', importId).select(), 'import')
   await log(db, 'import.rolled_back', { type: 'import', id: importId, clientId: row.client_id })
 }

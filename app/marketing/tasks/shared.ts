@@ -1,5 +1,6 @@
 import type { SessionUser } from '@/lib/auth'
 import { hrefFor } from '@/lib/marketing/links'
+import { peopleNames } from '@/lib/marketing/people'
 import { list, log, must, type Db } from '@/lib/marketing/service'
 import { ROLE_LABELS, type MktRole, type Task } from '@/lib/marketing/types'
 
@@ -114,6 +115,8 @@ export async function loadStaff(db: Db, session: SessionUser): Promise<Person[]>
   type Profile = { id: string; email: string | null; full_name: string | null; is_platform_admin: boolean }
   const profiles = new Map<string, Profile>()
   const ids = [...new Set([session.id, ...staff.map((s) => s.user_id)])]
+  // Names without addresses, for staff who cannot read colleagues' profiles.
+  const shared = await peopleNames(db)
   const [named, admins] = await Promise.all([
     db.from('profiles').select('id, email, full_name, is_platform_admin').in('id', ids),
     db.from('profiles').select('id, email, full_name, is_platform_admin').eq('is_platform_admin', true),
@@ -122,12 +125,12 @@ export async function loadStaff(db: Db, session: SessionUser): Promise<Person[]>
   for (const p of [...((named.data ?? []) as Profile[]), ...((admins.data ?? []) as Profile[])]) profiles.set(p.id, p)
 
   const roleOf = new Map(staff.map((s) => [s.user_id, s.role]))
-  const all = [...new Set([...ids, ...profiles.keys()])]
+  const all = [...new Set([...ids, ...profiles.keys(), ...shared.keys()])]
   const people = all.map((id): Person => {
     const p = profiles.get(id)
     const role: MktRole | null = p?.is_platform_admin ? 'owner' : roleOf.get(id) ?? null
     const email = (id === session.id ? session.email ?? p?.email : p?.email)?.toLowerCase() ?? null
-    const name = p?.full_name?.trim() || null
+    const name = p?.full_name?.trim() || shared.get(id) || null
     const handles = new Set<string>()
     if (email) {
       handles.add(email)

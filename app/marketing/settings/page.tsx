@@ -7,6 +7,7 @@ import {
 } from '@/components/marketing/ui'
 import { requireMarketing, roleCan } from '@/lib/marketing/access'
 import { PRODUCTION_STANDARD } from '@/lib/marketing/brief'
+import { peopleNames } from '@/lib/marketing/people'
 import { getSettings, list } from '@/lib/marketing/service'
 import { ROLE_LABELS, type MktPermission, type MktRole, type Prompt, type Settings, type Staff } from '@/lib/marketing/types'
 import { staffNames } from '../intelligence/people'
@@ -175,8 +176,10 @@ async function Team({ context: { db, session, role } }: { context: Context }) {
   const platformAdmin = Boolean(session.profile?.is_platform_admin)
   // Names resolve for platform admins; anyone else can read only their own profile, so the rest are shown as colleagues.
   const profiles = staff.length ? ((await db.from('profiles').select('id, email, full_name').in('id', staff.map((s) => s.user_id))).data ?? []) as { id: string; email: string | null; full_name: string | null }[] : []
+  const shared = await peopleNames(db)
   const who = (id: string) => {
     const p = profiles.find((x) => x.id === id)
+    if (!p && shared.has(id)) return { name: shared.get(id)!, email: null }
     return p ? { name: p.full_name || p.email || 'Unnamed', email: p.full_name ? p.email : null } : null
   }
 

@@ -1,4 +1,5 @@
 import { BUTTON, TEXTAREA, fmtWhen } from '@/components/marketing/ui'
+import { peopleNames } from '@/lib/marketing/people'
 import type { Db } from '@/lib/marketing/service'
 
 /**
@@ -11,8 +12,9 @@ export async function namesOf(db: Db, ids: (string | null | undefined)[], selfId
   const wanted = [...new Set(ids.filter((x): x is string => Boolean(x)))]
   const names = new Map<string, string>()
   if (wanted.length) {
+    for (const [id, name] of await peopleNames(db)) names.set(id, name)
     const { data } = await db.from('profiles').select('id, email, full_name').in('id', wanted)
-    for (const row of (data ?? []) as { id: string; email: string | null; full_name: string | null }[]) names.set(row.id, row.full_name || row.email || '')
+    for (const row of (data ?? []) as { id: string; email: string | null; full_name: string | null }[]) if (row.full_name || row.email) names.set(row.id, row.full_name || row.email || '')
   }
   return (id) => (!id ? 'Unknown' : id === selfId ? 'You' : names.get(id) || 'A colleague')
 }

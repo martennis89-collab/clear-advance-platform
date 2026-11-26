@@ -956,3 +956,19 @@ test('search returns kinds and rows across the workspace, to staff only', async 
   assert.deepEqual(await search('zebrafinch', as(db, await staff(db, 'reviewer'))), byName)
   assert.deepEqual(await search('zebrafinch', as(db, await staff(db, 'director', false))), [])
 })
+
+test('deleting a clinic\'s organisation leaves the agency\'s marketing client and its work, unlinked', async () => {
+  const db = await database()
+  const c = await clinic(db, { module: false })
+  const { lib, me, client, ct } = await world(db, 'DEL', { organizationId: c.id })
+  const brief = await createBrief(me, briefFor(lib, client, ct.id))
+  await lead(db, c.id)
+
+  // The reference is `on delete set null`: it never blocks the deletion and never takes marketing records with it.
+  await db.query(`delete from public.organizations where id = $1`, [c.id])
+  assert.equal(await count(db, `public.organizations where id = $1`, [c.id]), 0)
+  assert.equal(await count(db, `public.leads where organization_id = $1`, [c.id]), 0)
+  assert.deepEqual(await one(db, `select organization_id, name from public.mkt_clients where id = $1`, [client.id]), { organization_id: null, name: client.name })
+  assert.equal(await count(db, `public.mkt_briefs where id = $1`, [brief.id]), 1)
+  assert.equal(await count(db, `public.mkt_client_treatments where id = $1`, [ct.id]), 1)
+})

@@ -1,3 +1,4 @@
+import { peopleNames } from '@/lib/marketing/people'
 import { list, type Db } from '@/lib/marketing/service'
 import type { Campaign } from '@/lib/marketing/types'
 
@@ -72,12 +73,13 @@ export interface Person { id: string; label: string }
  */
 export async function staffOptions(db: Db, me: { id: string; email: string | null }): Promise<Person[]> {
   const staff = await list<{ user_id: string; role: string }>(db.from('mkt_staff').select('user_id, role').eq('active', true), 'staff')
-  const ids = [...new Set([me.id, ...staff.map((s) => s.user_id)])]
+  const shared = await peopleNames(db)
+  const ids = [...new Set([me.id, ...staff.map((s) => s.user_id), ...shared.keys()])]
   const { data } = await db.from('profiles').select('id, full_name, email').in('id', ids)
   const names = new Map(((data ?? []) as { id: string; full_name: string | null; email: string | null }[]).map((p) => [p.id, p.full_name || p.email]))
   return ids.map((id) => ({
     id,
-    label: names.get(id) || (id === me.id ? me.email ?? 'Me' : `${staff.find((s) => s.user_id === id)?.role ?? 'staff'} ${id.slice(0, 4)}`),
+    label: names.get(id) || shared.get(id) || (id === me.id ? me.email ?? 'Me' : `${staff.find((s) => s.user_id === id)?.role ?? 'staff'} ${id.slice(0, 4)}`),
   }))
 }
 

@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation'
+import { peopleNames } from '@/lib/marketing/people'
 import { MarketingError, list, type Db } from '@/lib/marketing/service'
 import type { Client, Staff } from '@/lib/marketing/types'
 import type { OrgRow } from './fields'
@@ -46,10 +47,11 @@ export interface Person { id: string; label: string }
 export async function people(db: Db, selfId: string, selfEmail: string | null, also: (string | null)[] = []): Promise<Person[]> {
   const staff = await list<Staff>(db.from('mkt_staff').select('user_id, role, active').eq('active', true), 'staff')
   const { data: admins } = await db.from('profiles').select('id').eq('is_platform_admin', true)
-  const ids = [...new Set([selfId, ...staff.map((s) => s.user_id), ...(admins ?? []).map((a) => String(a.id)), ...also.filter((x): x is string => Boolean(x))])]
+  const shared = await peopleNames(db)
+  const ids = [...new Set([selfId, ...staff.map((s) => s.user_id), ...(admins ?? []).map((a) => String(a.id)), ...shared.keys(), ...also.filter((x): x is string => Boolean(x))])]
   const { data: profiles } = await db.from('profiles').select('id, email, full_name').in('id', ids)
   const known = new Map((profiles ?? []).map((p) => [String(p.id), (p.full_name as string | null) || (p.email as string | null) || null]))
   return ids
-    .map((id) => ({ id, label: known.get(id) ?? (id === selfId ? selfEmail : null) ?? `Staff ${id.slice(0, 8)}` }))
+    .map((id) => ({ id, label: known.get(id) ?? shared.get(id) ?? (id === selfId ? selfEmail : null) ?? `Staff ${id.slice(0, 8)}` }))
     .sort((a, b) => a.label.localeCompare(b.label))
 }

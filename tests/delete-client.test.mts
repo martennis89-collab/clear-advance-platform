@@ -267,12 +267,14 @@ test('every non-cascading reference to organizations is one delete_client knows 
     // removes their rows by hand. A new entry here means a new table that
     // delete_client has not been taught to remove, and it would fail in
     // production the first time someone deleted a client that had data in it.
+    // `on delete set null` is left out: it cannot block a delete. The agency's
+    // marketing client (0038) keeps its row and simply loses the link.
     const { rows } = await db.query<{ tbl: string }>(
       `select c.conrelid::regclass::text as tbl
          from pg_constraint c
         where c.contype = 'f'
           and c.confrelid = 'public.organizations'::regclass
-          and c.confdeltype <> 'c'
+          and c.confdeltype not in ('c', 'n')
         order by 1`,
     )
     assert.deepEqual(
