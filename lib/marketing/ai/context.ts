@@ -63,7 +63,8 @@ const score = (needles: string[], hay: string): number => {
 }
 
 // ------------------------------------------------------- untrusted content
-const TAG = /<\s*\/?\s*untrusted_data\b[^>]*>?/gi
+// The tag's name is what gives it meaning, so the name is what is removed - with or without a closing bracket, in any case, however it is spaced.
+const TAG = /<\s*\/?\s*untrusted_data\s*>?/gi
 
 /**
  * Wrap text that the agency did not write. Any attempt inside the text to
