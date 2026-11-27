@@ -217,6 +217,78 @@ merged, not migrated, not switched on. Keep it that narrow:
   a visual workflow builder, attribution of outcomes to messages, and dashboards, exports
   or filters anywhere outside `/education`. If the module seems to need one, **stop and ask**.
 
+**Unlocked 2026-11-26 by Martin: the Marketing OS, Clear Advance's own agency workspace.**
+Martin supplied the "Master Build Instruction - ClearAdvance Marketing OS" (25 November)
+and the "Final Completion, Stabilization and Release" instruction (26 November), and
+authorised this entry in the second. It is the agency's internal system for marketing
+intelligence, creative production, campaigns, experiments and reporting (`/marketing`,
+`lib/marketing/`, `MARKETING-OS.md`, migrations 0038-0039). For this module only it is an
+exception to: ad-spend and cost figures; attribution reporting, charts, filters and
+exports; campaign and ad-spend ingestion; AI features; the fixed automations; and an
+onboarding wizard for MARKETING clients. Creative production, experiment management and
+the read-only integration infrastructure are part of it. Keep it that narrow:
+
+- It is an agency workspace. Every `mkt_` table is readable only by marketing staff
+  (`app.is_mkt_staff()`): platform admins and people in `mkt_staff`. No policy on a `mkt_`
+  table may be widened to organisation members. Clinic-facing screens for any of this are
+  a separate unlock.
+- Being marketing staff gives no access to patients. The only bridge to the CRM is
+  `mkt_funnel`, which returns counts per campaign and ad. Do not add a `mkt_` column,
+  function or query that carries a lead's id, name, phone, e-mail, note or answers, and do
+  not give `mkt_staff` any policy on `leads`, `appointments`, `sales` or `organizations`.
+- A marketing client LINKS to its organisation (`mkt_clients.organization_id`); it never
+  duplicates one. The marketing onboarding wizard creates marketing records only. Creating
+  an organisation, a login or an API key stays in the console (V0.7), and self-serve signup
+  stays locked.
+- Marketing code never writes `leads`, `appointments`, `sales` or `lead_status_history`,
+  and nothing it does may produce a `tracking_events` row.
+- Nothing about a patient or an outcome is sent to Meta, Google or any ad platform by this
+  module. Hashing does not make it permissible. `mkt_settings.external_event_allowlist` is
+  empty and adding to it sends nothing; a real integration needs its own review and unlock.
+- Meta is read-only: campaigns, ad sets, ads and insights in. No call that creates, edits,
+  publishes, pauses or budgets anything at Meta exists, and none is to be added without
+  Martin's separate approval. Direct Google Ads API calls stay locked. Ad-platform and
+  provider credentials live in the deployment environment, never in the database, a log,
+  a browser response or a model's context.
+- AI is off unless `MARKETING_AI_ENABLED` is exactly `true` and a key is set. A model may
+  draft and recommend; it never approves, publishes, spends or sends, and every draft is
+  created by a person pressing a button under their own permissions. What it retrieves
+  from research or an imported file is untrusted data. No patient-level data reaches a
+  model provider; none exists in these tables to send.
+- Creative generation through a provider (Higgsfield) may submit a generation request and
+  fetch the result when a person asks for it. It publishes nothing, and a generated asset
+  is "in production" until a linked ad's delivery is observed.
+- Master knowledge is referenced, not copied: a client pins a published playbook version
+  and differs from it only through `mkt_client_overrides`. Publishing a version moves no
+  client and rewrites no brief or experiment.
+- Operational, evidence and applicability status are three derived values
+  (`lib/marketing/status.ts`). Do not merge them, and do not store a status that can be
+  derived from linked records.
+- Approval is the database's decision, not a screen's. An approved asset, brief or offer
+  whose approval-relevant content changes loses its approval; an ad keeps pointing at the
+  exact asset version it ran with; a campaign made here cannot be published without
+  approval; and a campaign that was already live at Meta when it was imported is recorded
+  as externally live and NOT as internally approved.
+- An import never destroys figures: what it replaces is kept, and rolling it back restores
+  what was there before.
+- Starter playbooks and starter concepts are drafts for review. Nothing in code may mark
+  them reviewed, approve a knowledge item on someone's behalf, or present a forecast, a
+  fixture or an observational result as a measured fact. A capability that is still a
+  pilot is not advertised: concepts that depend on it are held until someone confirms it.
+- The automations are a fixed list of rules with switches (`lib/marketing/automations.ts`).
+  They create tasks and notifications. Not a workflow builder; none may spend, publish or
+  send anything outside the application.
+- The service-role client is used by the worker route (`/api/v1/marketing/run`) and
+  nowhere else in this module. Scheduling that route is a deployment decision.
+- Applying migrations 0038-0039 to production, deploying, setting `MARKETING_AI_ENABLED`
+  and setting any provider credential each need Martin's approval at the time.
+- Still locked, and not to be started under this unlock: writes to Meta (publishing,
+  budgets, pausing), Google Ads, SMS/Viber, billing or usage metering, a visual workflow
+  builder, clinic-facing marketing screens, public report links, sending reports by
+  e-mail, sending conversion or patient data to any ad platform, and dashboards, exports
+  or filters anywhere outside `/marketing` and `/education`. If the module seems to need
+  one, **stop and ask**.
+
 Currently in scope: maintenance and production hardening of **V0.1-V0.7**. V0.4
 (revenue) and V0.5 (event engine) were unlocked by Martin on 2026-09-05 and are built.
 V0.6 (delivery) and V0.7 (console onboarding) are built. Stape delivery awaits

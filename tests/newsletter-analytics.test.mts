@@ -92,6 +92,20 @@ test('a clinic’s report: counts with their denominators, filters, the best iss
   await event(emails[1], 'opened')
   const [{ unsubscribe_token }] = await rows<{ unsubscribe_token: string }>(w.db, `select unsubscribe_token from newsletter_subscribers where organization_id = $1 and email_normalized = $2`, [a.id, emails[2]])
   await unsubscribeByToken(w.service, unsubscribe_token, '2026-11-24T09:00:00.000Z')
+  // A suppression is stamped by the database clock when it is recorded, which in a test run is whatever day the
+  // suite happens to run on; this test passed only until the fixed window below stopped containing "today". The
+  // fixture puts each suppression at the moment the test says it happened, so the result holds on any date. The
+  // guard that forbids editing a suppression is the product's, and is set aside only for this fixture write.
+  await w.db.exec(`alter table public.newsletter_suppressions disable trigger newsletter_suppressions_guard`)
+  try {
+    await w.db.query(
+      `update public.newsletter_suppressions set created_at = case reason when 'hard_bounce' then '2026-11-24T08:05:00.000Z'::timestamptz else '2026-11-24T09:00:00.000Z'::timestamptz end
+        where organization_id = $1`,
+      [a.id],
+    )
+  } finally {
+    await w.db.exec(`alter table public.newsletter_suppressions enable trigger newsletter_suppressions_guard`)
+  }
 
   const mine = followupClient(w.db, a.owner)
   const org = { id: a.id, timezone: 'Europe/Sofia' }

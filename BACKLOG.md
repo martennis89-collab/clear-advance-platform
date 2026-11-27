@@ -178,3 +178,17 @@ data; a valid purchase appears in the correct client's Meta Test Events with the
 value/currency and match data; transient failures recover automatically; permanent
 failures are actionable in the console; and no ecommerce secret or Clear Advance API
 key is exposed to the storefront browser.
+
+## Marketing OS: found in use
+
+Feature freeze from release for 30 days (`docs/marketing/OPERATIONS.md`, section 3).
+Improvements that real use turns up are listed here, one line each with the date and who
+raised it, and are not built during the freeze. Defects are fixed, not listed.
+
+Deferred by agreement before release, to be reconsidered only if use shows a need: dark
+mode, drag and drop, semantic search, a custom automation builder, creative collections,
+public report links, writes to Meta, further playbook expansion, deeper statistical
+modelling, UI customisation, provider webhooks.
+
+| Date | Raised by | What |
+|---|---|---|

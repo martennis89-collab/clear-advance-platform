@@ -16,9 +16,9 @@ export const dynamic = 'force-dynamic'
 export default async function AdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ deleted?: string; logins_kept?: string }>
+  searchParams: Promise<{ deleted?: string; logins_kept?: string; marketing?: string }>
 }) {
-  const { deleted, logins_kept } = await searchParams
+  const { deleted, logins_kept, marketing } = await searchParams
   const supabase = await createSupabaseServerClient()
 
   const { data: organizations } = await supabase
@@ -89,6 +89,11 @@ export default async function AdminPage({
             : ''}
         </p>
       ) : null}
+      {marketing === 'not-migrated' ? (
+        <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          The Marketing OS tables are not in this database yet. Migration 0038 has to be applied first (see MARKETING-OS.md).
+        </p>
+      ) : null}
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="text-lg font-medium tracking-tight">Clients</h1>
@@ -97,6 +102,9 @@ export default async function AdminPage({
           </p>
         </div>
         <div className="flex items-center gap-4">
+          <Link href="/marketing" className="text-sm underline underline-offset-4">
+            Marketing OS
+          </Link>
           <Link href="/admin/education" className="text-sm underline underline-offset-4">
             Patient education
           </Link>
