@@ -172,25 +172,45 @@ test('intelligence records are drafts that say what they are and where they came
   assert.match(andromeda.find((k) => k.code === 'K-AND-24')!.body, /never said: that Meta publishes a required number of creatives, and that Andromeda guarantees/)
   // What we were asked to hold and do not is said, not invented.
   assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-28')!.body, /Nothing is asserted here/)
-  assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-29')!.body, /workbook itself was not found/)
+  assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-29')!.body, /not independently reverified/)
   // Pending reviews are marked as pending.
   for (const code of ['K-CPL-01', 'K-CPL-02', 'K-CPL-07', 'K-CPL-08', 'K-CPL-10', 'K-EUR-11']) assert.match(INTELLIGENCE.find((k) => k.code === code)!.body, /PENDING/, code)
 })
 
-test('observed advertising is recorded as observed: eleven records, ids kept, nothing invented, each tied to angles that exist', () => {
-  assert.equal(RESEARCH.length, 11)
-  assert.deepEqual(RESEARCH.map((r) => r.external_ad_id).sort(), ['1080732701546498', '1468314728534227', '1497268142257922', '1556438895976053', '1557186406171510', '1641262803639943', '1677309610770881', '1718946359793760', '2180941922811212', '2244735269608980', '3139750109553452'])
-  assert.deepEqual(Object.fromEntries(['Bulgaria', 'Romania', 'United Kingdom'].map((c) => [c, RESEARCH.filter((r) => r.country === c).length])), { Bulgaria: 7, Romania: 3, 'United Kingdom': 1 })
+test('observed advertising is recorded as the worksheet has it: eleven records, every field kept, nothing added, each tied to angles that exist', () => {
+  // Market, advertiser, ad start, angle, CTA, Library id: the "Live ads" worksheet as supplied.
+  const sheet: [string, string, string, string, string, string][] = [
+    ['Bulgaria', 'Medical Dent Ortho', '2026-11-13', 'Price transparency', 'See details', '2180941922811212'],
+    ['Bulgaria', 'Medical Dent Ortho', '2026-11-13', 'Price transparency', 'Online booking mentioned', '1497268142257922'],
+    ['Bulgaria', 'Kobakova Dental & Beauty', '2026-11-11', 'Paid first visit', 'Learn more / contact form', '1677309610770881'],
+    ['Bulgaria', 'Dental Vision by Dr Shiekova', '2026-04-23', 'Treatment comparison', 'Sign up', '3139750109553452'],
+    ['Bulgaria', 'Charani Clinic', '2026-10-16', 'Parent education', 'Learn more / clinic website', '1080732701546498'],
+    ['Bulgaria', 'Aligner Center Dr Misova', '2026-11-20', 'Clinician experience', 'Telephone in copy', '1557186406171510'],
+    ['Bulgaria', 'Anton Petev Dental Center', '2026-10-25', 'Local access', 'Five-question quiz / free telephone consultation', '1718946359793760'],
+    ['Romania', 'Northo', '2026-07-16', 'Everyday convenience', 'Learn more / orthodontics page', '1556438895976053'],
+    ['Romania', 'Northo', '2026-06-26', 'Clinician experience', 'Learn more / Invisalign page', '2244735269608980'],
+    ['Romania', 'Northo', '2026-06-29', 'Function and hygiene', 'Sign up', '1641262803639943'],
+    ['United Kingdom', 'Banning Dental & Skin Clinique', '2026-09-29', 'Inclusive package', 'Learn more', '1468314728534227'],
+  ]
+  assert.deepEqual(RESEARCH.map((r) => [r.country, r.advertiser, r.started, r.angle_note, r.cta, r.external_ad_id]), sheet)
+  // The offers and creative details, where the worksheet gives them.
+  const by = (id: string) => RESEARCH.find((r) => r.external_ad_id === id)!
+  assert.match(by('2180941922811212').offer!, /€3,300 and €3,900 packages, three instalments or a full-payment discount; free consultation with 3D scan and simulation/)
+  assert.match(by('1497268142257922').offer!, /€3,300 and €3,900/); assert.equal(by('1497268142257922').visual_note, '45-second video version of the same offer.')
+  assert.match(by('1677309610770881').offer!, /€35 examination, previously €70, promotion through 30 November; panoramic X-ray required; suitability explanation/)
+  assert.match(by('1557186406171510').offer!, /Free consultation; clinician case volume and Invisalign provider status mentioned/)
+  assert.match(by('1468314728534227').offer!, /£2,700 package with refinements, whitening and retainers; free consultation, scan and X-rays, at selected practices/)
+  assert.deepEqual(['3139750109553452', '1080732701546498', '1556438895976053', '2244735269608980', '1641262803639943'].map((id) => by(id).visual_note!.match(/^\d+/)![0]), ['44', '60', '12', '52', '63'])
   const angles = new Map(INVISALIGN_LIBRARY.angles.map((a) => [a.code, a]))
   for (const r of RESEARCH) {
     assert.equal(r.platform, 'meta'); assert.equal(r.observed, '2026-11-25'); assert.equal(r.treatment, 'INV')
+    assert.ok(r.started! < r.observed, `${r.external_ad_id} started before it was observed`)
     assert.equal(r.source_url, `https://www.facebook.com/ads/library/?id=${r.external_ad_id}`)
-    assert.match(r.evidence, /User-provided research notes dated 25 November 2026/)
-    assert.match(r.verification, /^Not verified/)
+    assert.match(r.evidence, /"Live ads" worksheet of the workbook ClearAdvance_Meta_Ad_Research\.xlsx, observed on 25 November 2026/)
+    assert.match(r.verification, /^Not independently reverified/)
     assert.match(r.limitations, /not known to be running now/)
+    assert.match(r.limitations, /not evidence that it worked/)
     assert.match(r.limitations, /never attributed to, or proposed for, a client/)
-    // Nothing that was not supplied: no price, no percentage, no instalment figure.
-    assert.doesNotMatch(`${r.angle_note} ${r.offer ?? ''} ${r.notes ?? ''}`, /\d+\s?(лв|€|EUR|BGN|£|GBP|RON|%)/, r.external_ad_id)
     assert.ok(r.angles.length, r.external_ad_id)
     for (const code of r.angles) {
       assert.ok(angles.has(code), `${r.external_ad_id} relates to ${code}`)
@@ -202,9 +222,20 @@ test('observed advertising is recorded as observed: eleven records, ids kept, no
   const ids = new Set(RESEARCH.map((r) => r.external_ad_id))
   for (const a of INVISALIGN_LIBRARY.angles) for (const id of (a.data as { research?: string[] }).research ?? []) assert.ok(ids.has(id), `${a.code} lists ${id}`)
   // The client's own advertisement is a baseline note, not a competitor.
-  const own = RESEARCH.find((r) => r.advertiser === 'Anton Petev Dental Center')!
-  assert.equal(own.kind, 'note'); assert.match(own.notes!, /NOT a competitor/)
+  const own = by('1718946359793760')
+  assert.equal(own.kind, 'note'); assert.match(own.notes!, /^CLIENT BASELINE, not a competitor/)
   assert.ok(RESEARCH.filter((r) => r !== own).every((r) => r.kind === 'competitor_ad'))
+  // A competitor's price lives in its research record and nowhere else: not in knowledge, an angle, a concept or a hook.
+  const elsewhere = JSON.stringify([CONTENT.knowledge, CONTENT.playbooks])
+  for (const figure of ['3,300', '3,900', '2,700', '€35', '€70']) assert.ok(!elsewhere.includes(figure), `a competitor's figure (${figure}) appears outside the research records`)
+  // The other two worksheets are historical notes and documentation, and say they start nothing.
+  const tests = INTELLIGENCE.find((k) => k.code === 'K-INV-31')!
+  assert.match(tests.body, /Not experiments, not planned, not active, not prioritised/)
+  for (const t of ['doctor-led walkthrough of the first visit', 'Price transparency and financing', 'iTero / 3D scanning']) assert.ok(tests.body.includes(t), t)
+  const api = INTELLIGENCE.find((k) => k.code === 'K-INV-32')!
+  assert.match(api.body, /no automated search runs/)
+  assert.match(api.body, /What is NOT assumed: that the API version it names is still current/)
+  assert.deepEqual(api.markets, ['BG', 'RO', 'ES'])
 })
 
 // ----------------------------------------------------------------- taxonomy
@@ -295,11 +326,12 @@ test('loading the new library onto the release-day library adds what is new and 
   assert.ok(held.requires.includes('patient_consent'))
 
   // The observed advertising is on file as unreviewed research: ids kept, running state unknown, no copy, no concept made from it.
-  const research = await rows<{ external_ad_id: string; status: string; active: boolean | null; copy: string | null; headline: string | null; cta: string | null; concept_id: string | null; first_seen: string | null; last_seen: string; source: string; analysis: Record<string, string>; country: string; kind: string }>(db, `select external_ad_id, status, active, copy, headline, cta, concept_id, first_seen, last_seen::text, source, analysis, country, kind from public.mkt_research order by external_ad_id`)
+  const research = await rows<{ external_ad_id: string; status: string; active: boolean | null; copy: string | null; headline: string | null; cta: string | null; concept_id: string | null; first_seen: string | null; last_seen: string; source: string; analysis: Record<string, string>; country: string; kind: string }>(db, `select external_ad_id, status, active, copy, headline, cta, concept_id, first_seen::text, last_seen::text, source, analysis, country, kind from public.mkt_research order by external_ad_id`)
   assert.equal(research.length, 11)
   for (const r of research) {
-    assert.deepEqual([r.status, r.active, r.copy, r.headline, r.cta, r.concept_id, r.first_seen, r.last_seen, r.source], ['unreviewed', null, null, null, null, null, null, '2026-11-25', 'import'], r.external_ad_id)
-    assert.match(r.analysis.verification, /^Not verified/)
+    const seed = RESEARCH.find((x) => x.external_ad_id === r.external_ad_id)!
+    assert.deepEqual([r.status, r.active, r.copy, r.headline, r.cta, r.concept_id, r.first_seen, r.last_seen, r.source], ['unreviewed', null, null, null, seed.cta, null, seed.started, '2026-11-25', 'import'], r.external_ad_id)
+    assert.match(r.analysis.verification, /^Not independently reverified/)
     assert.match(r.analysis.related_angles, /^INV-A\d{2}/)
     assert.ok(!('relevance' in r.analysis) && !('by' in r.analysis), 'no analysis is attributed to anyone')
   }
@@ -318,6 +350,22 @@ test('loading the new library onto the release-day library adds what is new and 
   assert.equal((await one<{ n: number }>(db, `select count(*)::int as n from public.mkt_activity where action = 'library.enriched'`)).n, 1)
   assert.equal(await n(db, 'mkt_research'), 11)
   assert.deepEqual(await one(db, `select notes, status from public.mkt_research where external_ad_id = '1468314728534227'`), { notes: 'Edited by a person', status: 'reviewed' })
+
+  // Records loaded from the earlier, thinner notes are COMPLETED by a later load: empty fields are filled, nothing held is replaced.
+  await db.query(`update public.mkt_research set first_seen = null, cta = null, visual_note = null, offer = 'As the earlier notes had it', analysis = analysis - 'verification' where external_ad_id in ('2244735269608980', '1468314728534227')`)
+  // A record a person saved by hand under the same id, and one a person analysed, are theirs.
+  await db.query(`update public.mkt_research set source = 'manual', cta = null where external_ad_id = '1556438895976053'`)
+  await db.query(`update public.mkt_research set cta = null, analysis = analysis || '{"by":"person","strategic_idea":"Mine"}'::jsonb where external_ad_id = '1641262803639943'`)
+  const again = await seedLibrary(me, CONTENT)
+  assert.equal(again.research, 0); assert.equal(again.research_completed, 1)
+  assert.deepEqual(await one(db, `select first_seen::text, cta, visual_note, offer, analysis->>'verification' as v from public.mkt_research where external_ad_id = '2244735269608980'`),
+    { first_seen: '2026-06-26', cta: 'Learn more / Invisalign page', visual_note: '52-second orthodontist-led video.', offer: 'As the earlier notes had it', v: RESEARCH[0].verification })
+  // Reviewed by a person, saved by a person, analysed by a person: none was written to.
+  assert.deepEqual(await one(db, `select first_seen, cta, offer, status from public.mkt_research where external_ad_id = '1468314728534227'`), { first_seen: null, cta: null, offer: 'As the earlier notes had it', status: 'reviewed' })
+  assert.equal((await one<{ cta: string | null }>(db, `select cta from public.mkt_research where external_ad_id = '1556438895976053'`)).cta, null)
+  assert.equal((await one<{ cta: string | null }>(db, `select cta from public.mkt_research where external_ad_id = '1641262803639943'`)).cta, null)
+  assert.equal(await n(db, 'mkt_research'), 11)
+  assert.deepEqual(Object.fromEntries(await Promise.all(untouched.map(async (t) => [t, await n(db, t)]))), countsBefore)
   // No client row was written to at any point.
   assert.deepEqual((await snapshot()).clients, before.clients)
 })
@@ -394,4 +442,12 @@ test('the angle and concept panels render the library content, and the knowledge
   // Research: by market, as the research page filters.
   const { data: bg } = await me.from('mkt_research').select('external_ad_id').eq('country', 'Bulgaria')
   assert.equal(bg!.length, 7)
+  // And by advertiser, angle, Library id, related master angle and source: the columns the research search matches, as SQL.
+  const find = async (where: string, term: string) => (await rows<{ external_ad_id: string }>(db, `select external_ad_id from public.mkt_research where ${where} ilike $1 order by 1`, [`%${term}%`])).map((r) => r.external_ad_id)
+  assert.deepEqual(await find('advertiser', 'northo'), ['1556438895976053', '1641262803639943', '2244735269608980'])
+  assert.deepEqual(await find('angle_note', 'price transparency'), ['1497268142257922', '2180941922811212'])
+  assert.deepEqual(await find('external_ad_id', '1468314728534227'), ['1468314728534227'])
+  assert.deepEqual(await find(`analysis->>'related_angles'`, 'INV-A24'), ['1718946359793760'])
+  assert.equal((await find(`analysis->>'evidence_source'`, 'ClearAdvance_Meta_Ad_Research.xlsx')).length, 11)
+  assert.deepEqual(await find('offer', 'instalments'), ['1497268142257922', '1718946359793760', '2180941922811212'])
 })

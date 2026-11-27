@@ -110,9 +110,15 @@ export interface SeedPrompt { code: string; title: string; purpose: string; body
 export interface SeedResearch {
   external_ad_id: string; platform: string; advertiser: string; country: string; treatment: string
   kind: 'competitor_ad' | 'website' | 'review_insight' | 'note'
-  /** The day it was observed. Stored as last seen; when it first ran is not known and is left empty. */
+  /** The day it was observed: stored as last seen. */
   observed: string
-  source_url?: string; angle_note: string; offer: string | null; notes?: string
+  /** The day the advertisement started, where the source records it: stored as first seen. */
+  started?: string
+  source_url?: string; angle_note: string; offer: string | null; cta?: string; notes?: string
+  /** A key of FORMATS, only where the source makes the format certain. */
+  format?: string
+  /** What the creative was, in words. Never an image. */
+  visual_note?: string
   /** Master angle codes it relates to. A cross-reference, not an endorsement. */
   angles: string[]
   evidence: string; verification: string; limitations: string
@@ -133,7 +139,7 @@ export interface SeedContent {
  * deploy.
  */
 export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<string, number>> {
-  const added = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0, research: 0 }
+  const added: Record<string, number> = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0, research: 0 }
   // The structured columns arrive with migration 0040. Without it the library that was
   // there before still loads; nothing that needs the new columns is written half-way.
   const structured = await hasLibraryStructure(db)
@@ -228,20 +234,37 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
     added.prompts = newPrompts.length
   }
 
-  // Observed advertising, recognised by platform and Library id: a record that is on file -
-  // loaded before, saved by hand or imported from the workbook - is left exactly as it is.
+  // Observed advertising, recognised by platform and Library id. A record that is not on file is added.
+  // One that is - loaded before, saved by hand or imported from the workbook - keeps everything it holds:
+  // only fields that are still EMPTY on a record nobody has touched (loaded by this seeder, still
+  // unreviewed) are filled, so a later, fuller transcription completes a record and never replaces one.
   if (content.research?.length) {
-    const onFile = new Set((await list<{ platform: string | null; external_ad_id: string | null }>(db.from('mkt_research').select('platform, external_ad_id').in('external_ad_id', content.research.map((r) => r.external_ad_id)), 'research')).map((r) => `${r.platform ?? ''}|${r.external_ad_id}`))
+    const columns = (r: SeedResearch) => ({
+      first_seen: r.started ?? null, cta: r.cta ?? null, offer: r.offer, format: r.format ?? null, visual_note: r.visual_note ?? null, notes: r.notes ?? null, angle_note: r.angle_note,
+    })
+    const provenance = (r: SeedResearch) => ({ related_angles: r.angles.join(', '), evidence_source: r.evidence, verification: r.verification, observed_on: r.observed })
+    type OnFile = { id: string; platform: string | null; external_ad_id: string | null; status: string; source: string; analysis: Record<string, string> | null } & Record<string, unknown>
+    const onFile = new Map((await list<OnFile>(db.from('mkt_research').select('*').in('external_ad_id', content.research.map((r) => r.external_ad_id)), 'research')).map((r) => [`${r.platform ?? ''}|${r.external_ad_id}`, r]))
     const fresh = content.research.filter((r) => !onFile.has(`${r.platform}|${r.external_ad_id}`))
     if (fresh.length) {
       await must(db.from('mkt_research').insert(fresh.map((r) => ({
         kind: r.kind, advertiser: r.advertiser, country: r.country, treatment_id: treatments.get(r.treatment)?.id ?? null, platform: r.platform,
         source_url: r.source_url ?? null, external_ad_id: r.external_ad_id, last_seen: r.observed, active: null,
-        angle_note: r.angle_note, offer: r.offer, notes: r.notes ?? null, limitations: r.limitations, status: 'unreviewed', source: 'import',
+        ...columns(r), limitations: r.limitations, status: 'unreviewed', source: 'import',
         // Provenance keys, kept apart from the analysis a person writes on the record's page (which carries them over untouched).
-        analysis: { related_angles: r.angles.join(', '), evidence_source: r.evidence, verification: r.verification, observed_on: r.observed },
+        analysis: provenance(r),
       }))), 'research')
       added.research = fresh.length
+    }
+    for (const r of content.research) {
+      const row = onFile.get(`${r.platform}|${r.external_ad_id}`)
+      // A person's record, or one a person has reviewed or analysed, is theirs.
+      if (!row || row.source !== 'import' || row.status !== 'unreviewed' || row.analysis?.by) continue
+      const fill = Object.fromEntries(Object.entries(columns(r)).filter(([key, value]) => value !== null && (row[key] === null || row[key] === '')))
+      const marks = Object.fromEntries(Object.entries(provenance(r)).filter(([key]) => !row.analysis?.[key]))
+      if (!Object.keys(fill).length && !Object.keys(marks).length) continue
+      await must(db.from('mkt_research').update({ ...fill, ...(Object.keys(marks).length ? { analysis: { ...(row.analysis ?? {}), ...marks } } : {}) }).eq('id', row.id).select('id'), 'research')
+      added.research_completed = (added.research_completed ?? 0) + 1
     }
   }
 
