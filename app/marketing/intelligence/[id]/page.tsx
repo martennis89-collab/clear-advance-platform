@@ -8,6 +8,7 @@ import {
 import { requireMarketing } from '@/lib/marketing/access'
 import { list, must } from '@/lib/marketing/service'
 import { EVIDENCE_CLASSES, type EvidenceClass, type Knowledge } from '@/lib/marketing/types'
+import { PROVENANCE } from '@/lib/marketing/taxonomy'
 import { approveKnowledge, archiveKnowledge, commentOnKnowledge, restoreKnowledge, returnKnowledgeToDraft, saveKnowledge, sendKnowledgeForReview } from '../actions'
 import { KnowledgeFields } from '../form'
 import { staffNames } from '../people'
@@ -104,6 +105,7 @@ export default async function KnowledgeItem({ params, searchParams }: { params: 
             <Fact label="Evidence class"><EvidenceClassTag value={item.evidence_class} /></Fact>
             <Fact label="Confidence">{humanise(item.confidence)}</Fact>
             <Fact label="Tags">{item.tags.join(', ')}</Fact>
+            <Fact label="Where it comes from">{item.provenance ? PROVENANCE[item.provenance as keyof typeof PROVENANCE] ?? item.provenance : null}</Fact>
             <Fact label="Source">{item.source}</Fact>
             <Fact label="Source link">{item.source_url ? <a href={item.source_url} target="_blank" rel="noreferrer noopener" className={`${LINK} break-all`}>{item.source_url}</a> : null}</Fact>
             <Fact label="Treatments">

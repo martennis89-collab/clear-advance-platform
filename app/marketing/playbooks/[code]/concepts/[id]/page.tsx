@@ -9,7 +9,8 @@ import { scanCopy } from '@/lib/marketing/brief'
 import { hrefFor } from '@/lib/marketing/links'
 import { list, must } from '@/lib/marketing/service'
 import type { Angle, Concept, ConceptAngle, Hook, Playbook, PlaybookItem, Treatment } from '@/lib/marketing/types'
-import { addHook, linkAngle, saveConcept, saveHook, setPrimaryAngle, unlinkAngle } from '../../../actions'
+import { ConceptClassification } from '@/components/marketing/classification'
+import { addHook, linkAngle, saveClassification, saveConcept, saveHook, setPrimaryAngle, unlinkAngle } from '../../../actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -50,6 +51,10 @@ export default async function ConceptPage({ params, searchParams }: { params: Pr
   const unlinked = angles.filter((a) => !a.archived && !links.some((l) => l.angle_id === a.id))
   const options = (kind: PlaybookItem['kind']): [string, string][] => items.filter((i) => i.kind === kind && !i.archived).map((i) => [i.code, i.title])
   const owner = clients.find((c) => c.id === concept.client_id)
+  // Candidates for "iteration of": master concepts of this playbook that are not themselves iterations.
+  const siblings = 'taxonomy' in concept
+    ? await list<Pick<Concept, 'id' | 'code' | 'title'>>(db.from('mkt_concepts').select('id, code, title').eq('playbook_id', playbook.id).is('client_id', null).is('iteration_of', null).eq('archived', false).order('code'), 'concepts')
+    : []
 
   // Review hints over everything a patient would read. A flag asks for a second look; it is not a finding.
   const copyFlags = scanCopy([concept.primary_text, concept.headline, concept.cta, concept.idea].filter(Boolean).join('\n'))
@@ -126,6 +131,17 @@ export default async function ConceptPage({ params, searchParams }: { params: Pr
         <Caveat>
           Wording to look at again before this is used: {copyFlags.join('; ')}. These are prompts for the reviewer from a simple word check, not findings of fault and not a compliance review.
         </Caveat>
+      ) : null}
+
+      {'taxonomy' in concept ? (
+        <Panel title="Creative-diversity classification" note="How this concept is classified, so that distinct ideas can be told from variations of one.">
+          <div className="p-4">
+            <ConceptClassification
+              concept={concept} primaryAngle={primary ?? null} siblings={siblings} action={saveClassification} back={here} canWrite={can('write')}
+              items={{ motivation: new Map(options('motivation')), objection: new Map(options('objection')) }}
+            />
+          </div>
+        </Panel>
       ) : null}
 
       <Panel title="Concept">

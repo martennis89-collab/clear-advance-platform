@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { CONTENT, B2B, INVISALIGN, STARTERS } from '../lib/marketing/content/index.ts'
+import { CONTENT, B2B, INTELLIGENCE, INVISALIGN, KNOWLEDGE, STARTERS } from '../lib/marketing/content/index.ts'
 import { PRODUCTION_STANDARD } from '../lib/marketing/brief.ts'
 import { EVIDENCE_CLASSES, FORMATS, KNOWLEDGE_CATEGORIES } from '../lib/marketing/types.ts'
 
@@ -163,10 +163,12 @@ test('only the agency\'s own stated method is loaded approved', () => {
     assert.ok(categories.includes(k.category), `${k.code} category ${k.category}`)
     assert.ok(k.evidence_class in EVIDENCE_CLASSES, `${k.code} evidence class`)
     assert.ok(k.title && k.body.length > 40, `${k.code} text`)
-    assert.ok(!k.source_url, `${k.code} has an unverified URL`)
     if (k.approved) assert.equal(k.evidence_class, 'operating_rule', `${k.code} is approved`)
   }
-  const official = CONTENT.knowledge.filter((k) => k.evidence_class === 'official_documentation')
+  // The founding library carries no URL at all. The intelligence library may carry one
+  // only on a draft that says where it came from (tests/marketing-intelligence.test.mts).
+  for (const k of KNOWLEDGE) assert.ok(!k.source_url, `${k.code} has an unverified URL`)
+  const official = KNOWLEDGE.filter((k) => k.evidence_class === 'official_documentation')
   assert.equal(official.length, 1)
   assert.equal(official[0].title, 'Meta official documentation references (to be added and reviewed)')
   assert.ok(!official[0].approved)
@@ -211,11 +213,14 @@ const copyOf = (c: (typeof allConcepts)[number]['concept']) => [c.primary_text ?
 
 test('the library has exactly the frozen counts', () => {
   assert.equal(playbooks.length, 9, 'playbooks')
-  assert.equal(allAngles.length, 63, 'angles')
-  assert.equal(allConcepts.length, 138, 'concepts')
-  assert.equal(allHooks.length, 277, 'hooks')
-  assert.equal(playbooks.reduce((n, pb) => n + pb.items.length, 0), 202, 'playbook items')
-  assert.equal(CONTENT.knowledge.length, 45, 'knowledge items')
+  // 63 / 138 / 277 / 202 / 45 at release; the Invisalign intelligence library added
+  // 12 angles, 25 concepts, 50 hooks, 19 audience items and its knowledge records.
+  assert.equal(allAngles.length, 75, 'angles')
+  assert.equal(allConcepts.length, 163, 'concepts')
+  assert.equal(allHooks.length, 327, 'hooks')
+  assert.equal(playbooks.reduce((n, pb) => n + pb.items.length, 0), 221, 'playbook items')
+  assert.equal(KNOWLEDGE.length, 45, 'founding knowledge items')
+  assert.equal(CONTENT.knowledge.length, 45 + INTELLIGENCE.length, 'knowledge items')
   assert.equal(CONTENT.prompts.length, 14, 'prompts')
 })
 

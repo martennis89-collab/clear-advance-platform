@@ -2,6 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { StrategyAnchor } from '@/components/marketing/strategy-anchor'
 import { ArchiveButton, AwarenessChecks, FormatChecks, RequireChecks, ReviewButton, awarenessText, requiresText } from '@/components/marketing/strategy-forms'
+import { AngleDescription, FamilyTag } from '@/components/marketing/classification'
 import { humanise } from '@/components/marketing/strategy-tags'
 import {
   BUTTON, BUTTON_PRIMARY, BUTTON_SMALL, CODE, Caveat, Empty, Fact, Field, Figure, GRID2, GRID4, INPUT, LINK, Notice, PageHeader, Panel, ReviewTag, TABLE, TABLE_WRAP, TD, TEXTAREA, TH,
@@ -10,6 +11,7 @@ import {
 import { requireMarketing } from '@/lib/marketing/access'
 import { diffPlaybooks, list, loadPlaybook, loadPlaybookVersion, must, type PlaybookDiff, type PlaybookSnapshot } from '@/lib/marketing/service'
 import { awarenessCoverage } from '@/lib/marketing/status'
+import { ANGLE_FAMILIES, type AngleData } from '@/lib/marketing/taxonomy'
 import { AWARENESS, FORMATS, type Angle, type Concept, type Hook, type MktPermission, type PlaybookItem, type Treatment } from '@/lib/marketing/types'
 import { staffNames } from '../../intelligence/people'
 import { addAngle, addConcept, addItem, createPlaybook, publishVersion, saveAngle, saveItem, saveSections, setMaturity } from '../actions'
@@ -32,7 +34,7 @@ const SUMMARY = 'cursor-pointer px-4 py-2.5 text-sm font-medium'
 const MUTED = 'text-[var(--color-muted)]'
 
 type Can = (permission: MktPermission) => boolean
-type Query = { tab?: string; archived?: string; error?: string; ok?: string }
+type Query = { tab?: string; archived?: string; family?: string; error?: string; ok?: string }
 
 export default async function PlaybookPage({ params, searchParams }: { params: Promise<{ code: string }>; searchParams: Promise<Query> }) {
   const [{ db, can }, { code: rawCode }, q] = await Promise.all([requireMarketing(), params, searchParams])
@@ -80,7 +82,7 @@ export default async function PlaybookPage({ params, searchParams }: { params: P
       <StrategyAnchor fallback={tab !== 'angles' ? `${base}?tab=angles` : !showArchived ? `${base}?tab=angles&archived=1` : undefined} />
 
       {tab === 'overview' ? <Overview base={base} pb={pb} master={master} can={can} /> : null}
-      {tab === 'angles' ? <Angles base={base} treatment={treatment} pb={pb} can={can} showArchived={showArchived} clients={await clientCodes(db, pb.concepts)} /> : null}
+      {tab === 'angles' ? <Angles base={base} treatment={treatment} pb={pb} can={can} showArchived={showArchived} clients={await clientCodes(db, pb.concepts)} family={q.family ?? ''} knowledgeIds={await knowledgeIds(db, pb.angles)} /> : null}
       {tab === 'audience' ? <Audience base={base} pb={pb} can={can} showArchived={showArchived} /> : null}
       {tab === 'versions' ? <Versions base={base} pb={pb} master={master} can={can} db={db} /> : null}
     </>
@@ -89,6 +91,13 @@ export default async function PlaybookPage({ params, searchParams }: { params: P
 
 type Loaded = Awaited<ReturnType<typeof loadPlaybook>>
 type DbClient = Awaited<ReturnType<typeof requireMarketing>>['db']
+
+/** Ids of the knowledge items the angles cite, so each citation can be a link. */
+async function knowledgeIds(db: DbClient, angles: Angle[]): Promise<Map<string, string>> {
+  const codes = [...new Set(angles.flatMap((a) => ((a.data ?? {}) as AngleData).sources ?? []))]
+  if (!codes.length) return new Map()
+  return new Map((await list<{ id: string; code: string }>(db.from('mkt_knowledge').select('id, code').in('code', codes), 'knowledge')).map((k) => [k.code, k.id]))
+}
 
 async function clientCodes(db: DbClient, concepts: Concept[]): Promise<Map<string, string>> {
   const ids = [...new Set(concepts.map((c) => c.client_id).filter((x): x is string => Boolean(x)))]
@@ -225,9 +234,12 @@ function HookLine({ concept, hook, own }: { concept: Concept; hook: Hook; own: b
   )
 }
 
-function Angles({ base, treatment, pb, can, showArchived, clients }: { base: string; treatment: Treatment; pb: Loaded; can: Can; showArchived: boolean; clients: Map<string, string> }) {
-  const tabHref = `${base}?tab=angles${showArchived ? '&archived=1' : ''}`
-  const angles = pb.angles.filter((a) => showArchived || !a.archived)
+function Angles({ base, treatment, pb, can, showArchived, clients, family, knowledgeIds }: { base: string; treatment: Treatment; pb: Loaded; can: Can; showArchived: boolean; clients: Map<string, string>; family: string; knowledgeIds: Map<string, string> }) {
+  const familyOf = (a: Angle) => ((a.data ?? {}) as AngleData).family ?? ''
+  const families = Object.keys(ANGLE_FAMILIES).filter((f) => pb.angles.some((a) => familyOf(a) === f))
+  const chosen = families.includes(family) ? family : ''
+  const tabHref = `${base}?tab=angles${showArchived ? '&archived=1' : ''}${chosen ? `&family=${chosen}` : ''}`
+  const angles = pb.angles.filter((a) => (showArchived || !a.archived) && (!chosen || familyOf(a) === chosen))
   const hidden = pb.angles.filter((a) => a.archived).length + pb.concepts.filter((c) => c.archived).length + pb.hooks.filter((h) => h.archived).length
   const conceptById = new Map(pb.concepts.map((c) => [c.id, c]))
 
@@ -242,6 +254,19 @@ function Angles({ base, treatment, pb, can, showArchived, clients }: { base: str
         ) : null}
       </div>
 
+      {families.length ? (
+        <nav aria-label="Angle families" className="flex flex-wrap items-center gap-2 text-xs">
+          <span className={MUTED}>Family:</span>
+          <Link href={`${base}?tab=angles${showArchived ? '&archived=1' : ''}`} className={`${BUTTON_SMALL} ${chosen ? '' : 'font-semibold'}`}>All ({pb.angles.filter((a) => showArchived || !a.archived).length})</Link>
+          {families.map((f) => (
+            <Link key={f} href={`${base}?tab=angles${showArchived ? '&archived=1' : ''}&family=${f}`} title={ANGLE_FAMILIES[f].about} className={`${BUTTON_SMALL} ${chosen === f ? 'font-semibold' : ''}`}>
+              {ANGLE_FAMILIES[f].label} ({pb.angles.filter((a) => (showArchived || !a.archived) && familyOf(a) === f).length})
+            </Link>
+          ))}
+          <span className={MUTED}>Families group angles for browsing. The order is not a ranking.</span>
+        </nav>
+      ) : null}
+
       {angles.length ? angles.map((angle) => {
         const back = `${tabHref}#${angle.code}`
         const links = pb.conceptAngles.filter((l) => l.angle_id === angle.id)
@@ -255,6 +280,7 @@ function Angles({ base, treatment, pb, can, showArchived, clients }: { base: str
               <span className={CODE}>{angle.code}</span>
               <span className={`min-w-0 font-medium ${angle.archived ? MUTED : ''}`}>{angle.title}</span>
               {angle.archived ? <Tag>Archived</Tag> : <ReviewTag state={angle.review_state} />}
+              <FamilyTag angle={angle} />
               <span className={`text-xs ${MUTED}`}>{concepts.length} concept{concepts.length === 1 ? '' : 's'}</span>
             </summary>
             <div className="flex flex-col gap-4 border-t border-[var(--color-line)] p-4">
@@ -265,6 +291,7 @@ function Angles({ base, treatment, pb, can, showArchived, clients }: { base: str
                 <Fact label="Restrictions">{angle.restrictions}</Fact>
                 <Fact label="Awareness">{awarenessText(angle.awareness)}</Fact>
                 <Fact label="Requires verified with the clinic">{requiresText(angle.requires)}</Fact>
+                <AngleDescription angle={angle} knowledge={knowledgeIds} />
               </dl>
 
               {can('write') ? (
