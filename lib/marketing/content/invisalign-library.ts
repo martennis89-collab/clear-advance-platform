@@ -552,7 +552,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Everyday moment, then the feeling named, then the consultation as the place to ask', 'Statement in type, then one supporting line, then the call to action'],
     funnel: ['awareness', 'information'], cta: ['book_consultation', 'learn_more'],
     landing: 'The hero continues the feeling in the clinic\'s own voice, then says what the consultation includes and that suitability depends on examination.',
-    sources: ['K-INV-01', 'K-INV-02', 'K-INV-20'], compliance: `Never address the viewer's own appearance or insecurity (Meta personal attributes). ${PATIENT}`,
+    sources: ['K-INV-01', 'K-INV-02', 'K-INV-20', 'K-EUR-01', 'K-EUR-05'], compliance: `Never address the viewer's own appearance or insecurity (Meta personal attributes). ${PATIENT}`,
     related: ['INV-A13', 'INV-A23'],
   },
   'INV-A02': {
@@ -565,7 +565,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Four moments of one day', 'One fact per card, ending on the call to action'],
     funnel: ['information', 'assessment'], cta: ['book_consultation', 'learn_more'],
     landing: 'A "day with aligners" section using the same moments and the clinic\'s wearing guidance.',
-    sources: ['K-INV-01', 'K-INV-12'], compliance: 'No "effortless", "invisible" or "nobody will notice".',
+    sources: ['K-INV-01', 'K-INV-12', 'K-EUR-10'], research: ['1556438895976053'], compliance: 'No "effortless", "invisible" or "nobody will notice".',
     related: ['INV-A14', 'INV-A18'],
   },
   'INV-A03': {
@@ -578,7 +578,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The parent\'s question, the honest "it depends", what the assessment covers', 'First visit step by step from the parent\'s side'],
     funnel: ['awareness', 'information', 'booking'], cta: ['book_consultation', 'learn_more'],
     landing: 'A parents\' page: what the assessment covers, that it may end in "nothing needed now", how to prepare the child.',
-    sources: ['K-INV-10', 'K-INV-16'], compliance: 'Address parents, never children. No fear of consequences, no implied neglect. Consent on file for any minor shown.',
+    sources: ['K-INV-10', 'K-INV-16', 'K-EUR-10', 'K-INV-26'], research: ['1080732701546498'], compliance: 'Address parents, never children. No fear of consequences, no implied neglect. Consent on file for any minor shown.',
     related: ['INV-A16'],
   },
   'INV-A04': {
@@ -591,7 +591,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The scan shown in real time with a plain commentary', 'What a simulation can tell you, and what it cannot'],
     funnel: ['information', 'assessment', 'consideration'], cta: ['book_consultation', 'see_process'],
     landing: 'How planning works at this clinic, with the "plan, not result" statement beside any simulation.',
-    sources: ['K-INV-03', 'K-INV-13', 'K-INV-23'],
+    sources: ['K-INV-03', 'K-INV-13', 'K-INV-23', 'K-EUR-03'], research: ['2180941922811212', '1497268142257922', '1718946359793760', '1641262803639943'],
     compliance: `Product names such as iTero and ClinCheck are trademarks of Align Technology: use them only as the provider guidelines permit, and in accessible language beside them. ${TM}`,
     related: ['INV-A17'],
   },
@@ -605,7 +605,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Meet the clinician: who, how they decide, what they will tell you', 'Questions to ask any clinician'],
     funnel: ['information', 'consideration', 'booking'], cta: ['book_consultation', 'ask_question'],
     landing: 'The clinician\'s verified profile, how a plan is made and how follow-up works.',
-    sources: ['K-INV-03', 'K-INV-04', 'K-INV-21'], compliance: 'No superlatives or rankings. No disparagement of other clinicians. Credentials exactly as verified.',
+    sources: ['K-INV-03', 'K-INV-04', 'K-INV-21', 'K-EUR-09', 'K-INV-27'], research: ['1557186406171510', '2244735269608980'], compliance: 'No superlatives or rankings. No disparagement of other clinicians. Credentials exactly as verified.',
     related: ['INV-A17', 'INV-A21', 'INV-A22'],
   },
   'INV-A06': {
@@ -618,7 +618,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Myth, then fact, then what to ask', 'Two columns compared on the same criteria'],
     funnel: ['information', 'assessment'], cta: ['learn_more', 'book_consultation'],
     landing: 'The comparison at full length, with "the recommendation follows the examination".',
-    sources: ['K-INV-11', 'K-INV-14'], compliance: 'No disparagement of other methods, brands or clinics. No claim that one method is better in general.',
+    sources: ['K-INV-11', 'K-INV-14', 'K-EUR-04'], research: ['3139750109553452'], compliance: 'No disparagement of other methods, brands or clinics. No claim that one method is better in general.',
     related: ['INV-A16', 'INV-A17'],
   },
   'INV-A07': {
@@ -631,7 +631,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['What the price depends on, in three factors', 'What is included, what is separate'],
     funnel: ['information', 'consideration'], cta: ['book_consultation', 'learn_more'],
     landing: 'What the price depends on, what is included, payment options exactly as verified.',
-    sources: ['K-INV-15', 'K-FUN-04'], compliance: 'No price, instalment, interest term or "free" unless the clinic has verified it in writing and it is current. Financing claims may fall under consumer-credit advertising rules: pending legal review.',
+    sources: ['K-INV-15', 'K-FUN-04', 'K-INV-23', 'K-EUR-04'], research: ['2180941922811212', '1497268142257922', '1718946359793760', '1468314728534227', '1677309610770881'], compliance: 'No price, instalment, interest term or "free" unless the clinic has verified it in writing and it is current. Financing claims may fall under consumer-credit advertising rules: pending legal review.',
     related: ['INV-A13'],
   },
   'INV-A08': {
@@ -644,7 +644,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The belief, the honest answer, the first step'],
     funnel: ['awareness', 'information'], cta: ['book_consultation'],
     landing: 'What is different for adults and what the examination looks at.',
-    sources: ['K-INV-01', 'K-INV-10'], compliance: 'No reference to the viewer\'s age or appearance.',
+    sources: ['K-INV-01', 'K-INV-10', 'K-EUR-10', 'K-INV-22'], compliance: 'No reference to the viewer\'s age or appearance.',
     related: ['INV-A15', 'INV-A11'],
   },
   'INV-A09': {
@@ -657,7 +657,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['What the clinician looks at beyond appearance'],
     funnel: ['awareness', 'information'], cta: ['book_consultation', 'ask_question'],
     landing: 'What an orthodontic examination covers.',
-    sources: ['K-CPL-03'], compliance: 'No health claim without evidence. No symptom lists the viewer might apply to themselves.',
+    sources: ['K-CPL-03'], research: ['1641262803639943'], compliance: 'No health claim without evidence. No symptom lists the viewer might apply to themselves.',
     related: ['INV-A17'],
   },
   'INV-A10': {
@@ -670,7 +670,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The visit in numbered steps', 'A walk through the clinic from the door to the chair'],
     funnel: ['assessment', 'enquiry', 'booking', 'attendance'], cta: ['book_consultation', 'see_process'],
     landing: 'The same steps in the same order, who conducts the visit and how to book.',
-    sources: ['K-FUN-01', 'K-FUN-03'], compliance: 'Do not write "free" unless verified. A consultation is never presented as an obligation.',
+    sources: ['K-FUN-01', 'K-FUN-03', 'K-EUR-08', 'K-EUR-07'], research: ['1677309610770881'], compliance: 'Do not write "free" unless verified. A consultation is never presented as an obligation.',
     related: ['INV-A13', 'INV-A20'],
   },
   'INV-A11': {
@@ -683,7 +683,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Acknowledge, explain why it happens in general, what is different now'],
     funnel: ['awareness', 'information', 'booking'], cta: ['book_consultation'],
     landing: 'Why teeth can move after treatment and how retention is planned.',
-    sources: ['K-INV-22'], compliance: 'No criticism of earlier treatment or clinicians. Speak about people in general, not the viewer\'s teeth.',
+    sources: ['K-INV-22', 'K-EUR-03'], compliance: 'No criticism of earlier treatment or clinicians. Speak about people in general, not the viewer\'s teeth.',
     related: ['INV-A15', 'INV-A22'],
   },
   'INV-A12': {
@@ -696,7 +696,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The common questions, one per card', 'Read first, decide later'],
     funnel: ['awareness', 'information', 'assessment'], cta: ['learn_more', 'ask_question'],
     landing: 'An FAQ ordered by what people ask first, with a no-obligation next step.',
-    sources: ['K-INV-16', 'K-FUN-05'], compliance: 'No pressure, no artificial deadline.',
+    sources: ['K-INV-16', 'K-FUN-05', 'K-EUR-07', 'K-INV-30'], compliance: 'No pressure, no artificial deadline.',
     related: ['INV-A24'],
   },
   'INV-A13': {
@@ -709,7 +709,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Statement, then what makes a decision informed', 'The clinician on what you take away from a first visit'],
     funnel: ['information', 'consideration'], cta: ['book_consultation'],
     landing: 'What the first consultation gives you, and that the decision is taken in your own time.',
-    sources: ['K-INV-01', 'K-INV-02'], compliance: 'No promised return, no "you deserve it" pressure, no statement about how long a result lasts.',
+    sources: ['K-INV-01', 'K-INV-02', 'K-EUR-01', 'K-INV-23'], compliance: 'No promised return, no "you deserve it" pressure, no statement about how long a result lasts.',
     related: ['INV-A01', 'INV-A07', 'INV-A23'],
   },
   'INV-A14': {
@@ -722,7 +722,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['A social moment where treatment is not the subject', 'The visibility question answered card by card'],
     funnel: ['information', 'assessment'], cta: ['book_consultation', 'learn_more'],
     landing: 'How aligners look in practice, with attachments.',
-    sources: ['K-INV-01', 'K-INV-12'], compliance: 'Never "invisible". No reference to the viewer\'s appearance or to embarrassment.',
+    sources: ['K-INV-01', 'K-INV-12', 'K-EUR-04', 'K-EUR-11'], compliance: 'Never "invisible". No reference to the viewer\'s appearance or to embarrassment.',
     related: ['INV-A02', 'INV-A08'],
   },
   'INV-A15': {
@@ -748,7 +748,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The week in moments, one note per moment', 'Two columns: the teenager\'s part, the parent\'s part'],
     funnel: ['information', 'assessment', 'consideration'], cta: ['learn_more', 'book_consultation'],
     landing: 'A parents\' page on daily life and responsibilities.',
-    sources: ['K-INV-10'], compliance: 'Address the parent. No pressure through a teenager\'s appearance. Consent for any minor shown.',
+    sources: ['K-INV-10', 'K-EUR-10', 'K-INV-26'], compliance: 'Address the parent. No pressure through a teenager\'s appearance. Consent for any minor shown.',
     related: ['INV-A03', 'INV-A06'],
   },
   'INV-A17': {
@@ -761,7 +761,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Question, one-word honest answer, what decides it'],
     funnel: ['assessment', 'enquiry', 'booking'], cta: ['book_consultation'],
     landing: 'What the examination establishes and what happens when aligners are not recommended.',
-    sources: ['K-INV-03', 'K-CPL-03'], compliance: 'No self-diagnosis prompts or condition lists. No statement that most people are suitable.',
+    sources: ['K-INV-03', 'K-CPL-03', 'K-EUR-04', 'K-EUR-09'], compliance: 'No self-diagnosis prompts or condition lists. No statement that most people are suitable.',
     related: ['INV-A05', 'INV-A24'],
   },
   'INV-A18': {
@@ -774,7 +774,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['One question, one direct answer', 'Routine in three steps', 'What patients commonly report'],
     funnel: ['assessment', 'consideration', 'start'], cta: ['learn_more', 'ask_question'],
     landing: 'An FAQ on eating, hygiene and adaptation in the clinic\'s words.',
-    sources: ['K-INV-12', 'K-INV-16'], compliance: 'Never "painless". No alarm about hygiene.',
+    sources: ['K-INV-12', 'K-INV-16', 'K-EUR-04'], research: ['1556438895976053', '1641262803639943'], compliance: 'Never "painless". No alarm about hygiene.',
     related: ['INV-A02', 'INV-A19'],
   },
   'INV-A19': {
@@ -787,7 +787,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Three factors, one per card'],
     funnel: ['information', 'consideration'], cta: ['learn_more', 'book_consultation'],
     landing: 'The same factors and when the estimate is given.',
-    sources: ['K-INV-16'], compliance: 'No duration, range or average unless the clinician supplies and approves it.',
+    sources: ['K-INV-16', 'K-INV-23', 'K-EUR-11'], compliance: 'No duration, range or average unless the clinician supplies and approves it.',
     related: ['INV-A18', 'INV-A23'],
   },
   'INV-A20': {
@@ -800,7 +800,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['Why I asked, what the routine was like, what I would tell someone', 'One journey, visit by visit'],
     funnel: ['information', 'consideration'], cta: ['learn_more', 'book_consultation'],
     landing: 'The story at greater length with the note that experiences differ.',
-    sources: ['K-INV-20', 'K-CPL-04'], compliance: `${PATIENT} A generated or acted person is never presented as a patient. Health data in a testimonial is special-category data under GDPR.`,
+    sources: ['K-INV-20', 'K-CPL-04', 'K-EUR-11'], compliance: `${PATIENT} A generated or acted person is never presented as a patient. Health data in a testimonial is special-category data under GDPR.`,
     related: ['INV-A10'],
   },
   'INV-A21': {
@@ -813,7 +813,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The real entrance, the neighbourhood named, how to book'],
     funnel: ['enquiry', 'booking', 'attendance'], cta: ['book_consultation'],
     landing: 'Address, map and hours above the booking form.',
-    sources: ['K-INV-04', 'K-AND-25'], compliance: 'No "nearest" or "only". Delivery stays within the real catchment.',
+    sources: ['K-INV-04', 'K-AND-25', 'K-INV-25'], research: ['1718946359793760'], compliance: 'No "nearest" or "only". Delivery stays within the real catchment.',
     related: ['INV-A05'],
   },
   'INV-A22': {
@@ -826,7 +826,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['What comes after the last aligner', 'A question to ask any clinic'],
     funnel: ['consideration', 'start'], cta: ['learn_more', 'book_consultation'],
     landing: 'What retention is and what is included.',
-    sources: ['K-INV-22'], compliance: 'No permanence claim.',
+    sources: ['K-INV-22', 'K-EUR-03', 'K-EUR-08'], compliance: 'No permanence claim.',
     related: ['INV-A11', 'INV-A05'],
   },
   'INV-A23': {
@@ -839,7 +839,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['The date, why it is a reason to ask now, the consultation'],
     funnel: ['awareness', 'information'], cta: ['book_consultation'],
     landing: 'Why estimates are individual and when they are given.',
-    sources: ['K-INV-01', 'K-INV-02'], compliance: 'No countdown, deadline or "in time for". No assumption about the viewer\'s life.',
+    sources: ['K-INV-01', 'K-INV-02', 'K-EUR-01'], compliance: 'No countdown, deadline or "in time for". No assumption about the viewer\'s life.',
     related: ['INV-A13', 'INV-A19'],
   },
   'INV-A24': {
@@ -852,7 +852,7 @@ export const ANGLE_DATA: Record<string, AngleData> = {
     structures: ['A few questions, then a conversation', 'What a questionnaire can and cannot do'],
     funnel: ['assessment', 'enquiry'], cta: ['take_assessment', 'learn_more'],
     landing: 'The questionnaire, preceded by what it is, what it is not and how answers are used.',
-    sources: ['K-INV-24', 'K-FUN-06', 'K-CPL-06'], compliance: 'No scoring or suitability result. Answers are never sent to an advertising platform. Do not imitate a brand\'s tool in name or form.',
+    sources: ['K-INV-24', 'K-FUN-06', 'K-CPL-06', 'K-INV-30', 'K-EUR-07'], research: ['1718946359793760'], compliance: 'No scoring or suitability result. Answers are never sent to an advertising platform. Do not imitate a brand\'s tool in name or form.',
     related: ['INV-A12', 'INV-A17'],
   },
 }

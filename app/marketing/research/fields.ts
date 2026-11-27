@@ -10,7 +10,7 @@ import type { Research } from '@/lib/marketing/types'
  * from an official source. Nothing in this module fetches anything.
  */
 
-export const MARKETS = ['Bulgaria', 'United Kingdom', 'United States', 'Spain', 'Germany', 'Australia']
+export const MARKETS = ['Bulgaria', 'Romania', 'United Kingdom', 'United States', 'Spain', 'Germany', 'Australia']
 export const PLATFORMS = ['meta', 'google', 'tiktok', 'youtube', 'linkedin', 'website']
 export { RESEARCH_KINDS } from '@/lib/marketing/imports'
 export const RESEARCH_STATUSES = ['unreviewed', 'reviewed', 'used', 'archived'] as const

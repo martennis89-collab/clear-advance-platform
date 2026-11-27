@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { B2B, CONTENT, INTELLIGENCE, INVISALIGN, INVISALIGN_LIBRARY, KNOWLEDGE, PROMPTS, STARTERS } from '../lib/marketing/content/index.ts'
+import { B2B, CONTENT, INTELLIGENCE, INVISALIGN, INVISALIGN_LIBRARY, KNOWLEDGE, PROMPTS, RESEARCH, STARTERS } from '../lib/marketing/content/index.ts'
 import { ANGLE_DATA, CONCEPT_TAXONOMY, INV_ANGLES, INV_ITEMS } from '../lib/marketing/content/invisalign-library.ts'
 import { assignTreatment, enrichLibrary, seedLibrary, type SeedContent } from '../lib/marketing/service.ts'
 import { ANGLE_FAMILIES, CTA_TYPES, FUNNEL_STAGES, OFFER_TYPES, PROOF_TYPES, PROVENANCE, STORY_TYPES, VISUAL_TREATMENTS, classify, compareConcepts, countDistinct, type ConceptTaxonomy } from '../lib/marketing/taxonomy.ts'
@@ -23,7 +23,7 @@ const one = async <T = Record<string, unknown>,>(db: Database, sql: string, args
 const n = async (db: Database, table: string) => (await one<{ n: number }>(db, `select count(*)::int as n from public.${table}`)).n
 
 /** The library exactly as it was loaded into production on release day. */
-const RELEASE: SeedContent = { ...CONTENT, playbooks: [INVISALIGN, ...STARTERS, B2B].map(withTerminology), knowledge: KNOWLEDGE, prompts: PROMPTS }
+const RELEASE: SeedContent = { ...CONTENT, playbooks: [INVISALIGN, ...STARTERS, B2B].map(withTerminology), knowledge: KNOWLEDGE, prompts: PROMPTS, research: undefined }
 
 // ------------------------------------------------------------------ content
 test('every Invisalign angle is described, belongs to a family, and the thirty-six topics each have exactly one home', () => {
@@ -97,7 +97,10 @@ test('every Invisalign concept is classified on the taxonomy, with values from t
 
 test('intelligence records are drafts that say what they are and where they came from', () => {
   const categories: readonly string[] = KNOWLEDGE_CATEGORIES
-  const allowedHosts = ['www.globenewswire.com', 'www.businesswire.com', 'invisalign.eu', 'www.invisalign.com', 'www.marketingdive.com', 'engineering.fb.com']
+  const all = new Set(CONTENT.knowledge.map((k) => k.code))
+  const angleCodes = new Set(INVISALIGN_LIBRARY.angles.map((a) => a.code))
+  const allowedHosts = ['www.globenewswire.com', 'www.invisalign.eu', 'www.marketingdive.com', 'engineering.fb.com', 'investor.aligntech.com', 'ads.tiktok.com', 'device.report']
+  const checks = { 'source:read': /^Read from the source page on 27 November 2026/, 'source:supplied': /^The source address and the account of what it says were supplied by Martin/, 'source:search_only': /not opened|was not found by search|not read/ }
   for (const k of INTELLIGENCE) {
     assert.ok(!k.approved, `${k.code} must load as a draft`)
     assert.ok(k.provenance && k.provenance in PROVENANCE, `${k.code} provenance`)
@@ -105,31 +108,103 @@ test('intelligence records are drafts that say what they are and where they came
     assert.ok(k.tags?.length, `${k.code} tags`)
     // Structured, not dumped: paragraphs or lists, and no paragraph longer than a screen.
     for (const para of k.body.split('\n')) assert.ok(para.length < 1300, `${k.code} has an unbroken block of ${para.length} characters`)
+    for (const r of k.related ?? []) assert.ok(all.has(r), `${k.code} relates to ${r}, which does not exist`)
+    // How far a source was checked is stated once, as a tag, and the body opens by saying the same.
+    const check = (k.tags ?? []).filter((t) => t in checks) as (keyof typeof checks)[]
     if (k.source_url) {
       assert.ok(allowedHosts.includes(new URL(k.source_url).host), `${k.code} links to ${k.source_url}`)
       assert.ok(k.source, `${k.code} names its source`)
-      assert.notEqual(k.confidence, 'high', `${k.code}: an unread source cannot be high confidence`)
-      assert.match(k.body, /not opened|could not be opened|could NOT be located|not found|not read/i, `${k.code} must say the page was not read`)
+      assert.notEqual(k.confidence, 'high', `${k.code}: nothing unchecked by a person is high confidence`)
+      assert.equal(check.length, 1, `${k.code} must say how far its source was checked`)
+      assert.match(k.body, checks[check[0]], `${k.code} body does not match its ${check[0]} tag`)
+      // Only what was actually opened may be called read.
+      if (check[0] === 'source:read') assert.ok(['engineering.fb.com', 'www.invisalign.eu', 'ads.tiktok.com'].includes(new URL(k.source_url).host), `${k.code} claims a page was read on a host that refused access`)
+      if (['investor.aligntech.com', 'device.report'].includes(new URL(k.source_url).host)) assert.equal(check[0], 'source:supplied', k.code)
     }
+    // An angle named in a tag exists.
+    for (const t of (k.tags ?? []).filter((x) => x.startsWith('angle:'))) assert.ok(angleCodes.has(t.slice(6).toUpperCase()), `${k.code} tag ${t}`)
     // A statement attributed to Meta or the brand is never ours, and ours is never attributed to them.
     if (k.evidence_class === 'official_documentation') assert.equal(k.provenance, 'platform_official', k.code)
     if (k.provenance === 'clearadvance_interpretation' || k.provenance === 'hypothesis') assert.equal(k.evidence_class, 'internal_hypothesis', k.code)
   }
   const by = (p: string) => INTELLIGENCE.filter((k) => k.provenance === p).length
-  for (const p of ['official_brand', 'official_corporate', 'third_party_archive', 'platform_official', 'external_practitioner', 'clearadvance_interpretation', 'hypothesis']) assert.ok(by(p) >= 1, `no record with provenance ${p}`)
+  for (const p of ['official_brand', 'official_corporate', 'published_case_study', 'third_party_archive', 'platform_official', 'external_practitioner', 'clearadvance_interpretation', 'hypothesis']) assert.ok(by(p) >= 1, `no record with provenance ${p}`)
   // The four positioning dimensions are four separate, findable records.
   for (const d of ['emotional_promise', 'rational_justification', 'clinical_delivery', 'clinic_differentiation']) {
-    assert.equal(INTELLIGENCE.filter((k) => k.tags?.includes(`dimension:${d}`)).length, 1, d)
+    assert.equal(INTELLIGENCE.filter((k) => k.tags?.includes(`dimension:${d}`) && k.provenance === 'clearadvance_interpretation').length, 1, d)
   }
+  // The brand's European site: eleven records, read, each official-brand, each with our reading kept apart.
+  const eur = INTELLIGENCE.filter((k) => k.code.startsWith('K-EUR-'))
+  assert.equal(eur.length, 11)
+  for (const k of eur) {
+    assert.equal(k.provenance, 'official_brand', k.code)
+    assert.ok(k.tags!.includes('source:read') && k.tags!.includes('invisalign_eu'), k.code)
+    assert.match(k.body, /ClearAdvance reading:/, `${k.code} must keep our reading apart from what the page says`)
+    assert.ok(k.tags!.some((t) => t.startsWith('angle:')), `${k.code} is linked to no angle`)
+  }
+  // Brand claims are recorded as the brand's, with the rule against reusing them; the figures themselves are not in the library.
+  const results = eur.find((k) => k.code === 'K-EUR-11')!
+  assert.match(results.body, /No time-to-result figure, comparison with braces or other aligners, or superiority statement taken from the brand/)
+  for (const k of INTELLIGENCE.filter((x) => x.provenance === 'official_brand')) assert.doesNotMatch(k.body, /\b6 months\b|22 million|\b80%|4\.5 million/, `${k.code} repeats a brand figure`)
   // Andromeda: nothing claims a number or a guarantee as Meta's.
   const andromeda = INTELLIGENCE.filter((k) => k.code.startsWith('K-AND-'))
-  assert.equal(andromeda.length, 10)
+  assert.equal(andromeda.length, 11)
+  // Meta's two posts are primary sources that were read; what third parties report is not filed as Meta's.
+  const meta = andromeda.filter((k) => k.provenance === 'platform_official')
+  assert.deepEqual(meta.map((k) => k.code), ['K-AND-20', 'K-AND-21'])
+  for (const k of meta) { assert.ok(k.tags!.includes('source:read') && k.tags!.includes('meta_documented'), k.code); assert.match(k.body, /What the post does not state/, k.code) }
+  assert.equal(meta[1].source_url, 'https://engineering.fb.com/2026/10/28/ml-applications/meta-andromeda-next-gen-ads-retrieval-gpu-co-design/')
+  assert.match(meta[1].body, /Meta's own aggregate measurement[\s\S]*not a forecast for any advertiser/)
+  assert.ok(!andromeda.find((k) => k.code === 'K-AND-22')!.tags!.includes('meta_documented'))
+  // The sixteen rules are not duplicated: one item maps each of them, and no new item restates one.
+  const mapping = andromeda.find((k) => k.code === 'K-AND-30')!
+  for (let i = 1; i <= 16; i++) assert.ok(mapping.body.includes(`K-AND-${String(i).padStart(2, '0')}`), `rule ${i} is not mapped`)
+  assert.equal(KNOWLEDGE.filter((k) => /^K-AND-(0[1-9]|1[0-6])$/.test(k.code)).length, 16)
+  // The case study is history, and does not move the funnel onto a platform's form.
+  const quiz = INTELLIGENCE.find((k) => k.code === 'K-INV-30')!
+  assert.equal(quiz.provenance, 'published_case_study')
+  assert.match(quiz.body, /Not a prediction, not a benchmark, not a guarantee/)
+  assert.match(quiz.body, /That decision stands/)
+  // SHIFT Happens is a US example and says so.
+  assert.deepEqual(INTELLIGENCE.find((k) => k.code === 'K-INV-22')!.markets, ['US'])
+  assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-22')!.body, /not evidence about Bulgaria/)
   for (const k of andromeda.filter((x) => x.provenance === 'platform_official')) assert.doesNotMatch(k.body, /Meta (requires|mandates)|must run \d+/i, k.code)
   assert.match(andromeda.find((k) => k.code === 'K-AND-24')!.body, /never said: that Meta publishes a required number of creatives, and that Andromeda guarantees/)
   // What we were asked to hold and do not is said, not invented.
-  assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-29')!.body, /NOT in this library/)
+  assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-28')!.body, /Nothing is asserted here/)
+  assert.match(INTELLIGENCE.find((k) => k.code === 'K-INV-29')!.body, /workbook itself was not found/)
   // Pending reviews are marked as pending.
-  for (const code of ['K-CPL-01', 'K-CPL-02', 'K-CPL-07', 'K-CPL-08']) assert.match(INTELLIGENCE.find((k) => k.code === code)!.body, /PENDING/, code)
+  for (const code of ['K-CPL-01', 'K-CPL-02', 'K-CPL-07', 'K-CPL-08', 'K-CPL-10', 'K-EUR-11']) assert.match(INTELLIGENCE.find((k) => k.code === code)!.body, /PENDING/, code)
+})
+
+test('observed advertising is recorded as observed: eleven records, ids kept, nothing invented, each tied to angles that exist', () => {
+  assert.equal(RESEARCH.length, 11)
+  assert.deepEqual(RESEARCH.map((r) => r.external_ad_id).sort(), ['1080732701546498', '1468314728534227', '1497268142257922', '1556438895976053', '1557186406171510', '1641262803639943', '1677309610770881', '1718946359793760', '2180941922811212', '2244735269608980', '3139750109553452'])
+  assert.deepEqual(Object.fromEntries(['Bulgaria', 'Romania', 'United Kingdom'].map((c) => [c, RESEARCH.filter((r) => r.country === c).length])), { Bulgaria: 7, Romania: 3, 'United Kingdom': 1 })
+  const angles = new Map(INVISALIGN_LIBRARY.angles.map((a) => [a.code, a]))
+  for (const r of RESEARCH) {
+    assert.equal(r.platform, 'meta'); assert.equal(r.observed, '2026-11-25'); assert.equal(r.treatment, 'INV')
+    assert.equal(r.source_url, `https://www.facebook.com/ads/library/?id=${r.external_ad_id}`)
+    assert.match(r.evidence, /User-provided research notes dated 25 November 2026/)
+    assert.match(r.verification, /^Not verified/)
+    assert.match(r.limitations, /not known to be running now/)
+    assert.match(r.limitations, /never attributed to, or proposed for, a client/)
+    // Nothing that was not supplied: no price, no percentage, no instalment figure.
+    assert.doesNotMatch(`${r.angle_note} ${r.offer ?? ''} ${r.notes ?? ''}`, /\d+\s?(лв|€|EUR|BGN|£|GBP|RON|%)/, r.external_ad_id)
+    assert.ok(r.angles.length, r.external_ad_id)
+    for (const code of r.angles) {
+      assert.ok(angles.has(code), `${r.external_ad_id} relates to ${code}`)
+      // The cross-reference runs both ways: the angle lists the advertisement.
+      assert.ok(((angles.get(code)!.data as { research?: string[] }).research ?? []).includes(r.external_ad_id), `${code} does not list ${r.external_ad_id}`)
+    }
+  }
+  // And no angle lists an advertisement that is not on file.
+  const ids = new Set(RESEARCH.map((r) => r.external_ad_id))
+  for (const a of INVISALIGN_LIBRARY.angles) for (const id of (a.data as { research?: string[] }).research ?? []) assert.ok(ids.has(id), `${a.code} lists ${id}`)
+  // The client's own advertisement is a baseline note, not a competitor.
+  const own = RESEARCH.find((r) => r.advertiser === 'Anton Petev Dental Center')!
+  assert.equal(own.kind, 'note'); assert.match(own.notes!, /NOT a competitor/)
+  assert.ok(RESEARCH.filter((r) => r !== own).every((r) => r.kind === 'competitor_ad'))
 })
 
 // ----------------------------------------------------------------- taxonomy
@@ -193,12 +268,12 @@ test('loading the new library onto the release-day library adds what is new and 
     automations: await rows(db, `select * from public.mkt_automations order by code`),
   })
   const before = await snapshot()
-  const untouched = ['mkt_experiments', 'mkt_experiment_variants', 'mkt_campaigns', 'mkt_ads', 'mkt_briefs', 'mkt_assets', 'mkt_opportunities', 'mkt_offers', 'mkt_performance', 'mkt_research', 'mkt_generation_jobs', 'mkt_sync_runs', 'mkt_learnings', 'mkt_notifications', 'mkt_tasks']
+  const untouched = ['mkt_experiments', 'mkt_experiment_variants', 'mkt_campaigns', 'mkt_ads', 'mkt_briefs', 'mkt_assets', 'mkt_opportunities', 'mkt_offers', 'mkt_performance', 'mkt_generation_jobs', 'mkt_imports', 'mkt_reports', 'mkt_sync_runs', 'mkt_learnings', 'mkt_notifications', 'mkt_tasks']
   const countsBefore = Object.fromEntries(await Promise.all(untouched.map(async (t) => [t, await n(db, t)])))
 
   // The update.
   const added = await seedLibrary(me, CONTENT)
-  assert.deepEqual(added, { treatments: 0, playbooks: 0, items: INV_ITEMS.length, angles: 12, concepts: 25, hooks: 50, knowledge: INTELLIGENCE.length, prompts: 0 })
+  assert.deepEqual(added, { treatments: 0, playbooks: 0, items: INV_ITEMS.length, angles: 12, concepts: 25, hooks: 50, knowledge: INTELLIGENCE.length, prompts: 0, research: 11 })
   const enriched = await enrichLibrary(me, CONTENT)
   // Eleven of the twelve existing angles were undescribed (INV-A02 was described by a person and is left); all 36 existing concepts were unclassified.
   assert.deepEqual(enriched, { angles: 11, concepts: 36 })
@@ -219,6 +294,18 @@ test('loading the new library onto the release-day library adds what is new and 
   const held = await one<{ requires: string[] }>(db, `select requires from public.mkt_concepts where code = 'INV-A20-C01'`)
   assert.ok(held.requires.includes('patient_consent'))
 
+  // The observed advertising is on file as unreviewed research: ids kept, running state unknown, no copy, no concept made from it.
+  const research = await rows<{ external_ad_id: string; status: string; active: boolean | null; copy: string | null; headline: string | null; cta: string | null; concept_id: string | null; first_seen: string | null; last_seen: string; source: string; analysis: Record<string, string>; country: string; kind: string }>(db, `select external_ad_id, status, active, copy, headline, cta, concept_id, first_seen, last_seen::text, source, analysis, country, kind from public.mkt_research order by external_ad_id`)
+  assert.equal(research.length, 11)
+  for (const r of research) {
+    assert.deepEqual([r.status, r.active, r.copy, r.headline, r.cta, r.concept_id, r.first_seen, r.last_seen, r.source], ['unreviewed', null, null, null, null, null, null, '2026-11-25', 'import'], r.external_ad_id)
+    assert.match(r.analysis.verification, /^Not verified/)
+    assert.match(r.analysis.related_angles, /^INV-A\d{2}/)
+    assert.ok(!('relevance' in r.analysis) && !('by' in r.analysis), 'no analysis is attributed to anyone')
+  }
+  // A record someone already saved under the same Library id is left as it is and not doubled.
+  await db.query(`update public.mkt_research set notes = 'Edited by a person', status = 'reviewed' where external_ad_id = '1468314728534227'`)
+
   // Nothing was selected, ranked, planned, started or published by the update.
   assert.deepEqual(Object.fromEntries(await Promise.all(untouched.map(async (t) => [t, await n(db, t)]))), countsBefore)
   assert.deepEqual(await rows(db, `select action from public.mkt_activity where action not in ('library.seeded', 'library.enriched', 'library.guards_applied') and created_at > now() - interval '1 minute' and action not like 'client.%' and action not like 'treatment.%' and action not like 'playbook.%'`), [])
@@ -226,9 +313,13 @@ test('loading the new library onto the release-day library adds what is new and 
   assert.equal((await one<{ published_version: number }>(db, `select published_version from public.mkt_playbooks where id = $1`, [inv.id])).published_version, (before.playbooks.find((p) => (p as { id: string }).id === inv.id) as { published_version: number }).published_version)
 
   // A second run adds and changes nothing.
-  assert.deepEqual(await seedLibrary(me, CONTENT), { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0 })
+  assert.deepEqual(await seedLibrary(me, CONTENT), { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0, research: 0 })
   assert.deepEqual(await enrichLibrary(me, CONTENT), { angles: 0, concepts: 0 })
   assert.equal((await one<{ n: number }>(db, `select count(*)::int as n from public.mkt_activity where action = 'library.enriched'`)).n, 1)
+  assert.equal(await n(db, 'mkt_research'), 11)
+  assert.deepEqual(await one(db, `select notes, status from public.mkt_research where external_ad_id = '1468314728534227'`), { notes: 'Edited by a person', status: 'reviewed' })
+  // No client row was written to at any point.
+  assert.deepEqual((await snapshot()).clients, before.clients)
 })
 
 test('the structured columns are agency-only like the tables they sit on, and a concept cannot be its own parent', async () => {
@@ -237,11 +328,70 @@ test('the structured columns are agency-only like the tables they sit on, and a 
   await seedLibrary(as(db, admin), CONTENT)
   // A person with no marketing role and no admin flag reads none of it.
   const outsider = as(db, await user(db))
-  for (const [table, columns] of [['mkt_angles', 'code, data'], ['mkt_concepts', 'code, taxonomy, iteration_of'], ['mkt_knowledge', 'code, provenance']] as const) {
+  for (const [table, columns] of [['mkt_angles', 'code, data'], ['mkt_concepts', 'code, taxonomy, iteration_of'], ['mkt_knowledge', 'code, provenance'], ['mkt_research', 'advertiser, external_ad_id']] as const) {
     const { data } = await outsider.from(table).select(columns)
     assert.deepEqual(data ?? [], [], `${table} is readable by someone who is not marketing staff`)
   }
   const c = await one<{ id: string }>(db, `select id from public.mkt_concepts where code = 'INV-A14-C01'`)
   await assert.rejects(db.query(`update public.mkt_concepts set iteration_of = id where id = $1`, [c.id]), /mkt_concepts_not_own_parent/)
   await assert.rejects(db.query(`update public.mkt_knowledge set provenance = 'made_up' where code = 'K-INV-01'`), /mkt_knowledge_provenance_check/)
+})
+
+// ------------------------------------------------------------------ screens
+// No browser was available where this was written. These render the new panels
+// to markup with the real content and run the list filters' own queries on the
+// real migrations. They show the components and queries work; they are not a
+// substitute for opening the pages.
+test('the angle and concept panels render the library content, and the knowledge filters return the right records', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server')
+  const { createElement } = await import('react')
+  const { AngleDescription, ConceptClassification, FamilyTag } = await import('../components/marketing/classification.tsx')
+  const db = await database()
+  const me = as(db, await user(db, true))
+  await seedLibrary(me, CONTENT)
+
+  const { data: angle } = await me.from('mkt_angles').select('*').eq('code', 'INV-A07').single()
+  const { data: knowledge } = await me.from('mkt_knowledge').select('id, code').in('code', angle.data.sources)
+  const { data: ads } = await me.from('mkt_research').select('id, advertiser, country, external_ad_id').in('external_ad_id', angle.data.research)
+  const html = renderToStaticMarkup(createElement('div', null,
+    createElement(FamilyTag, { angle }),
+    createElement(AngleDescription, { angle, knowledge: new Map(knowledge!.map((k: { code: string; id: string }) => [k.code, k.id])), research: new Map(ads!.map((r: { external_ad_id: string }) => [r.external_ad_id, r])) as never }),
+  ))
+  for (const text of ['Cost and value', 'Patient question', 'What will it cost, what is included', 'Proof required', 'Funnel stages', 'Trademark and compliance', 'K-INV-23', 'K-EUR-04', 'Medical Dent Ortho', 'Banning Dental', '2180941922811212', 'That it was used is not evidence that it works']) {
+    assert.ok(html.includes(text), `the angle panel does not show "${text}"`)
+  }
+  assert.equal((html.match(/href="\/marketing\/intelligence\//g) ?? []).length, angle.data.sources.length, 'every cited source is a link')
+  assert.equal((html.match(/href="\/marketing\/research\//g) ?? []).length, 5, 'every observed advertisement is a link')
+
+  const { data: concept } = await me.from('mkt_concepts').select('*').eq('code', 'INV-A24-C01').single()
+  const { data: primary } = await me.from('mkt_angles').select('*').eq('code', 'INV-A24').single()
+  const panel = renderToStaticMarkup(createElement(ConceptClassification, {
+    concept, primaryAngle: primary, siblings: [], action: async () => {}, back: '/x', canWrite: true,
+    items: { motivation: new Map([['M15', 'Reducing uncertainty about the first consultation']]), objection: new Map([['O24', 'Doubt about online self-assessments']]) },
+  }))
+  for (const text of ['Concept family', 'Clarity: options, process and questions', 'Audience motivation', 'Objection', 'Message', 'Offer', 'Proof mechanism', 'Storytelling approach', 'Visual treatment', 'Format', 'Funnel stages', 'Call to action', 'Iteration of', 'A few questions prepare the first conversation.', 'not a Meta specification']) {
+    assert.ok(panel.includes(text), `the classification panel does not show "${text}"`)
+  }
+  assert.match(panel, /<option value="self_assessment" selected="">/)
+
+  // The list's filters, as the page builds them.
+  const codes = async (q: PromiseLike<{ data: { code: string }[] | null }>) => ((await q).data ?? []).map((k) => k.code).sort()
+  const select = () => me.from('mkt_knowledge').select('code')
+  assert.deepEqual(await codes(select().eq('provenance', 'platform_official')), ['K-AND-20', 'K-AND-21'])
+  assert.deepEqual(await codes(select().eq('provenance', 'published_case_study')), ['K-INV-30'])
+  assert.deepEqual(await codes(select().eq('provenance', 'hypothesis')), ['K-AND-29'])
+  // The tag and market filters are array containment; the test client has no such operator, so they run as the SQL PostgREST produces.
+  const having = async (column: 'tags' | 'markets', value: string) => (await rows<{ code: string }>(db, `select code from public.mkt_knowledge where ${column} @> array[$1]::text[] order by code`, [value])).map((k) => k.code)
+  assert.equal((await having('tags', 'invisalign_eu')).length, 11)
+  assert.deepEqual(await having('tags', 'source:supplied'), ['K-CPL-10', 'K-INV-22', 'K-INV-26', 'K-INV-27'])
+  assert.deepEqual(await having('tags', 'source:read'), ['K-AND-20', 'K-AND-21', 'K-EUR-01', 'K-EUR-02', 'K-EUR-03', 'K-EUR-04', 'K-EUR-05', 'K-EUR-06', 'K-EUR-07', 'K-EUR-08', 'K-EUR-09', 'K-EUR-10', 'K-EUR-11', 'K-INV-20', 'K-INV-23', 'K-INV-24', 'K-INV-25', 'K-INV-30'])
+  assert.ok((await having('tags', 'angle:inv-a24')).includes('K-INV-30'))
+  assert.deepEqual(await having('markets', 'US'), ['K-INV-22'])
+  assert.deepEqual(await codes(select().eq('category', 'campaign_research').eq('provenance', 'official_corporate')), ['K-INV-21', 'K-INV-22', 'K-INV-26', 'K-INV-27'])
+  // Official, observed and hypothetical never share a provenance.
+  const official = new Set(await codes(select().in('provenance', ['official_brand', 'official_corporate', 'platform_official'])))
+  for (const code of await codes(select().in('provenance', ['clearadvance_interpretation', 'hypothesis', 'external_practitioner', 'third_party_archive']))) assert.ok(!official.has(code), code)
+  // Research: by market, as the research page filters.
+  const { data: bg } = await me.from('mkt_research').select('external_ad_id').eq('country', 'Bulgaria')
+  assert.equal(bg!.length, 7)
 })

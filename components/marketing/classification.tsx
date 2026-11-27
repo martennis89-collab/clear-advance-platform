@@ -32,7 +32,7 @@ export function FamilyTag({ angle }: { angle: Pick<Angle, 'data'> }) {
 }
 
 /** The structured description of an angle. Renders nothing for an angle nobody has described. */
-export function AngleDescription({ angle, knowledge }: { angle: Pick<Angle, 'data'>; knowledge: Map<string, string> }) {
+export function AngleDescription({ angle, knowledge, research }: { angle: Pick<Angle, 'data'>; knowledge: Map<string, string>; research?: Map<string, { id: string; advertiser: string | null; country: string | null }> }) {
   const d = (angle.data ?? {}) as AngleData
   if (!Object.keys(d).length) return null
   const mechanism = d.mechanism === 'both' ? 'Emotional and rational' : d.mechanism === 'emotional' ? 'Emotional' : d.mechanism === 'rational' ? 'Rational' : null
@@ -58,6 +58,19 @@ export function AngleDescription({ angle, knowledge }: { angle: Pick<Angle, 'dat
               ? <Link key={code} href={`/marketing/intelligence/${knowledge.get(code)}`} className={LINK}><span className={CODE}>{code}</span></Link>
               : <span key={code} className={CODE} title="Not in the knowledge library yet">{code}</span>)}
           </span>
+        ) : null}
+      </Row>
+      <Row name="Observed advertising">
+        {d.research?.some((id) => research?.has(id)) ? (
+          <>
+            <span className="flex flex-col gap-0.5">
+              {d.research.filter((id) => research?.has(id)).map((id) => {
+                const r = research!.get(id)!
+                return <Link key={id} href={`/marketing/research/${r.id}`} className={LINK}>{r.advertiser ?? 'Advertiser not recorded'}{r.country ? ` · ${r.country}` : ''} <span className={CODE}>{id}</span></Link>
+              })}
+            </span>
+            <span className={`block text-xs ${MUTED}`}>Advertisers seen using a similar angle. That it was used is not evidence that it works, and it is not a reason to prefer it.</span>
+          </>
         ) : null}
       </Row>
       <Row name="Related records">{d.related?.length ? <span className="flex flex-wrap gap-x-3 gap-y-1">{d.related.map((code) => <span key={code} className={CODE}>{code}</span>)}</span> : null}</Row>

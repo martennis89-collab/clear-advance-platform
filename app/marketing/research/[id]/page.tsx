@@ -99,6 +99,17 @@ export default async function ResearchRecordPage({ params, searchParams }: { par
       <Notice error={q.error} ok={q.ok} />
       <Caveat>{research.limitations || 'How long an advertisement has run says nothing about whether it is profitable.'} We see neither the advertiser&apos;s spend nor its results; this record is not a &ldquo;proven winner&rdquo;.</Caveat>
 
+      {analysis.evidence_source || analysis.verification || analysis.related_angles ? (
+        <Panel title="Where this record comes from" note="Recorded when the record was loaded. Observation is not endorsement.">
+          <dl className={`${GRID2} p-4`}>
+            <Fact label="Evidence source">{analysis.evidence_source}</Fact>
+            <Fact label="Verification status">{analysis.verification}</Fact>
+            <Fact label="Observed on">{analysis.observed_on}</Fact>
+            <Fact label="Related master angles">{analysis.related_angles ? `${analysis.related_angles}. A cross-reference for browsing: it does not say the angle works, and it selects nothing.` : null}</Fact>
+          </dl>
+        </Panel>
+      ) : null}
+
       <Panel title="What was seen">
         <dl className={GRID4}>
           <Fact label="Advertiser">{research.advertiser}</Fact>

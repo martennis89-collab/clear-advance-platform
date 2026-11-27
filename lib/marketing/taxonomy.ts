@@ -128,6 +128,8 @@ export type AngleData = {
   landing?: string
   /** Knowledge item codes this angle draws on. */
   sources?: string[]
+  /** Meta Ad Library ids of observed advertisements that used this angle. Observation, not endorsement. */
+  research?: string[]
   /** Trademark and compliance limits specific to the angle. */
   compliance?: string
   /** Codes of angles or concepts that overlap, so that nobody builds the same thing twice. */

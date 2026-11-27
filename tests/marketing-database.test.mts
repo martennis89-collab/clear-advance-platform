@@ -58,8 +58,8 @@ test('seeding loads the whole library, adds nothing the second time, and never o
   const admin = as(db, await user(db, true))
   const content = seedContent('SEED')
 
-  assert.deepEqual(await seedLibrary(admin, content), { treatments: 1, playbooks: 1, items: 3, angles: 3, concepts: 4, hooks: 4, knowledge: 2, prompts: 1 })
-  assert.deepEqual(await seedLibrary(admin, content), { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0 })
+  assert.deepEqual(await seedLibrary(admin, content), { treatments: 1, playbooks: 1, items: 3, angles: 3, concepts: 4, hooks: 4, knowledge: 2, prompts: 1, research: 0 })
+  assert.deepEqual(await seedLibrary(admin, content), { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0, research: 0 })
 
   const playbook = await one<{ id: string; status: string; published_version: number; maturity: string }>(db, `select p.* from public.mkt_playbooks p join public.mkt_treatments t on t.id = p.treatment_id where t.code = 'SEED'`)
   // Loaded, not published: publishing is a person's decision.
@@ -100,7 +100,7 @@ test('seeding loads the whole library, adds nothing the second time, and never o
   // The library grows by one angle with one concept: exactly that is added.
   const grown = seedContent('SEED')
   grown.playbooks[0].angles.push({ code: 'SEED-A04', title: 'New angle', motivation: 'm', description: 'd', awareness: [1], concepts: [{ code: 'SEED-A04-C01', title: 'New concept', idea: 'i', visual: 'v', formats: ['carousel'], hooks: [{ text: 'Нов хук' }] }] })
-  assert.deepEqual(await seedLibrary(admin, grown), { treatments: 0, playbooks: 0, items: 0, angles: 1, concepts: 1, hooks: 1, knowledge: 0, prompts: 0 })
+  assert.deepEqual(await seedLibrary(admin, grown), { treatments: 0, playbooks: 0, items: 0, angles: 1, concepts: 1, hooks: 1, knowledge: 0, prompts: 0, research: 0 })
   assert.deepEqual(await rows(db, `select 'a' k, title v from public.mkt_angles where code = 'SEED-A01' union all select 'c', idea from public.mkt_concepts where code = 'SEED-A01-C01'
     union all select 'h', text from public.mkt_hooks where text = 'EDITED HOOK' union all select 'k', body from public.mkt_knowledge where code = 'K-SEED-1'
     union all select 'p', title from public.mkt_playbooks where id = $1 union all select 'i', title from public.mkt_playbook_items where playbook_id = $1 and code = 'P1'

@@ -15,6 +15,12 @@ import { staffNames } from '../people'
 
 export const dynamic = 'force-dynamic'
 
+const SOURCE_CHECK: Record<string, string> = {
+  'source:read': 'The source page was opened and this item was written from it. Not yet checked by a person.',
+  'source:supplied': 'The source and what it says were supplied; the page was not opened for this library.',
+  'source:search_only': 'Found by search with a summary; the page was not opened.',
+}
+
 const FIELD_LABELS: [string, string][] = [
   ['title', 'Title'], ['body', 'Body'], ['category', 'Category'], ['evidence_class', 'Evidence class'], ['confidence', 'Confidence'], ['tags', 'Tags'],
   ['source', 'Source'], ['source_url', 'Source link'], ['treatments', 'Treatments'], ['markets', 'Markets'], ['related', 'Related items'],
@@ -55,6 +61,8 @@ export default async function KnowledgeItem({ params, searchParams }: { params: 
   const compared = Number.isInteger(compare) && compare >= 1 && compare < item.version ? fieldsAt(compare) : null
   const base = `/marketing/intelligence/${id}`
   const archived = item.status === 'archived'
+  // Tags of the form angle:inv-a07 name the playbook angles an item bears on.
+  const angleTags = item.tags.filter((t) => /^angle:[a-z0-9]{2,6}-a\d{2}$/.test(t)).map((t) => t.slice(6).toUpperCase())
   const missingRelated = item.related.filter((code) => !related.some((r) => r.code === code))
 
   return (
@@ -106,6 +114,10 @@ export default async function KnowledgeItem({ params, searchParams }: { params: 
             <Fact label="Confidence">{humanise(item.confidence)}</Fact>
             <Fact label="Tags">{item.tags.join(', ')}</Fact>
             <Fact label="Where it comes from">{item.provenance ? PROVENANCE[item.provenance as keyof typeof PROVENANCE] ?? item.provenance : null}</Fact>
+            <Fact label="How far the source was checked">{SOURCE_CHECK[item.tags.find((t) => t in SOURCE_CHECK) ?? ''] ?? null}</Fact>
+            <Fact label="Angles it bears on">
+              {angleTags.length ? <span className="flex flex-wrap gap-x-3 gap-y-1">{angleTags.map((a) => <Link key={a} href={`/marketing/playbooks/${a.split('-')[0]}?tab=angles#${a}`} className={LINK}>{a}</Link>)}</span> : null}
+            </Fact>
             <Fact label="Source">{item.source}</Fact>
             <Fact label="Source link">{item.source_url ? <a href={item.source_url} target="_blank" rel="noreferrer noopener" className={`${LINK} break-all`}>{item.source_url}</a> : null}</Fact>
             <Fact label="Treatments">

@@ -106,12 +106,24 @@ export interface SeedKnowledge {
   related?: string[]
 }
 export interface SeedPrompt { code: string; title: string; purpose: string; body: string }
+/** One observed advertisement or note, recognised by platform and external id. */
+export interface SeedResearch {
+  external_ad_id: string; platform: string; advertiser: string; country: string; treatment: string
+  kind: 'competitor_ad' | 'website' | 'review_insight' | 'note'
+  /** The day it was observed. Stored as last seen; when it first ran is not known and is left empty. */
+  observed: string
+  source_url?: string; angle_note: string; offer: string | null; notes?: string
+  /** Master angle codes it relates to. A cross-reference, not an endorsement. */
+  angles: string[]
+  evidence: string; verification: string; limitations: string
+}
 export interface SeedContent {
   playbooks: SeedPlaybook[]
   knowledge: SeedKnowledge[]
   prompts: SeedPrompt[]
   treatments?: SeedPlaybook['treatment'][]
   weeklyRhythm?: Settings['weekly_rhythm']
+  research?: SeedResearch[]
 }
 
 /**
@@ -121,7 +133,7 @@ export interface SeedContent {
  * deploy.
  */
 export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<string, number>> {
-  const added = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0 }
+  const added = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0, research: 0 }
   // The structured columns arrive with migration 0040. Without it the library that was
   // there before still loads; nothing that needs the new columns is written half-way.
   const structured = await hasLibraryStructure(db)
@@ -214,6 +226,23 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
   if (newPrompts.length) {
     await must(db.from('mkt_prompts').insert(newPrompts.map((p) => ({ code: p.code, title: p.title, purpose: p.purpose, body: p.body, status: 'draft' }))), 'prompts')
     added.prompts = newPrompts.length
+  }
+
+  // Observed advertising, recognised by platform and Library id: a record that is on file -
+  // loaded before, saved by hand or imported from the workbook - is left exactly as it is.
+  if (content.research?.length) {
+    const onFile = new Set((await list<{ platform: string | null; external_ad_id: string | null }>(db.from('mkt_research').select('platform, external_ad_id').in('external_ad_id', content.research.map((r) => r.external_ad_id)), 'research')).map((r) => `${r.platform ?? ''}|${r.external_ad_id}`))
+    const fresh = content.research.filter((r) => !onFile.has(`${r.platform}|${r.external_ad_id}`))
+    if (fresh.length) {
+      await must(db.from('mkt_research').insert(fresh.map((r) => ({
+        kind: r.kind, advertiser: r.advertiser, country: r.country, treatment_id: treatments.get(r.treatment)?.id ?? null, platform: r.platform,
+        source_url: r.source_url ?? null, external_ad_id: r.external_ad_id, last_seen: r.observed, active: null,
+        angle_note: r.angle_note, offer: r.offer, notes: r.notes ?? null, limitations: r.limitations, status: 'unreviewed', source: 'import',
+        // Provenance keys, kept apart from the analysis a person writes on the record's page (which carries them over untouched).
+        analysis: { related_angles: r.angles.join(', '), evidence_source: r.evidence, verification: r.verification, observed_on: r.observed },
+      }))), 'research')
+      added.research = fresh.length
+    }
   }
 
   if (content.weeklyRhythm?.length) {

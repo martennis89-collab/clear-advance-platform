@@ -82,7 +82,7 @@ export default async function PlaybookPage({ params, searchParams }: { params: P
       <StrategyAnchor fallback={tab !== 'angles' ? `${base}?tab=angles` : !showArchived ? `${base}?tab=angles&archived=1` : undefined} />
 
       {tab === 'overview' ? <Overview base={base} pb={pb} master={master} can={can} /> : null}
-      {tab === 'angles' ? <Angles base={base} treatment={treatment} pb={pb} can={can} showArchived={showArchived} clients={await clientCodes(db, pb.concepts)} family={q.family ?? ''} knowledgeIds={await knowledgeIds(db, pb.angles)} /> : null}
+      {tab === 'angles' ? <Angles base={base} treatment={treatment} pb={pb} can={can} showArchived={showArchived} clients={await clientCodes(db, pb.concepts)} family={q.family ?? ''} knowledgeIds={await knowledgeIds(db, pb.angles)} research={await observedAds(db, pb.angles)} /> : null}
       {tab === 'audience' ? <Audience base={base} pb={pb} can={can} showArchived={showArchived} /> : null}
       {tab === 'versions' ? <Versions base={base} pb={pb} master={master} can={can} db={db} /> : null}
     </>
@@ -97,6 +97,14 @@ async function knowledgeIds(db: DbClient, angles: Angle[]): Promise<Map<string, 
   const codes = [...new Set(angles.flatMap((a) => ((a.data ?? {}) as AngleData).sources ?? []))]
   if (!codes.length) return new Map()
   return new Map((await list<{ id: string; code: string }>(db.from('mkt_knowledge').select('id, code').in('code', codes), 'knowledge')).map((k) => [k.code, k.id]))
+}
+
+/** The research records the angles cross-reference, by Library id. */
+async function observedAds(db: DbClient, angles: Angle[]): Promise<Map<string, { id: string; advertiser: string | null; country: string | null }>> {
+  const ids = [...new Set(angles.flatMap((a) => ((a.data ?? {}) as AngleData).research ?? []))]
+  if (!ids.length) return new Map()
+  const rows = await list<{ id: string; advertiser: string | null; country: string | null; external_ad_id: string }>(db.from('mkt_research').select('id, advertiser, country, external_ad_id').in('external_ad_id', ids).neq('status', 'archived'), 'research')
+  return new Map(rows.map((r) => [r.external_ad_id, r]))
 }
 
 async function clientCodes(db: DbClient, concepts: Concept[]): Promise<Map<string, string>> {
@@ -234,7 +242,7 @@ function HookLine({ concept, hook, own }: { concept: Concept; hook: Hook; own: b
   )
 }
 
-function Angles({ base, treatment, pb, can, showArchived, clients, family, knowledgeIds }: { base: string; treatment: Treatment; pb: Loaded; can: Can; showArchived: boolean; clients: Map<string, string>; family: string; knowledgeIds: Map<string, string> }) {
+function Angles({ base, treatment, pb, can, showArchived, clients, family, knowledgeIds, research }: { base: string; treatment: Treatment; pb: Loaded; can: Can; showArchived: boolean; clients: Map<string, string>; family: string; knowledgeIds: Map<string, string>; research: Map<string, { id: string; advertiser: string | null; country: string | null }> }) {
   const familyOf = (a: Angle) => ((a.data ?? {}) as AngleData).family ?? ''
   const families = Object.keys(ANGLE_FAMILIES).filter((f) => pb.angles.some((a) => familyOf(a) === f))
   const chosen = families.includes(family) ? family : ''
@@ -291,7 +299,7 @@ function Angles({ base, treatment, pb, can, showArchived, clients, family, knowl
                 <Fact label="Restrictions">{angle.restrictions}</Fact>
                 <Fact label="Awareness">{awarenessText(angle.awareness)}</Fact>
                 <Fact label="Requires verified with the clinic">{requiresText(angle.requires)}</Fact>
-                <AngleDescription angle={angle} knowledge={knowledgeIds} />
+                <AngleDescription angle={angle} knowledge={knowledgeIds} research={research} />
               </dl>
 
               {can('write') ? (

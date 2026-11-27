@@ -10,6 +10,7 @@ import { B2B } from './b2b.ts'
 import { INVISALIGN } from './invisalign.ts'
 import { ANGLE_DATA, CONCEPT_TAXONOMY, INV_ANGLES, INV_ITEMS } from './invisalign-library.ts'
 import { INTELLIGENCE } from './intelligence.ts'
+import { RESEARCH } from './research.ts'
 import { KNOWLEDGE } from './knowledge.ts'
 import { PROMPTS } from './prompts.ts'
 import { STARTERS } from './starters.ts'
@@ -39,6 +40,8 @@ export const CONTENT: SeedContent = {
   // implies (the title „ортодонт“, the Invisalign name, a scanner, financing).
   playbooks: [INVISALIGN_LIBRARY, ...STARTERS, B2B].map(withTerminology),
   knowledge: [...KNOWLEDGE, ...INTELLIGENCE],
+  // Observed competitor advertising (25 November 2026). Research records, never approved or selected by being loaded.
+  research: RESEARCH,
   prompts: PROMPTS,
   // Treatments a clinic may offer that have no playbook yet. They exist so a
   // client's treatment can be recorded honestly as "no playbook".
@@ -63,4 +66,4 @@ export const CONTENT: SeedContent = {
   ],
 }
 
-export { B2B, INTELLIGENCE, INVISALIGN, KNOWLEDGE, PROMPTS, STARTERS }
+export { B2B, INTELLIGENCE, INVISALIGN, KNOWLEDGE, PROMPTS, RESEARCH, STARTERS }
