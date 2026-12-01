@@ -75,6 +75,8 @@ export interface SeedConcept {
   /** Other angles this concept also serves, by code. */
   also_angles?: string[]
   hooks: SeedHook[]
+  /** Creative-diversity classification (lib/marketing/taxonomy.ts). */
+  taxonomy?: Record<string, unknown>
 }
 export interface SeedAngle {
   code: string; title: string; motivation: string; description: string; example_hook?: string; restrictions?: string
@@ -82,6 +84,8 @@ export interface SeedAngle {
   /** True for angles the agency itself defined; starter angles are held for review. */
   reviewed?: boolean
   concepts: SeedConcept[]
+  /** Structured description of the angle (AngleData in taxonomy.ts). */
+  data?: Record<string, unknown>
 }
 export interface SeedItem { kind: PlaybookItem['kind']; code: string; title: string; body?: string; data?: Record<string, unknown>; reviewed?: boolean }
 export interface SeedPlaybook {
@@ -97,14 +101,35 @@ export interface SeedKnowledge {
   evidence_class: string; confidence?: 'low' | 'medium' | 'high'; treatments?: string[]; markets?: string[]
   /** Only what the agency itself stated as its method is loaded as approved. */
   approved?: boolean
+  /** Where it comes from; a key of PROVENANCE in taxonomy.ts. */
+  provenance?: string
+  related?: string[]
 }
 export interface SeedPrompt { code: string; title: string; purpose: string; body: string }
+/** One observed advertisement or note, recognised by platform and external id. */
+export interface SeedResearch {
+  external_ad_id: string; platform: string; advertiser: string; country: string; treatment: string
+  kind: 'competitor_ad' | 'website' | 'review_insight' | 'note'
+  /** The day it was observed: stored as last seen. */
+  observed: string
+  /** The day the advertisement started, where the source records it: stored as first seen. */
+  started?: string
+  source_url?: string; angle_note: string; offer: string | null; cta?: string; notes?: string
+  /** A key of FORMATS, only where the source makes the format certain. */
+  format?: string
+  /** What the creative was, in words. Never an image. */
+  visual_note?: string
+  /** Master angle codes it relates to. A cross-reference, not an endorsement. */
+  angles: string[]
+  evidence: string; verification: string; limitations: string
+}
 export interface SeedContent {
   playbooks: SeedPlaybook[]
   knowledge: SeedKnowledge[]
   prompts: SeedPrompt[]
   treatments?: SeedPlaybook['treatment'][]
   weeklyRhythm?: Settings['weekly_rhythm']
+  research?: SeedResearch[]
 }
 
 /**
@@ -114,7 +139,13 @@ export interface SeedContent {
  * deploy.
  */
 export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<string, number>> {
-  const added = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0 }
+  const added: Record<string, number> = { treatments: 0, playbooks: 0, items: 0, angles: 0, concepts: 0, hooks: 0, knowledge: 0, prompts: 0, research: 0 }
+  // The structured columns arrive with migration 0040. Without it the library that was
+  // there before still loads; nothing that needs the new columns is written half-way.
+  const structured = await hasLibraryStructure(db)
+  if (!structured && usesLibraryStructure(content)) {
+    throw new MarketingError('This version of the library needs database migration 0040 (library structure), which has not been applied yet. Nothing was changed.')
+  }
 
   const treatments = new Map((await list<Treatment>(db.from('mkt_treatments').select('*'), 'treatments')).map((t) => [t.code, t]))
   for (const t of [...(content.treatments ?? []), ...content.playbooks.map((p) => p.treatment)]) {
@@ -149,6 +180,7 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
         playbook_id: playbook.id, code: a.code, short_code: shortOf(a.code), title: a.title, motivation: a.motivation, description: a.description,
         example_hook: a.example_hook ?? null, restrictions: a.restrictions ?? null, awareness: a.awareness, requires: a.requires ?? [],
         priority: a.priority ?? (n + 1) * 10, review_state: a.reviewed ? 'reviewed' : 'needs_review',
+        ...(structured && a.data ? { data: a.data } : {}),
       }).select().single(), 'angle')
       angles.set(a.code, row as unknown as Angle)
       added.angles++
@@ -164,6 +196,7 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
           hypothesis: c.hypothesis ?? null, landing: c.landing ?? null, production: c.production ?? null,
           personas: c.personas ?? [], motivations: c.motivations ?? [], objections: c.objections ?? [],
           awareness: c.awareness ?? a.awareness, requires: [...new Set([...(a.requires ?? []), ...(c.requires ?? [])])], origin: 'starter',
+          ...(structured && c.taxonomy ? { taxonomy: c.taxonomy } : {}),
         }).select().single(), 'concept')) as unknown as Concept
         const links = [{ concept_id: row.id, angle_id: angles.get(a.code)!.id, is_primary: true }]
         for (const other of c.also_angles ?? []) {
@@ -189,6 +222,7 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
       code: k.code, title: k.title, body: k.body, category: k.category, tags: k.tags ?? [], source: k.source ?? null, source_url: k.source_url ?? null,
       evidence_class: k.evidence_class, confidence: k.confidence ?? 'medium', treatments: k.treatments ?? [], markets: k.markets ?? [],
       status: k.approved ? 'approved' : 'draft',
+      ...(structured ? { provenance: k.provenance ?? null, related: k.related ?? [] } : {}),
     }))), 'knowledge')
     added.knowledge = newKnowledge.length
   }
@@ -200,6 +234,40 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
     added.prompts = newPrompts.length
   }
 
+  // Observed advertising, recognised by platform and Library id. A record that is not on file is added.
+  // One that is - loaded before, saved by hand or imported from the workbook - keeps everything it holds:
+  // only fields that are still EMPTY on a record nobody has touched (loaded by this seeder, still
+  // unreviewed) are filled, so a later, fuller transcription completes a record and never replaces one.
+  if (content.research?.length) {
+    const columns = (r: SeedResearch) => ({
+      first_seen: r.started ?? null, cta: r.cta ?? null, offer: r.offer, format: r.format ?? null, visual_note: r.visual_note ?? null, notes: r.notes ?? null, angle_note: r.angle_note,
+    })
+    const provenance = (r: SeedResearch) => ({ related_angles: r.angles.join(', '), evidence_source: r.evidence, verification: r.verification, observed_on: r.observed })
+    type OnFile = { id: string; platform: string | null; external_ad_id: string | null; status: string; source: string; analysis: Record<string, string> | null } & Record<string, unknown>
+    const onFile = new Map((await list<OnFile>(db.from('mkt_research').select('*').in('external_ad_id', content.research.map((r) => r.external_ad_id)), 'research')).map((r) => [`${r.platform ?? ''}|${r.external_ad_id}`, r]))
+    const fresh = content.research.filter((r) => !onFile.has(`${r.platform}|${r.external_ad_id}`))
+    if (fresh.length) {
+      await must(db.from('mkt_research').insert(fresh.map((r) => ({
+        kind: r.kind, advertiser: r.advertiser, country: r.country, treatment_id: treatments.get(r.treatment)?.id ?? null, platform: r.platform,
+        source_url: r.source_url ?? null, external_ad_id: r.external_ad_id, last_seen: r.observed, active: null,
+        ...columns(r), limitations: r.limitations, status: 'unreviewed', source: 'import',
+        // Provenance keys, kept apart from the analysis a person writes on the record's page (which carries them over untouched).
+        analysis: provenance(r),
+      }))), 'research')
+      added.research = fresh.length
+    }
+    for (const r of content.research) {
+      const row = onFile.get(`${r.platform}|${r.external_ad_id}`)
+      // A person's record, or one a person has reviewed or analysed, is theirs.
+      if (!row || row.source !== 'import' || row.status !== 'unreviewed' || row.analysis?.by) continue
+      const fill = Object.fromEntries(Object.entries(columns(r)).filter(([key, value]) => value !== null && (row[key] === null || row[key] === '')))
+      const marks = Object.fromEntries(Object.entries(provenance(r)).filter(([key]) => !row.analysis?.[key]))
+      if (!Object.keys(fill).length && !Object.keys(marks).length) continue
+      await must(db.from('mkt_research').update({ ...fill, ...(Object.keys(marks).length ? { analysis: { ...(row.analysis ?? {}), ...marks } } : {}) }).eq('id', row.id).select('id'), 'research')
+      added.research_completed = (added.research_completed ?? 0) + 1
+    }
+  }
+
   if (content.weeklyRhythm?.length) {
     const settings = await getSettings(db)
     if (!settings.weekly_rhythm?.length) await must(db.from('mkt_settings').update({ weekly_rhythm: content.weeklyRhythm }).eq('id', true).select(), 'rhythm')
@@ -207,6 +275,58 @@ export async function seedLibrary(db: Db, content: SeedContent): Promise<Record<
 
   await log(db, 'library.seeded', {}, added)
   return added
+}
+
+/** Whether migration 0040 is applied: the columns the structured library is written to. */
+export async function hasLibraryStructure(db: Db): Promise<boolean> {
+  const [a, c, k] = await Promise.all([
+    db.from('mkt_angles').select('data').limit(1),
+    db.from('mkt_concepts').select('taxonomy, iteration_of').limit(1),
+    db.from('mkt_knowledge').select('provenance').limit(1),
+  ])
+  return !a.error && !c.error && !k.error
+}
+
+const usesLibraryStructure = (content: SeedContent) =>
+  content.knowledge.some((k) => k.provenance) || content.playbooks.some((pb) => pb.angles.some((a) => a.data || a.concepts.some((c) => c.taxonomy)))
+
+/**
+ * Attach the structured description to library rows that were loaded before it
+ * existed: an angle's `data`, a concept's `taxonomy`.
+ *
+ * `seedLibrary` never touches an existing row, so the twelve Invisalign angles
+ * and their concepts, loaded on release day, would otherwise stay undescribed.
+ * This fills a field ONLY where it is still empty ({}), matched by code. It
+ * never replaces a description someone wrote or edited, never touches copy,
+ * review state, requirements or order, and changes nothing on a second run.
+ * Client-made concepts are not master rows and are left alone.
+ */
+export async function enrichLibrary(db: Db, content: SeedContent): Promise<{ angles: number; concepts: number }> {
+  const changed = { angles: 0, concepts: 0 }
+  if (!(await hasLibraryStructure(db))) return changed
+  const empty = (v: unknown) => !v || (typeof v === 'object' && Object.keys(v as object).length === 0)
+  const wantAngles = new Map<string, Record<string, unknown>>()
+  const wantConcepts = new Map<string, Record<string, unknown>>()
+  for (const pb of content.playbooks) for (const a of pb.angles) {
+    if (a.data) wantAngles.set(a.code, a.data)
+    for (const c of a.concepts) if (c.taxonomy) wantConcepts.set(c.code, c.taxonomy)
+  }
+  if (wantAngles.size) {
+    const rows = await list<{ id: string; code: string; data: unknown }>(db.from('mkt_angles').select('id, code, data').in('code', [...wantAngles.keys()]), 'angles')
+    for (const row of rows.filter((r) => empty(r.data))) {
+      await must(db.from('mkt_angles').update({ data: wantAngles.get(row.code)! }).eq('id', row.id).select('id'), 'angle')
+      changed.angles++
+    }
+  }
+  if (wantConcepts.size) {
+    const rows = await list<{ id: string; code: string; taxonomy: unknown }>(db.from('mkt_concepts').select('id, code, taxonomy').in('code', [...wantConcepts.keys()]).is('client_id', null), 'concepts')
+    for (const row of rows.filter((r) => empty(r.taxonomy))) {
+      await must(db.from('mkt_concepts').update({ taxonomy: wantConcepts.get(row.code)! }).eq('id', row.id).select('id'), 'concept')
+      changed.concepts++
+    }
+  }
+  if (changed.angles + changed.concepts) await log(db, 'library.enriched', {}, changed)
+  return changed
 }
 
 /**

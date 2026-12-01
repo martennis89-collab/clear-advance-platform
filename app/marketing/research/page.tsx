@@ -38,7 +38,8 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
   if (platform) query = query.eq('platform', platform)
   if (kind) query = query.eq('kind', kind)
   query = status ? query.eq('status', status) : query.neq('status', 'archived')
-  if (term) query = query.or(`advertiser.ilike.%${term}%,headline.ilike.%${term}%,copy.ilike.%${term}%,notes.ilike.%${term}%`)
+  // Advertiser, wording, the angle and offer as recorded, the call to action, the Library id, and where the record came from.
+  if (term) query = query.or(`advertiser.ilike.%${term}%,headline.ilike.%${term}%,copy.ilike.%${term}%,notes.ilike.%${term}%,angle_note.ilike.%${term}%,offer.ilike.%${term}%,cta.ilike.%${term}%,external_ad_id.ilike.%${term}%,analysis->>related_angles.ilike.%${term}%,analysis->>evidence_source.ilike.%${term}%`)
 
   const [found, imports] = await Promise.all([
     list<Research>(query, 'research'),
@@ -116,7 +117,7 @@ export default async function ResearchPage({ searchParams }: { searchParams: Pro
       <form method="get" className="grid grid-cols-2 gap-2 rounded border border-[var(--color-line)] bg-[var(--color-panel)] p-3 sm:grid-cols-3 lg:grid-cols-7">
         <label className="col-span-2 flex flex-col gap-1 text-xs text-[var(--color-muted)] sm:col-span-3 lg:col-span-2">
           Search
-          <input name="q" defaultValue={term} placeholder="Advertiser, headline, copy or notes" className={INPUT} />
+          <input name="q" defaultValue={term} placeholder="Advertiser, angle, offer, Library id, source…" className={INPUT} />
         </label>
         <label className="flex flex-col gap-1 text-xs text-[var(--color-muted)]">
           Country

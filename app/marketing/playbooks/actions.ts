@@ -2,8 +2,9 @@
 
 import { CONTENT } from '@/lib/marketing/content'
 import { integers, many, nullable, run, text } from '@/lib/marketing/actions'
-import { MarketingError, applyContentGuards, list, log, must, nextShort, publishPlaybook, seedLibrary, type Db } from '@/lib/marketing/service'
+import { MarketingError, applyContentGuards, enrichLibrary, list, log, must, nextShort, publishPlaybook, seedLibrary, type Db } from '@/lib/marketing/service'
 import { FORMATS, type Angle, type Concept, type ConceptAngle, type Hook, type Playbook, type PlaybookItem, type Treatment } from '@/lib/marketing/types'
+import { CTA_TYPES, FUNNEL_STAGES, OFFER_TYPES, PROOF_TYPES, STORY_TYPES, VISUAL_TREATMENTS } from '@/lib/marketing/taxonomy'
 
 /**
  * The master library: treatments, their playbooks, and the angles, concepts
@@ -47,7 +48,10 @@ export async function loadLibrary() {
     // Restrictions only ever added, never lifted, and no copy touched: see applyContentGuards.
     const guarded = await applyContentGuards(db, CONTENT)
     const parts = Object.entries(added).filter(([, n]) => n > 0).map(([what, n]) => `${n} ${what}`)
-    const guards = guarded.angles + guarded.concepts ? ` Added required verified facts to ${guarded.angles} existing angle(s) and ${guarded.concepts} concept(s).` : ''
+    // The structured description of rows that were loaded before it existed; only ever into an empty field.
+    const enriched = await enrichLibrary(db, CONTENT)
+    const guards = (guarded.angles + guarded.concepts ? ` Added required verified facts to ${guarded.angles} existing angle(s) and ${guarded.concepts} concept(s).` : '')
+      + (enriched.angles + enriched.concepts ? ` Attached the structured description to ${enriched.angles} existing angle(s) and the classification to ${enriched.concepts} concept(s); no wording was changed.` : '')
     return { ok: parts.length ? `Added ${parts.join(', ')}. Nothing that was already there was changed.${guards}` : `The library is up to date: nothing was missing, and no copy was changed.${guards}` }
   })
 }
@@ -203,6 +207,38 @@ export async function saveConcept(form: FormData) {
     }).eq('id', concept.id).select(), 'concept')
     await log(db, 'concept.edited', { type: 'concept', id: concept.id }, { code: concept.code })
     return { ok: 'Concept saved.' }
+  })
+}
+
+/**
+ * The creative-diversity classification of a concept, and the concept it
+ * reworks if it is an iteration. Values outside the vocabularies are dropped,
+ * not stored. Classifying a concept plans, selects and starts nothing.
+ */
+export async function saveClassification(form: FormData) {
+  await run(text(form, 'back'), 'write', async ({ db }) => {
+    const concept = await one<Concept>(db, 'mkt_concepts', text(form, 'id'), 'concept')
+    const pick = <T extends Record<string, string>>(vocabulary: T, value: string) => (value in vocabulary ? value : undefined)
+    const funnel = many(form, 'funnel').filter((s) => s in FUNNEL_STAGES)
+    const message = text(form, 'message').slice(0, 240)
+    const taxonomy = Object.fromEntries(Object.entries({
+      offer: pick(OFFER_TYPES, text(form, 'offer')), proof: pick(PROOF_TYPES, text(form, 'proof')), story: pick(STORY_TYPES, text(form, 'story')),
+      visual: pick(VISUAL_TREATMENTS, text(form, 'visual')), cta: pick(CTA_TYPES, text(form, 'cta_type')),
+      funnel: funnel.length ? funnel : undefined, message: message || undefined,
+    }).filter(([, v]) => v !== undefined))
+    let iteration_of: string | null = null
+    const parentId = text(form, 'iteration_of')
+    if (parentId) {
+      if (parentId === concept.id) throw new MarketingError('A concept cannot be an iteration of itself.')
+      const parent = await one<Concept>(db, 'mkt_concepts', parentId, 'concept')
+      if (parent.playbook_id !== concept.playbook_id) throw new MarketingError('That concept belongs to another playbook.')
+      // One level only: an iteration of an iteration is an iteration of the original.
+      if (parent.iteration_of) throw new MarketingError(`${parent.code} is itself an iteration. Choose the concept it reworks.`)
+      iteration_of = parent.id
+    }
+    await must(db.from('mkt_concepts').update({ taxonomy, iteration_of }).eq('id', concept.id).select('id'), 'concept')
+    await log(db, 'concept.classified', { type: 'concept', id: concept.id }, { code: concept.code, iteration: Boolean(iteration_of) })
+    return { ok: 'Classification saved.' }
   })
 }
 

@@ -1,11 +1,15 @@
 # ClearAdvance Marketing OS
 
-**Status, 26 November 2026:** built and stabilised on the branch
-`claude/clearadvance-marketing-os-4np6mb`. Not merged, not deployed. Migrations `0038` and
-`0039` are applied to **no hosted database**. No credential for Meta, Higgsfield or an AI
-provider was supplied, so no live call to any of them has ever been made from this code.
-Nothing here can spend money, publish an advertisement or send anything to a patient or
-an ad platform.
+**Status, 27 November 2026:** released. Pull request #31 is merged, production runs it
+(`main` at `78eed18`), migrations `0038` and `0039` are applied, the master library is
+loaded and four clients are in onboarding. No credential for Meta, Higgsfield or an AI
+provider has been supplied, so no live call to any of them has ever been made from this
+code, and the scheduler is not switched on. Nothing here can spend money, publish an
+advertisement or send anything to a patient or an ad platform.
+
+**Next, on a branch and not released:** the Invisalign intelligence library and the
+creative-diversity taxonomy (migration `0040`, additive). See
+[`docs/marketing/INVISALIGN-LIBRARY.md`](docs/marketing/INVISALIGN-LIBRARY.md).
 
 Specification: "Master Build Instruction - ClearAdvance Marketing OS" (25 November 2026)
 and "Final Completion, Stabilization and Release" (26 November 2026), both supplied by

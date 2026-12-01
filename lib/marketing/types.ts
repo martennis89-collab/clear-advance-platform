@@ -93,6 +93,8 @@ export const KNOWLEDGE_CATEGORIES = [
   'principle', 'advertising_rule', 'framework', 'awareness', 'offer', 'copy_framework', 'visual_strategy',
   'creative_format', 'production_standard', 'campaign_architecture', 'budget_rule', 'testing_methodology',
   'optimization_rule', 'reporting_standard', 'compliance_rule', 'competitor_research', 'learning', 'ai_instruction', 'sop',
+  // The intelligence library (migration 0040).
+  'brand_intelligence', 'audience_insight', 'campaign_research', 'creative_template', 'funnel_framework', 'metric_definition',
 ] as const
 export type KnowledgeCategory = (typeof KNOWLEDGE_CATEGORIES)[number]
 
@@ -123,6 +125,8 @@ export interface Knowledge {
   treatments: string[]; markets: string[]; related: string[]; version: number
   status: 'draft' | 'in_review' | 'approved' | 'archived'; author: string | null; approved_by: string | null
   last_reviewed: string | null; created_at: string; updated_at: string
+  /** Where the item comes from (migration 0040). Absent before that migration is applied. */
+  provenance?: string | null
 }
 
 export interface Playbook {
@@ -139,6 +143,8 @@ export interface Angle {
   id: string; playbook_id: string; code: string; short_code: string; title: string; motivation: string; description: string
   example_hook: string | null; restrictions: string | null; awareness: number[]; requires: string[]; priority: number
   review_state: 'needs_review' | 'reviewed'; archived: boolean
+  /** Structured description (migration 0040): see AngleData in taxonomy.ts. */
+  data?: Record<string, unknown> | null
 }
 
 export interface Concept {
@@ -147,6 +153,8 @@ export interface Concept {
   hypothesis: string | null; landing: string | null; production: string | null
   personas: string[]; motivations: string[]; objections: string[]; awareness: number[]; requires: string[]
   origin: 'starter' | 'team' | 'research' | 'ai_draft' | 'import'; review_state: 'needs_review' | 'reviewed'; archived: boolean
+  /** Creative-diversity classification and the concept this one reworks (migration 0040). */
+  taxonomy?: Record<string, unknown> | null; iteration_of?: string | null
 }
 
 export interface ConceptAngle { concept_id: string; angle_id: string; is_primary: boolean }

@@ -5,9 +5,12 @@
  * everything and never the current one: once a row exists, the database is the
  * truth and edits are made in the workspace.
  */
-import type { SeedContent } from '../service.ts'
+import type { SeedContent, SeedPlaybook } from '../service.ts'
 import { B2B } from './b2b.ts'
 import { INVISALIGN } from './invisalign.ts'
+import { ANGLE_DATA, CONCEPT_TAXONOMY, INV_ANGLES, INV_ITEMS } from './invisalign-library.ts'
+import { INTELLIGENCE } from './intelligence.ts'
+import { RESEARCH } from './research.ts'
 import { KNOWLEDGE } from './knowledge.ts'
 import { PROMPTS } from './prompts.ts'
 import { STARTERS } from './starters.ts'
@@ -15,11 +18,30 @@ import { withTerminology } from '../terminology.ts'
 
 const NO_FORCING = 'Do not force a campaign change just because the task exists.'
 
+/**
+ * The Invisalign playbook as the library holds it: the twelve agency angles
+ * exactly as they were, the angles and audience items added since, and the
+ * structured description and classification attached to every one of them.
+ * `INVISALIGN` itself is left untouched, so what was reviewed stays what was
+ * reviewed.
+ */
+export const INVISALIGN_LIBRARY: SeedPlaybook = {
+  ...INVISALIGN,
+  items: [...INVISALIGN.items, ...INV_ITEMS],
+  angles: [...INVISALIGN.angles, ...INV_ANGLES].map((a) => ({
+    ...a,
+    ...(ANGLE_DATA[a.code] ? { data: ANGLE_DATA[a.code] } : {}),
+    concepts: a.concepts.map((c) => ({ ...c, ...(CONCEPT_TAXONOMY[c.code] ? { taxonomy: CONCEPT_TAXONOMY[c.code] } : {}) })),
+  })),
+}
+
 export const CONTENT: SeedContent = {
   // Every angle and concept also requires the clinic facts its own wording
   // implies (the title „ортодонт“, the Invisalign name, a scanner, financing).
-  playbooks: [INVISALIGN, ...STARTERS, B2B].map(withTerminology),
-  knowledge: KNOWLEDGE,
+  playbooks: [INVISALIGN_LIBRARY, ...STARTERS, B2B].map(withTerminology),
+  knowledge: [...KNOWLEDGE, ...INTELLIGENCE],
+  // Observed competitor advertising (25 November 2026). Research records, never approved or selected by being loaded.
+  research: RESEARCH,
   prompts: PROMPTS,
   // Treatments a clinic may offer that have no playbook yet. They exist so a
   // client's treatment can be recorded honestly as "no playbook".
@@ -44,4 +66,4 @@ export const CONTENT: SeedContent = {
   ],
 }
 
-export { B2B, INVISALIGN, KNOWLEDGE, PROMPTS, STARTERS }
+export { B2B, INTELLIGENCE, INVISALIGN, KNOWLEDGE, PROMPTS, RESEARCH, STARTERS }
