@@ -16,7 +16,7 @@
  * was not sent, never one that should not have been.
  */
 import { CLOSED, addDays, applyOutcome, isPurpose, localDate, needsOutcome, type Outcome } from './domain'
-import { stepApplies, type SeqStep } from './sequences'
+import { stepApplies, taskTitle, type SeqStep } from './sequences'
 import {
   FollowupError,
   NOT_FOUND,
@@ -284,7 +284,7 @@ async function syncLead(
   row: StateRow,
   actor: Actor,
   nowIso: string,
-  ctx: { enabledAt: string | null; today: string },
+  ctx: { enabledAt: string | null; today: string; locale: string },
   o: { force?: boolean; correction?: boolean } = {},
 ): Promise<void> {
   if (!row.followup_id) {
@@ -337,13 +337,13 @@ async function syncLead(
   // An outcome was given: the question to the clinic is answered.
   if (row.stage !== 'consultation_booked') await closeTasks(db, orgId, row.lead_id, 'done', actor, 'record_outcome')
   if (row.stage === 'consultation_no_show') {
-    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'callback', title: 'Обаждане за нов час за консултация', due_on: addDays(ctx.today, 2), origin: 'no_show', origin_key: `noshow:${row.appointment_id ?? row.lead_id}` })
+    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'callback', title: taskTitle('Обаждане за нов час за консултация', ctx.locale), due_on: addDays(ctx.today, 2), origin: 'no_show', origin_key: `noshow:${row.appointment_id ?? row.lead_id}` })
   }
   if (row.stage === 'decision_pending' && row.callback_on) {
-    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'callback', title: 'Свържете се с пациента на датата, която е поискал', due_on: row.callback_on, origin: 'callback', origin_key: `cb:${row.lead_id}:${row.callback_on}` })
+    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'callback', title: taskTitle('Свържете се с пациента на датата, която е поискал', ctx.locale), due_on: row.callback_on, origin: 'callback', origin_key: `cb:${row.lead_id}:${row.callback_on}` })
   }
   if (row.stage === 'treatment_accepted') {
-    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'readiness', title: 'Уговорете дата за начало с пациента', due_on: addDays(ctx.today, 3), origin: 'accepted', origin_key: `acc:${row.lead_id}:${row.accepted_on ?? 'sale'}` })
+    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'readiness', title: taskTitle('Уговорете дата за начало с пациента', ctx.locale), due_on: addDays(ctx.today, 3), origin: 'accepted', origin_key: `acc:${row.lead_id}:${row.accepted_on ?? 'sale'}` })
   }
   if (CLOSED.includes(row.stage)) await closeTasks(db, orgId, row.lead_id, 'dismissed', actor)
 
@@ -361,7 +361,7 @@ export async function reconcile(db: Db, orgId: string, actor: Actor, nowIso: str
   const settings = await getSettings(db, orgId)
   if (!settings?.enabled) return 0
   const org = await getOrg(db, orgId)
-  const ctx = { enabledAt: settings.enabled_at, today: localDate(nowIso, org.timezone) }
+  const ctx = { enabledAt: settings.enabled_at, today: localDate(nowIso, org.timezone), locale: org.locale }
   let touched = 0
 
   const base = () => db.from('followup_lead_state').select('*').eq('organization_id', orgId)
@@ -406,7 +406,7 @@ export async function reconcile(db: Db, orgId: string, actor: Actor, nowIso: str
       db.from('lead_followups').update({ outcome_unconfirmed: true, updated_at: nowIso }).eq('organization_id', orgId).eq('id', row.followup_id),
       'follow-up update',
     )
-    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'record_outcome', title: 'Отбележете какво се случи на консултацията', due_on: ctx.today, origin: 'sweep', origin_key: `outcome:${row.appointment_id}` })
+    await addTask(db, orgId, { lead_id: row.lead_id, kind: 'record_outcome', title: taskTitle('Отбележете какво се случи на консултацията', ctx.locale), due_on: ctx.today, origin: 'sweep', origin_key: `outcome:${row.appointment_id}` })
     await logEvent(db, orgId, row.lead_id, 'outcome_unconfirmed', actor, { idem: `unconfirmed:${row.appointment_id}` })
     touched++
   }
@@ -427,7 +427,7 @@ export async function reconcile(db: Db, orgId: string, actor: Actor, nowIso: str
 }
 
 /** The lead's row, created on first use. Refuses while the module is off. */
-async function tracked(db: Db, orgId: string, leadId: string, actor: Actor, nowIso: string): Promise<{ row: StateRow; today: string }> {
+async function tracked(db: Db, orgId: string, leadId: string, actor: Actor, nowIso: string): Promise<{ row: StateRow; today: string; locale: string }> {
   const settings = await getSettings(db, orgId)
   if (!settings?.enabled) {
     throw new FollowupError({ bg: 'Проследяването не е включено за тази клиника.', en: 'Follow-ups are not switched on for this clinic.' })
@@ -436,7 +436,7 @@ async function tracked(db: Db, orgId: string, leadId: string, actor: Actor, nowI
   const row = await loadState(db, orgId, leadId)
   if (!row?.followup_id) throw new FollowupError(NOT_FOUND)
   const org = await getOrg(db, orgId)
-  return { row, today: localDate(nowIso, org.timezone) }
+  return { row, today: localDate(nowIso, org.timezone), locale: org.locale }
 }
 
 // ------------------------------------------------------------------ what staff record
@@ -446,7 +446,7 @@ async function tracked(db: Db, orgId: string, leadId: string, actor: Actor, nowI
  * the lead in the meantime. Returns the new version.
  */
 export async function recordOutcome(db: Db, orgId: string, leadId: string, move: Outcome, version: number, actor: Actor, nowIso: string): Promise<number> {
-  const { row, today } = await tracked(db, orgId, leadId, actor, nowIso)
+  const { row, today, locale } = await tracked(db, orgId, leadId, actor, nowIso)
   if (row.version !== version) throw new FollowupError(STALE)
   const result = applyOutcome(row, move, today)
   if ('error' in result) throw new FollowupError(result.error)
@@ -473,7 +473,7 @@ export async function recordOutcome(db: Db, orgId: string, leadId: string, move:
   const after = await loadState(db, orgId, leadId)
   if (!after) throw new FollowupError(NOT_FOUND)
   const settings = await getSettings(db, orgId)
-  await syncLead(db, orgId, after, actor, nowIso, { enabledAt: settings?.enabled_at ?? null, today }, { force: true, correction: !!move.correction })
+  await syncLead(db, orgId, after, actor, nowIso, { enabledAt: settings?.enabled_at ?? null, today, locale }, { force: true, correction: !!move.correction })
   return (await loadState(db, orgId, leadId))?.version ?? after.version
 }
 
@@ -534,7 +534,7 @@ export async function recordConsent(
  * Returns false when it was already recorded.
  */
 export async function recordReply(db: Db, orgId: string, leadId: string, actor: Actor, nowIso: string, providerId?: string | null): Promise<boolean> {
-  const { row, today } = await tracked(db, orgId, leadId, actor, nowIso)
+  const { row, today, locale } = await tracked(db, orgId, leadId, actor, nowIso)
   const created = await insertOnce(
     db,
     'followup_inbound',
@@ -546,7 +546,7 @@ export async function recordReply(db: Db, orgId: string, leadId: string, actor: 
     db.from('lead_followups').update({ awaiting_staff: true, updated_at: nowIso }).eq('organization_id', orgId).eq('id', row.followup_id!),
     'follow-up update',
   )
-  await addTask(db, orgId, { lead_id: leadId, kind: 'reply', title: 'Отговорете на съобщението на пациента', due_on: today, origin: 'reply', origin_key: `reply:${leadId}:${nowIso}`, owner_user_id: row.owner_user_id })
+  await addTask(db, orgId, { lead_id: leadId, kind: 'reply', title: taskTitle('Отговорете на съобщението на пациента', locale), due_on: today, origin: 'reply', origin_key: `reply:${leadId}:${nowIso}`, owner_user_id: row.owner_user_id })
   await logEvent(db, orgId, leadId, 'reply', actor)
   await react(db, orgId, { ...row, awaiting_staff: true }, 'reply', actor, nowIso)
   return true

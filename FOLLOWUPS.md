@@ -164,6 +164,11 @@ with example values and a banner).
   read on 21 November 2026, not from a real delivery.
 - **The Bulgarian wording** of the 13 templates and of the screens is a first draft. It
   has not been reviewed by a native-speaking clinician or by a lawyer.
+- **The English wording** of the 13 templates and of the task titles (added 22 November
+  2026 for clinics whose language is English) is likewise a first draft, unreviewed. A
+  clinic receives the library in its own language; drafts nobody has edited or published
+  follow a later change of the clinic's language, anything edited or approved does not.
+  The example values in the editor preview (patient name, clinic, dates) are still Bulgarian.
 - **Replies are not received by this application.** They go to the clinic's own mailbox
   (`patient_email_reply_to`). A reply pauses automation only when a member of staff
   records it on the lead's follow-up page. Until then the next step can still be sent.
@@ -178,7 +183,6 @@ Not built, and why:
 - Inbound reply handling and an inbox (needs an inbound address per clinic; decision D5).
 - A step editor for sequences. Steps are shown, not edited; `cleanSteps` validates the shape and is not yet called from a screen.
 - Operator editing of the master library in the console (it is code; a change is a pull request).
-- English master templates (the tags and screens are bilingual; the 13 texts are Bulgarian only).
 - Agency account managers with assigned clinics (decision D8).
 - Per-step sending windows, frequency caps across sequences, message budgets.
 - Message retention and purge (decision D9).

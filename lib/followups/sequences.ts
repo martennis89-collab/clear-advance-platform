@@ -282,3 +282,36 @@ export function sendBlockedBy(f: SendFacts): SkipCode | null {
   if (f.missingTags.length) return 'missing_tags'
   return null
 }
+
+/**
+ * The task titles the default sequences and the engine put in front of the
+ * team, in both languages. A title is stored as text on the task, so it is
+ * chosen in the clinic's language at the moment it is written.
+ */
+export const TASK_TITLES: readonly L[] = [
+  { bg: 'Второ обаждане по запитването', en: 'Second call about the enquiry' },
+  { bg: 'Последно обаждане по запитването', en: 'Last call about the enquiry' },
+  { bg: 'Обаждане за нов час за консултация', en: 'Call to rebook the consultation' },
+  { bg: 'Личен разговор с пациента', en: 'A personal conversation with the patient' },
+  { bg: 'Обаждане относно начините на плащане', en: 'Call about the ways to pay' },
+  { bg: 'Уточнете готовността за започване', en: 'Check readiness to start' },
+  { bg: 'Датата за начало още не е уговорена — обадете се на пациента', en: 'No start date agreed yet — call the patient' },
+  { bg: 'Свържете се с пациента на датата, която е поискал', en: 'Contact the patient on the date they asked for' },
+  { bg: 'Уговорете дата за начало с пациента', en: 'Agree a start date with the patient' },
+  { bg: 'Отбележете какво се случи на консултацията', en: 'Record what happened at the consultation' },
+  { bg: 'Отговорете на съобщението на пациента', en: "Reply to the patient's message" },
+  { bg: 'Проследяване', en: 'Follow-up' },
+  { bg: 'Съобщение не беше изпратено: липсват данни', en: 'A message was not sent: details are missing' },
+  { bg: 'Съобщение не беше изпратено: няма записано съгласие', en: 'A message was not sent: no permission is on record' },
+  { bg: 'Съобщение не можа да бъде доставено след три опита', en: 'A message could not be delivered after three attempts' },
+]
+
+/** A known task title in the clinic's language; anything a clinic wrote itself is returned untouched. */
+export function taskTitle(title: string, locale: string): string {
+  const known = TASK_TITLES.find((t) => t.bg === title || t.en === title)
+  return known ? (locale === 'en' ? known.en : known.bg) : title
+}
+
+/** The steps of a default sequence with their task titles in the clinic's language. */
+export const masterSteps = (def: SequenceDef, locale: string): SeqStep[] =>
+  def.steps.map((s) => (s.title ? { ...s, title: taskTitle(s.title, locale) } : s))

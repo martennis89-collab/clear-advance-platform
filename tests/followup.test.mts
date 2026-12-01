@@ -13,8 +13,8 @@ import {
 import { optOut, reconcile, recordConsent, recordOutcome, recordReply, resolveReplies, resumeLead, setLeadFlag } from '../lib/followups/engine.ts'
 import { draftFrom, listSequences, listTemplates, provisionClinic, publishTemplate, saveTemplateDraft, sendTest, setSequenceStatus } from '../lib/followups/library.ts'
 import { emailProvider, sendingEnabledInEnv } from '../lib/followups/provider.ts'
-import { MASTER_SEQUENCES, SKIP_LABELS, cleanSteps, inQuietHours, nextAllowed, sendBlockedBy, type SendFacts } from '../lib/followups/sequences.ts'
-import { MASTER_TEMPLATES, SAMPLE_VALUES, renderTemplate, templateErrors } from '../lib/followups/templates.ts'
+import { MASTER_SEQUENCES, SKIP_LABELS, TASK_TITLES, cleanSteps, masterSteps, taskTitle, inQuietHours, nextAllowed, sendBlockedBy, type SendFacts } from '../lib/followups/sequences.ts'
+import { MASTER_TEMPLATES, MASTER_TEXT_EN, SAMPLE_VALUES, masterText, renderTemplate, templateErrors } from '../lib/followups/templates.ts'
 import { FollowupError, addressHash, type Actor } from '../lib/followups/store.ts'
 import { providerEvent, runDue } from '../lib/followups/worker.ts'
 import {
@@ -964,4 +964,82 @@ test('a test goes to the member of staff only, marked as a test, and only when s
   await db.query(`update followup_settings set sending_enabled = false where organization_id = $1`, [c.id])
   await assert.rejects(sendTest(owner, c.id, template, me, NOW, provider, true), FollowupError)
   assert.equal(provider.calls, calls)
+})
+
+// ------------------------------------------------------------------ the clinic's language
+test('the English library: the same thirteen entries, the same tags, no Cyrillic, and they pass their own rules', () => {
+  assert.deepEqual(Object.keys(MASTER_TEXT_EN).sort(), MASTER_TEMPLATES.map((m) => m.key).sort())
+  const tags = (t: { subject: string; preview: string; body: string }) => [...`${t.subject}\n${t.preview}\n${t.body}`.matchAll(/\{\{\s*([^{}]*?)\s*\}\}/g)].map((m) => m[1]).sort()
+  for (const m of MASTER_TEMPLATES) {
+    const en = masterText(m, 'en')
+    assert.deepEqual(templateErrors(en, m.purpose), [], m.key)
+    assert.deepEqual(renderTemplate(en, SAMPLE_VALUES).missing, [], m.key)
+    assert.doesNotMatch(`${en.subject}${en.preview}${en.body}`, /[а-яА-Я]/, m.key)
+    assert.deepEqual(tags(en), tags(m), `${m.key} uses the same tags in both languages`)
+    assert.equal(masterText(m, 'bg').body, m.body)
+  }
+  const anonymous = renderTemplate(masterText(MASTER_TEMPLATES[0], 'en'), { ...SAMPLE_VALUES, 'patient.first_name': '' })
+  assert.match(anonymous.text, /^Hello,\n/)
+})
+
+test('task titles exist in both languages; a title a clinic wrote itself is left as written', () => {
+  for (const t of TASK_TITLES) assert.ok(/[а-яА-Я]/.test(t.bg) && !/[а-яА-Я]/.test(t.en), t.en)
+  for (const s of MASTER_SEQUENCES) {
+    for (const step of masterSteps(s, 'en')) if (step.title) assert.doesNotMatch(step.title, /[а-яА-Я]/, s.key)
+    assert.deepEqual(masterSteps(s, 'bg'), s.steps)
+  }
+  assert.equal(taskTitle('Личен разговор с пациента', 'en'), 'A personal conversation with the patient')
+  assert.equal(taskTitle('Call Mrs Smith about her retainer', 'bg'), 'Call Mrs Smith about her retainer')
+})
+
+test('an English clinic gets the library in English, and its tasks are written in English', async () => {
+  const { db } = await ready()
+  const c = await clinic(db)
+  await db.query(`update public.organizations set locale = 'en' where id = $1`, [c.id])
+  const owner = followupClient(db, c.owner)
+  await provisionClinic(owner, c.id)
+
+  const templates = await listTemplates(owner, c.id)
+  assert.equal(templates.length, 13)
+  assert.ok(templates.every((t) => !/[а-яА-Я]/.test(t.subject + t.name) && !t.modified && t.draft === 1))
+  assert.deepEqual(await rows(db, `select distinct locale from followup_templates where organization_id = $1`, [c.id]), [{ locale: 'en' }])
+  const steps = (await listSequences(owner, c.id)).flatMap((s) => s.steps)
+  assert.ok(steps.filter((s) => s.title).every((s) => !/[а-яА-Я]/.test(s.title!)))
+
+  // A no-show: the engine's own task is in the clinic's language too.
+  const l = await lead(db, c.id)
+  const appointment = await book(db, c.id, l, at(1))
+  await reconcile(owner, c.id, { userId: c.owner, source: 'staff' }, NOW)
+  await appointmentStatus(db, appointment, 'no_show')
+  await reconcile(owner, c.id, { userId: c.owner, source: 'staff' }, NOW)
+  const titles = (await rows<{ title: string }>(db, `select title from followup_tasks where lead_id = $1`, [l])).map((t) => t.title)
+  assert.ok(titles.includes('Call to rebook the consultation'), titles.join(' | '))
+})
+
+test('untouched drafts follow a change of language; wording the clinic edited or approved is left alone', async () => {
+  const { db } = await ready()
+  const c = await clinic(db)
+  const owner = followupClient(db, c.owner)
+  await provisionClinic(owner, c.id) // Bulgarian, as the clinic is
+  const idOf = async (key: string) => (await rows<{ id: string }>(db, `select id from followup_templates where organization_id = $1 and key = $2`, [c.id, key]))[0].id
+  const edited = 'Здравейте, {{patient.first_name}}, това е нашата собствена редакция на съобщението.'
+  await saveTemplateDraft(owner, c.id, await idOf('final_checkin'), { subject: 'Наша тема — {{clinic.name}}', preview: '', body: edited }, NOW)
+  await publishTemplate(owner, c.id, await idOf('pending_timing'), { userId: c.owner, source: 'staff' }, NOW)
+
+  await db.query(`update public.organizations set locale = 'en' where id = $1`, [c.id])
+  await provisionClinic(owner, c.id)
+  await provisionClinic(owner, c.id) // again: changes nothing more
+
+  const after = await listTemplates(owner, c.id)
+  assert.equal(after.length, 13, 'no entry was added or lost')
+  const by = (key: string) => after.find((t) => t.key === key)!
+  assert.equal(by('enquiry_received').subject, MASTER_TEXT_EN.enquiry_received.subject)
+  assert.equal(by('enquiry_received').modified, false)
+  assert.equal(by('final_checkin').subject, 'Наша тема — {{clinic.name}}', 'an edited draft is the clinic’s')
+  assert.equal(by('pending_timing').subject, MASTER_TEMPLATES.find((m) => m.key === 'pending_timing')!.subject, 'approved wording is never rewritten')
+  assert.equal(by('pending_timing').modified, false)
+  const versions = await rows<{ n: number }>(db, `select count(*)::int as n from followup_template_versions where organization_id = $1`, [c.id])
+  assert.equal(versions[0].n, 13, 'no version was added')
+  const steps = (await listSequences(owner, c.id)).flatMap((s) => s.steps)
+  assert.ok(steps.filter((s) => s.title).every((s) => !/[а-яА-Я]/.test(s.title!)))
 })

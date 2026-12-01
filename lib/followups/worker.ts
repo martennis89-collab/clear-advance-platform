@@ -18,7 +18,7 @@ import { needsOutcome, localDate } from './domain'
 import { reconcile, react, scheduleFrom, stepsOf, type SequenceVersionRow } from './engine'
 import { dressing, tagValues } from './library'
 import { emailProvider, sendingEnabledInEnv, type EmailProvider } from './provider'
-import { nextAllowed, sendBlockedBy, type SkipCode } from './sequences'
+import { nextAllowed, sendBlockedBy, taskTitle, type SkipCode } from './sequences'
 import { renderHash, renderTemplate } from './templates'
 import {
   SYSTEM,
@@ -191,7 +191,7 @@ async function handle(
       result.skipped++
       return
     }
-    await addTask(db, orgId, { lead_id: action.lead_id, kind: step.task_kind ?? 'human_follow_up', title: step.title ?? 'Проследяване', due_on: today, origin: `sequence:${sequence.key}`, origin_key: `act:${action.idem_key}` })
+    await addTask(db, orgId, { lead_id: action.lead_id, kind: step.task_kind ?? 'human_follow_up', title: taskTitle(step.title ?? 'Проследяване', org.locale), due_on: today, origin: `sequence:${sequence.key}`, origin_key: `act:${action.idem_key}` })
     await finish('done', null)
     result.tasks++
     return
@@ -249,9 +249,9 @@ async function handle(
     // Two reasons are a person's to resolve, so they become a task. The tag
     // names say what is missing; they are field names, not patient data.
     if (why === 'missing_tags') {
-      await addTask(db, orgId, { lead_id: action.lead_id, kind: 'missing_data', title: 'Съобщение не беше изпратено: липсват данни', detail: (rendered?.missing ?? []).join(', '), due_on: today, origin: `sequence:${sequence.key}`, origin_key: `skip:${action.idem_key}` })
+      await addTask(db, orgId, { lead_id: action.lead_id, kind: 'missing_data', title: taskTitle('Съобщение не беше изпратено: липсват данни', org.locale), detail: (rendered?.missing ?? []).join(', '), due_on: today, origin: `sequence:${sequence.key}`, origin_key: `skip:${action.idem_key}` })
     } else if (why === 'no_permission') {
-      await addTask(db, orgId, { lead_id: action.lead_id, kind: 'review', title: 'Съобщение не беше изпратено: няма записано съгласие', due_on: today, origin: `sequence:${sequence.key}`, origin_key: `skip:${action.idem_key}` })
+      await addTask(db, orgId, { lead_id: action.lead_id, kind: 'review', title: taskTitle('Съобщение не беше изпратено: няма записано съгласие', org.locale), due_on: today, origin: `sequence:${sequence.key}`, origin_key: `skip:${action.idem_key}` })
     }
     await logEvent(db, orgId, action.lead_id, 'not_sent', SYSTEM, { detail: { sequence: sequence.key, reason: why }, idem: `not_sent:${action.idem_key}` })
     if (why === 'moved_on' || why === 'do_not_contact' || why === 'not_enrolled') await leave(why)
@@ -311,7 +311,7 @@ async function handle(
     if (attempts >= MAX_ATTEMPTS) {
       await must(db.from('followup_messages').update({ state: 'failed' }).eq('organization_id', orgId).eq('id', message.id), 'message update')
       await update({ attempts })
-      await addTask(db, orgId, { lead_id: action.lead_id, kind: 'review', title: 'Съобщение не можа да бъде доставено след три опита', due_on: today, origin: `sequence:${sequence.key}`, origin_key: `fail:${key}` })
+      await addTask(db, orgId, { lead_id: action.lead_id, kind: 'review', title: taskTitle('Съобщение не можа да бъде доставено след три опита', org.locale), due_on: today, origin: `sequence:${sequence.key}`, origin_key: `fail:${key}` })
       await finish('failed', 'provider_failed', false)
       result.failed++
     } else {
