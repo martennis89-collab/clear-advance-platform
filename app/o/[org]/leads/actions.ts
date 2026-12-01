@@ -2,12 +2,13 @@
 
 import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
-import { requireOrgMember, requireOrgOperator } from '@/lib/auth'
+import { requireOrgMember, requireOrgOperator, requireSaleVoider } from '@/lib/auth'
 import { alertClinicIfReady, type AlertStore } from '@/lib/booking-alert'
 import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { parseAmountToMinor } from '@/lib/money'
 import { isAppointmentStatus, isLeadStatus } from '@/lib/pipeline'
+import { CONSOLE_SOURCE, UNIQUE_VIOLATION, saleFormKey } from '@/lib/sales'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
@@ -167,6 +168,10 @@ export async function recordSale(formData: FormData) {
   const amountInput = String(formData.get('amount') ?? '')
   const occurredLocal = String(formData.get('occurred_at') ?? '').trim()
   const note = String(formData.get('note') ?? '').trim() || null
+  // Rendered into the form once. A double click, browser retry or resubmitted
+  // page presents the same key, and the unique sales_source_event_key index
+  // (0026) makes the second insert fail instead of recording the sale twice.
+  const formKey = saleFormKey(formData.get('idempotency_key'))
 
   const { organization } = await requireOrgOperator(orgSlug)
 
@@ -194,9 +199,15 @@ export async function recordSale(formData: FormData) {
       currency: organization.currency,
       occurred_at: occurredAt,
       note,
+      ...(formKey ? { source_system: CONSOLE_SOURCE, source_event_id: formKey } : {}),
     })
     .select('id')
     .single()
+  if (error?.code === UNIQUE_VIOLATION && formKey) {
+    // The same form already recorded this sale. Nothing new to record or send.
+    refresh(orgSlug, leadId)
+    return
+  }
   if (error) throw new Error('sale_create_failed')
 
   // The database trigger moves the lead to Won in this same transaction.
@@ -223,6 +234,40 @@ export async function recordSale(formData: FormData) {
       )
     }
   })
+
+  refresh(orgSlug, leadId)
+}
+
+/**
+ * Correct a mistaken sale by voiding it, once, with a reason.
+ *
+ * A sale is never edited or deleted (migration 0033 enforces it): the original
+ * row stays visible with who voided it, when and why, and stops counting as
+ * revenue. The right amount is then recorded as a new sale. If the voided sale's
+ * Purchase has not reached Meta yet, the dispatcher will not send it; one Meta
+ * has already accepted stays with Meta.
+ */
+export async function voidSale(formData: FormData) {
+  const orgSlug = String(formData.get('org') ?? '')
+  const leadId = String(formData.get('lead_id') ?? '')
+  const saleId = String(formData.get('sale_id') ?? '')
+  const reason = String(formData.get('reason') ?? '').trim()
+
+  const { organization } = await requireSaleVoider(orgSlug)
+  if (reason.length < 3 || reason.length > 500) throw new Error('invalid_void_reason')
+
+  const supabase = await createSupabaseServerClient()
+  const { data, error } = await supabase
+    .from('sales')
+    .update({ void_reason: reason })
+    .eq('id', saleId)
+    .eq('lead_id', leadId)
+    .eq('organization_id', organization.id)
+    .is('voided_at', null)
+    .select('id')
+    .maybeSingle()
+  if (error) throw new Error('sale_void_failed')
+  if (!data) throw new Error('sale_not_found_or_already_voided')
 
   refresh(orgSlug, leadId)
 }

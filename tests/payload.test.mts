@@ -148,3 +148,32 @@ test('missing optional data simply omits the field', () => {
   assert.deepEqual(sparse.attribution, {})
   assert.ok(sparse.user_data.ph)
 })
+
+import { safeSourceUrl, sanitiseAttribution } from '../lib/delivery/payload.ts'
+
+test('safeSourceUrl keeps scheme and host and drops everything after', () => {
+  assert.equal(safeSourceUrl('https://Invisalign.Example.TEST/quiz?x=1#y'), 'https://invisalign.example.test/')
+  assert.equal(safeSourceUrl('http://localhost:3000/a?b=c'), 'http://localhost:3000/')
+  assert.equal(safeSourceUrl('https://user:pw@example.test:8443/p'), 'https://example.test:8443/')
+  assert.equal(safeSourceUrl('  https://example.test/p  '), 'https://example.test/')
+  assert.equal(safeSourceUrl('https://пример.bg/път?q=1'), 'https://xn--e1afmkfd.bg/')
+  for (const bad of [null, undefined, 42, '', 'javascript:alert(1)', 'data:text/plain,x', 'ftp://example.test', 'file:///etc/passwd', '//example.test/x', 'example.test/x', 'https://', 'https://a b.test/', 'https://example.test/\nSet-Cookie: x', `https://example.test/${'a'.repeat(3000)}`]) {
+    assert.equal(safeSourceUrl(bad), null, String(bad))
+  }
+})
+
+test('the lead payload and the container payload carry only the reduced URL', () => {
+  const dirty = { ...(lead as object), landing_page: 'https://diamondclinic.bg/invisalign/result?email=a@b.test#x' } as never
+  const built = buildPayload({ event: event() as never, lead: dirty, organizationSlug: 'synthetic', testMode: true })
+  assert.equal(built.attribution.landing_page, 'https://diamondclinic.bg/')
+  assert.ok(!JSON.stringify(built).includes('email=a@b.test'))
+
+  const noPage = buildPayload({ event: event() as never, lead: { ...(lead as object), landing_page: 'javascript:alert(1)' } as never, organizationSlug: 'synthetic', testMode: true })
+  assert.equal('landing_page' in noPage.attribution, false)
+
+  assert.deepEqual(sanitiseAttribution({ utm_source: 'facebook', landing_page: 'https://shop.example.test/cart?token=secret' }), {
+    utm_source: 'facebook',
+    landing_page: 'https://shop.example.test/',
+  })
+  assert.deepEqual(sanitiseAttribution({ landing_page: 'nonsense', fbclid: 'x' }), { fbclid: 'x' })
+})

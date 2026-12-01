@@ -82,6 +82,16 @@ export function canManageOrg({
   )
 }
 
+/**
+ * Who may void a sale. A void takes revenue out of the dashboard and stops an
+ * unsent Purchase, so it is an administrative act: platform admins and an
+ * organisation's owner or admin. A plain member (a receptionist) can record a
+ * sale but not undo one. RLS enforces the same rule (migration 0038).
+ */
+export function canVoidSale({ session, role }: Pick<OrgContext, 'session' | 'role'>): boolean {
+  return Boolean(session.profile?.is_platform_admin || role === 'owner' || role === 'admin')
+}
+
 export async function requireOrgMember(slug: string): Promise<OrgContext> {
   const session = await getSessionUser()
   if (!session) redirect(`/login?next=/o/${encodeURIComponent(slug)}`)
@@ -116,6 +126,13 @@ export async function requireOrgMember(slug: string): Promise<OrgContext> {
 export async function requireOrgOperator(slug: string): Promise<OrgContext> {
   const context = await requireOrgMember(slug)
   if (!canManageOrg(context)) throw new Error('forbidden')
+  return context
+}
+
+/** Mutation guard for voiding a sale. See canVoidSale. */
+export async function requireSaleVoider(slug: string): Promise<OrgContext> {
+  const context = await requireOrgMember(slug)
+  if (!canVoidSale(context)) throw new Error('forbidden')
   return context
 }
 

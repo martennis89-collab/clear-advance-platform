@@ -80,6 +80,8 @@ export interface Lead {
   booking_note: string | null
   /** When the clinic was alerted that this lead is ready to book. */
   clinic_alerted_at: string | null
+  /** Recorded at ingestion from the destination's test mode (0018). */
+  is_test?: boolean
 }
 
 export interface LeadStatusHistory {
@@ -126,6 +128,13 @@ export interface Sale {
   created_by: string | null
   created_at: string
   updated_at: string
+  /** The originating system and its id for this operation; `console` for the form's one-time key. */
+  source_system: string | null
+  source_event_id: string | null
+  /** Set once when the sale is voided as a correction. Voided sales are not revenue. */
+  voided_at: string | null
+  voided_by: string | null
+  void_reason: string | null
 }
 
 export type TrackingEventName =

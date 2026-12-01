@@ -8,6 +8,7 @@ import { redirect } from 'next/navigation'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { encryptSecret, secretHint } from '@/lib/crypto'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
+import { parseApprovedEvents } from '@/lib/delivery/event-policy'
 import { createSupabaseAdminClient } from '@/lib/supabase/admin'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
@@ -318,6 +319,43 @@ export async function saveDestination(formData: FormData) {
     ? await supabase.from('integrations').update(row).eq('id', existing.id)
     : await supabase.from('integrations').insert(row)
 
+  if (error) throw new Error(error.message)
+
+  revalidatePath(`/admin/clients/${slug}`)
+}
+
+/**
+ * Which conversion events this client has approved to leave the platform.
+ *
+ * Platform-admin only, and a deliberate act: the form lists the events one by
+ * one and the sale amount needs its own confirmation. Who approved and when is
+ * stamped by the database trigger (0039), not taken from the form. Events that
+ * were skipped while unapproved are not replayed afterwards.
+ */
+export async function saveEventApproval(formData: FormData) {
+  await requirePlatformAdmin()
+
+  const slug = text(formData, 'org')
+  const approved = parseApprovedEvents(formData.getAll('event').map(String))
+  if (approved.includes('sale') && formData.get('confirm_sale_amount') !== 'on') {
+    throw new Error('sale_amount_confirmation_required')
+  }
+
+  const supabase = await createSupabaseServerClient()
+  const { data: org } = await supabase.from('organizations').select('id').eq('slug', slug).maybeSingle()
+  if (!org) throw new Error('unknown_organization')
+
+  const { data: integration } = await supabase
+    .from('integrations')
+    .select('id')
+    .eq('organization_id', org.id)
+    .maybeSingle()
+  if (!integration) throw new Error('no_destination')
+
+  const { error } = await supabase
+    .from('integrations')
+    .update({ approved_events: approved })
+    .eq('id', integration.id)
   if (error) throw new Error(error.message)
 
   revalidatePath(`/admin/clients/${slug}`)
