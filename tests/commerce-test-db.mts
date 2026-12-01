@@ -2,7 +2,8 @@ import { PGlite } from '@electric-sql/pglite'
 import { readFile, readdir } from 'node:fs/promises'
 import type { SupabaseClient } from '@supabase/supabase-js'
 
-export async function commerceDatabase() {
+/** `before`: stop ahead of that migration file (e.g. '0048'), so a test can populate the old schema first. */
+export async function commerceDatabase(options: { before?: string } = {}) {
   // TEST_DB_FACTORY names a module whose create() returns a database with the
   // same few methods, backed by a real server: used to run this suite against
   // the PostgreSQL version production runs. Unset, as always: in-memory.
@@ -12,9 +13,15 @@ export async function commerceDatabase() {
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$;
     grant usage on schema auth to authenticated, service_role; grant execute on function auth.uid() to authenticated, service_role;`)
   for (const file of (await readdir('supabase/migrations')).filter(f => f.endsWith('.sql') && !f.includes('cron')).sort()) {
+    if (options.before && file >= options.before) break
     await db.exec((await readFile(`supabase/migrations/${file}`, 'utf8')).replace('create extension if not exists pgcrypto;', ''))
   }
   return db
+}
+
+/** Applies one migration file by name, e.g. after populating the schema that precedes it. */
+export async function applyMigration(db: PGlite, file: string) {
+  await db.exec((await readFile(`supabase/migrations/${file}`, 'utf8')).replace('create extension if not exists pgcrypto;', ''))
 }
 
 /** Test transport only: execute the production Supabase query operations in PostgreSQL.

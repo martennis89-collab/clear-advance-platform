@@ -74,6 +74,8 @@ async function makeClient(label) {
     meta_capi_token_encrypted: encryptSecret(`token-${label}-${stamp}`),
     enabled: true,
     test_mode: false,
+    // A new integration sends nothing until events are approved (migration 0048).
+    approved_events: ['lead_created', 'lead_qualified', 'appointment_booked', 'appointment_attended', 'sale'],
   })
   if (destError) throw new Error(`destination ${label}: ${destError.message}`)
 
