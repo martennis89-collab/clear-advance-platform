@@ -126,6 +126,13 @@ export interface Sale {
   created_by: string | null
   created_at: string
   updated_at: string
+  /** The originating system and its id for this operation; `console` for the form's one-time key. */
+  source_system: string | null
+  source_event_id: string | null
+  /** Set once when the sale is voided as a correction. Voided sales are not revenue. */
+  voided_at: string | null
+  voided_by: string | null
+  void_reason: string | null
 }
 
 export type TrackingEventName =

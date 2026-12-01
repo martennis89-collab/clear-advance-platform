@@ -45,7 +45,7 @@ export default async function AdminPage({
   // stops being honest this becomes a grouped count in Postgres.
   const [{ data: leadRows }, { data: saleRows }, { data: integrationRows }] = await Promise.all([
     supabase.from('leads').select('organization_id, status'),
-    supabase.from('sales').select('organization_id, amount_minor'),
+    supabase.from('sales').select('organization_id, amount_minor').is('voided_at', null),
     supabase.from('integrations').select('organization_id, provider, enabled, test_mode'),
   ])
 

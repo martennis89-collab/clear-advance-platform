@@ -23,7 +23,7 @@ export default async function OrgPage({ params }: { params: Promise<{ org: strin
   const supabase = await createSupabaseServerClient()
   const [{ data: rows }, { data: saleRows }] = await Promise.all([
     supabase.from('leads').select('status').eq('organization_id', organization.id),
-    supabase.from('sales').select('amount_minor').eq('organization_id', organization.id),
+    supabase.from('sales').select('amount_minor').eq('organization_id', organization.id).is('voided_at', null),
   ])
 
   const counts = new Map<LeadStatus, number>()
