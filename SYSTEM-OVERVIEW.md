@@ -510,6 +510,11 @@ distinct.
   `ttclid`, `msclkid`) are kept **only** with marketing consent and **deleted
   after 90 days** (`purge_expired_ad_identity`, scheduled daily).
 - **Raw IP and user agent are never stored.**
+- **No query string or fragment leaves.** Every outbound page address
+  (`event_source_url` to Meta, `landing_page` to a container) is reduced to
+  scheme, host and path by `lib/delivery/url.ts`; credentials in the URL and
+  non-http(s) addresses are dropped. The stored lead keeps the full address.
+  A path can still name a treatment, so landing pages use neutral paths.
 - `qualification` (a landing page's own quiz answers) is **not** gated on
   marketing consent — it is the clinic's own intake data, given directly to the
   clinic — and is **never** forwarded to an ad platform.

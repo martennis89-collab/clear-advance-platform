@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import type { Lead, TrackingEvent, TrackingEventName } from '@/lib/types'
+import { outboundPageUrl } from './url'
 
 /**
  * The payload we hand to a client's Stape container.
@@ -109,7 +110,10 @@ export function buildPayload(args: {
     const value = asString(lead[key])
     if (value) attribution[key] = value
   }
-  if (lead.landing_page) attribution.landing_page = lead.landing_page
+  // Scheme, host and path only: the stored lead keeps the full address, a
+  // destination never sees its query string or fragment (url.ts).
+  const landingPage = outboundPageUrl(lead.landing_page)
+  if (landingPage) attribution.landing_page = landingPage
 
   const payload: DeliveryPayload = {
     client: args.organizationSlug,
