@@ -9,6 +9,7 @@ import { ALL_STATUSES, APPOINTMENT_STATUS_BG, STATUS_BG, STATUS_EN, nextStage } 
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Appointment, Lead, LeadNote, LeadStatusHistory, Sale } from '@/lib/types'
 import { LeadEraser } from '@/components/LeadEraser'
+import { ClinicAlertStatus } from '@/components/ClinicAlertStatus'
 import {
   addLeadNote,
   createAppointment,
@@ -178,12 +179,21 @@ export default async function LeadDetailPage({
                   <dd className="whitespace-pre-wrap break-words">{lead.booking_note}</dd>
                 </>
               ) : null}
-              {lead.clinic_alerted_at ? (
-                <>
-                  <dt className="text-[var(--color-muted)]">{t('Клиниката е уведомена', 'Clinic alerted')}</dt>
-                  <dd>{date(lead.clinic_alerted_at, tz)}</dd>
-                </>
-              ) : null}
+              <ClinicAlertStatus
+                org={org}
+                leadId={lead.id}
+                locale={en ? 'en' : 'bg'}
+                timeZone={tz}
+                fallbackTo={organization.booking_alert_email ?? null}
+                expecting={lead.status === 'qualified' && !!organization.booking_alert_email}
+                initial={{
+                  alerted_at: lead.clinic_alerted_at ?? null,
+                  to: lead.clinic_alert_to ?? null,
+                  status: lead.clinic_alert_status ?? null,
+                  status_at: lead.clinic_alert_status_at ?? null,
+                  followable: !!lead.clinic_alert_email_id,
+                }}
+              />
             </dl>
           </div>
 

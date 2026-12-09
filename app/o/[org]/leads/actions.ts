@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { requireOrgMember, requireOrgOperator } from '@/lib/auth'
 import { alertClinicIfReady, type AlertStore } from '@/lib/booking-alert'
+import { fetchAlertState, isSettled, supersedes, type AlertState } from '@/lib/alert-delivery'
 import { isFutureInstant, zonedLocalToUtcIso } from '@/lib/datetime'
 import { dispatchTrackingEvent } from '@/lib/delivery/dispatch'
 import { parseAmountToMinor } from '@/lib/money'
@@ -64,7 +65,65 @@ function alertStore(): AlertStore {
         .eq('organization_id', organizationId)
       if (error) console.error('[booking-alert] release failed', { lead: leadId })
     },
+    async record(leadId, organizationId, sent) {
+      // Also what a database without migration 0041 returns: the alert went out,
+      // its delivery is simply not shown.
+      const { error } = await admin
+        .from('leads')
+        .update({ clinic_alert_email_id: sent.email_id, clinic_alert_to: sent.to, clinic_alert_status: 'sent', clinic_alert_status_at: new Date().toISOString() })
+        .eq('id', leadId)
+        .eq('organization_id', organizationId)
+      if (error) console.error('[booking-alert] delivery record failed', { lead: leadId, code: error.code })
+    },
   }
+}
+
+export interface ClinicAlertView {
+  alerted_at: string | null
+  to: string | null
+  status: AlertState | null
+  status_at: string | null
+  /** False for an alert sent before delivery was tracked: there is nothing to follow. */
+  followable: boolean
+}
+
+/**
+ * What is known right now about the clinic alert of one lead. Called by the lead
+ * page while the outcome is still open, so whoever qualified the lead sees it
+ * change without reloading.
+ *
+ * Any member of the organisation may ask: it is their own lead and their own
+ * clinic's address. While the state is not final the mail provider is asked
+ * once; what it says is stored by the service role, never by the caller.
+ */
+export async function clinicAlertStatus(orgSlug: string, leadId: string): Promise<ClinicAlertView | null> {
+  const { organization } = await requireOrgMember(orgSlug)
+  const supabase = await createSupabaseServerClient()
+  const { data } = await supabase
+    .from('leads')
+    .select('clinic_alerted_at, clinic_alert_email_id, clinic_alert_to, clinic_alert_status, clinic_alert_status_at')
+    .eq('id', leadId)
+    .eq('organization_id', organization.id)
+    .maybeSingle()
+  if (!data) return null
+  let status = (data.clinic_alert_status as AlertState | null) ?? null
+  let statusAt = (data.clinic_alert_status_at as string | null) ?? null
+  const emailId = (data.clinic_alert_email_id as string | null) ?? null
+
+  if (emailId && !isSettled(status)) {
+    const reported = await fetchAlertState(emailId, process.env.RESEND_API_KEY)
+    if (reported && supersedes(reported, status)) {
+      const at = new Date().toISOString()
+      const { error } = await createSupabaseAdminClient()
+        .from('leads')
+        .update({ clinic_alert_status: reported, clinic_alert_status_at: at })
+        .eq('id', leadId)
+        .eq('organization_id', organization.id)
+        .eq('clinic_alert_email_id', emailId)
+      if (!error) { status = reported; statusAt = at }
+    }
+  }
+  return { alerted_at: (data.clinic_alerted_at as string | null) ?? null, to: (data.clinic_alert_to as string | null) ?? null, status, status_at: statusAt, followable: !!emailId }
 }
 
 export async function updateLeadStatus(formData: FormData) {
