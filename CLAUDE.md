@@ -42,7 +42,10 @@ Do not build, scaffold, stub, mock, or "prepare for" any of the following. They 
 real parts of the product (see `ARCHITECTURE.md`) and all of them come later:
 
 - ROAS, cost and ad-spend figures of any kind
-- Attribution reporting, dashboards with charts, exports, filters
+- Attribution reporting, dashboards with charts, exports, filters (one exception, asked
+  for by Martin on 2026-12-09 for the monthly accounts: the leads list can be narrowed
+  to the month a lead was received and to leads that reached Qualified, with a count -
+  `lib/leads/month.ts`. No other filter, no export, no totals by campaign or rate)
 - Direct Google Ads API calls from this codebase. Google conversions go through the
   client's container, which keeps refresh tokens out of this database entirely
 - Campaign / ad-spend ingestion

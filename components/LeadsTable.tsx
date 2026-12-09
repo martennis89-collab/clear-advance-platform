@@ -14,6 +14,7 @@ const COPY = {
     campaign: 'Кампания',
     direct: 'Директно',
     stage: 'Етап',
+    qualifiedOn: 'Квалифициран на',
     chat: 'Чат',
     chatTitle: 'Запитване през чат асистента',
     intlLocale: 'bg-BG',
@@ -27,6 +28,7 @@ const COPY = {
     campaign: 'Campaign',
     direct: 'Direct',
     stage: 'Stage',
+    qualifiedOn: 'Qualified on',
     chat: 'Chat',
     chatTitle: 'Enquiry made through the chat assistant',
     intlLocale: 'en-GB',
@@ -42,17 +44,23 @@ export function LeadsTable({
   timezone,
   locale = 'en',
   orgSlug,
+  qualifiedAt,
+  emptyText,
 }: {
   leads: Lead[]
   timezone: string
   locale?: Locale
   /** When set, each row links through to the lead. */
   orgSlug?: string
+  /** When set, a column shows when each lead first reached Qualified (lead id to instant). */
+  qualifiedAt?: Record<string, string>
+  /** Said instead of the usual line when a selection, not the clinic, is empty. */
+  emptyText?: string
 }) {
   const copy = COPY[locale]
 
   if (leads.length === 0) {
-    return <p className="text-sm text-[var(--color-muted)]">{copy.empty}</p>
+    return <p className="text-sm text-[var(--color-muted)]">{emptyText ?? copy.empty}</p>
   }
 
   const formatter = new Intl.DateTimeFormat(copy.intlLocale, {
@@ -72,6 +80,7 @@ export function LeadsTable({
             <th className="px-4 py-3 font-medium">{copy.email}</th>
             <th className="px-4 py-3 font-medium">{copy.campaign}</th>
             <th className="px-4 py-3 font-medium">{copy.stage}</th>
+            {qualifiedAt ? <th className="px-4 py-3 font-medium">{copy.qualifiedOn}</th> : null}
           </tr>
         </thead>
         <tbody>
@@ -114,6 +123,11 @@ export function LeadsTable({
               <td className="px-4 py-3">
                 <StatusBadge status={lead.status} locale={locale} />
               </td>
+              {qualifiedAt ? (
+                <td className="whitespace-nowrap px-4 py-3 text-[var(--color-muted)]">
+                  {qualifiedAt[lead.id] ? formatter.format(new Date(qualifiedAt[lead.id])) : '—'}
+                </td>
+              ) : null}
             </tr>
           ))}
         </tbody>
