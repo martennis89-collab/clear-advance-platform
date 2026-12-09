@@ -25,7 +25,7 @@ export function escapeHtml(value: string): string {
 
 export async function notifyNewLead(args: {
   organization: Pick<Organization, 'slug' | 'name' | 'notification_email' | 'timezone' | 'locale'>
-  lead: Pick<Lead, 'id' | 'name' | 'phone_e164' | 'email' | 'utm_source' | 'utm_campaign' | 'qualification'>
+  lead: Pick<Lead, 'id' | 'name' | 'phone_e164' | 'email' | 'utm_source' | 'utm_campaign' | 'utm_content' | 'qualification'>
 }): Promise<void> {
   /*
    * The platform's own sender, and deliberately its own credential.
@@ -65,6 +65,10 @@ export async function notifyNewLead(args: {
     [t('Телефон', 'Phone'), args.lead.phone_e164],
     [t('Имейл', 'Email'), args.lead.email ?? '—'],
     [t('Кампания', 'Campaign'), campaign || '—'],
+    // utm_content is where a landing page's ad URLs name the individual ad, so
+    // reception and the owner see which creative produced the call without
+    // opening the console. Shown as sent: the platform does not know ad names.
+    [t('Реклама', 'Ad'), args.lead.utm_content || '—'],
   ]
     .map(
       ([label, value]) =>
