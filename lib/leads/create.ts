@@ -250,6 +250,7 @@ export async function createLead(
       email: lead.email,
       utm_source: row.utm_source,
       utm_campaign: row.utm_campaign,
+      utm_content: row.utm_content,
       qualification: lead.qualification,
     },
   })
