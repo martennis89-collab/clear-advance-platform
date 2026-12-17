@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
-import { buildPayload, type DeliveryPayload } from '@/lib/delivery/payload'
+import { buildPayload, sanitiseAttribution, type DeliveryPayload } from '@/lib/delivery/payload'
+import { eventPolicy } from '@/lib/delivery/event-policy'
 import {
   buildMetaBody,
   metaAcceptedEvents,
@@ -27,6 +28,15 @@ const REQUEST_TIMEOUT_MS = 10_000
 /** Meta accepts an event_time no older than this, and never a future one. */
 const SEVEN_DAYS_MS = 7 * 86400_000
 
+/**
+ * How long one run keeps claiming and sending. The route's maxDuration is 60s
+ * and one send may take REQUEST_TIMEOUT_MS, so no new send starts after this.
+ * Anything claimed but not sent is released when its 2-minute claim lapses
+ * (claim_event_deliveries) and goes in the next run: delayed, never lost, and
+ * its attempt count is untouched.
+ */
+const RUN_BUDGET_MS = 40_000
+
 /** 1m, 2m, 4m ... capped at 6h. Long enough to ride out an outage. */
 function backoffMs(attempts: number): number {
   return Math.min(2 ** attempts * 60_000, 6 * 60 * 60 * 1000)
@@ -49,10 +59,25 @@ interface DueDelivery {
 export async function dispatchDueEvents(
   batchSize = 50,
   client?: SupabaseClient,
+  budgetMs = RUN_BUDGET_MS,
 ): Promise<DispatchResult> {
   const admin = client ?? createSupabaseAdminClient()
-  const due = await claimDeliveries(admin, batchSize)
-  return deliverClaimed(admin, due)
+  const deadline = Date.now() + budgetMs
+  const total: DispatchResult = { considered: 0, delivered: 0, failed: 0, skipped: 0 }
+
+  // claim_event_deliveries hands out at most 5 at a time (0016). Claiming once
+  // meant a run asked for 200 sent 5 - the daily Vercel cron drained 5 a day -
+  // so keep claiming until the batch is used, the queue is empty, or time is up.
+  while (total.considered < batchSize && Date.now() < deadline) {
+    const due = await claimDeliveries(admin, batchSize - total.considered)
+    if (due.length === 0) break
+    const result = await deliverClaimed(admin, due, deadline)
+    total.considered += result.considered
+    total.delivered += result.delivered
+    total.failed += result.failed
+    total.skipped += result.skipped
+  }
+  return total
 }
 
 /** Deliver one newly-created event without draining another client's queue. */
@@ -87,6 +112,7 @@ async function claimDeliveries(
 async function deliverClaimed(
   admin: SupabaseClient,
   due: DueDelivery[],
+  deadline = Number.POSITIVE_INFINITY,
 ): Promise<DispatchResult> {
   const result: DispatchResult = {
     considered: due.length,
@@ -96,6 +122,11 @@ async function deliverClaimed(
   }
 
   for (const delivery of due) {
+    // Out of time: leave the rest claimed; the claim lapses and they go next run.
+    if (Date.now() >= deadline) {
+      result.considered -= 1
+      continue
+    }
     const outcome = await deliverOne(admin, delivery)
     result[outcome] += 1
   }
@@ -111,26 +142,37 @@ async function deliverOne(
     admin
       .from('integrations')
       .select(
-        'id, provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code',
+        'id, provider, endpoint_url, secret_encrypted, enabled, test_mode, meta_pixel_id, meta_capi_token_encrypted, meta_test_event_code, approved_events',
       )
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
     admin
       .from('tracking_events')
-      .select('event_name, event_id, occurred_at, value_minor, currency, lead_id, commerce_order_id')
+      .select('event_name, event_id, occurred_at, value_minor, currency, lead_id, commerce_order_id, source_id')
       .eq('id', delivery.tracking_event_id)
       .eq('organization_id', delivery.organization_id)
       .maybeSingle(),
   ])
 
+  // Permanent: no retry brings a missing row back. Marked failed without the
+  // flag, the claim's 2-minute lease made it come round again for ever.
   if (!event) {
-    await mark(admin, delivery.id, { status: 'failed', last_error: 'event missing' })
+    await failure(admin, delivery.id, delivery.attempts + 1, 'event missing', true)
     return 'failed'
   }
 
   // The integration may have been added or disabled since the row was queued.
   if (!integration?.enabled) {
     await mark(admin, delivery.id, { status: 'skipped_no_integration' })
+    return 'skipped'
+  }
+
+  // The client decides what may leave the platform. An event that is not on the
+  // list stays in the CRM and in tracking_events; it is just not sent. Not replayed
+  // when approved later (see META_EVENT_ALLOWLIST.md): the requeue trigger only
+  // wakes skipped_no_integration, on purpose.
+  if (!eventPolicy(integration.approved_events, event.event_name).send) {
+    await mark(admin, delivery.id, { status: 'skipped_event_not_approved', last_error: null })
     return 'skipped'
   }
 
@@ -183,7 +225,7 @@ async function deliverOne(
   ])
 
   if (!lead || !organization) {
-    await mark(admin, delivery.id, { status: 'failed', last_error: 'lead missing' })
+    await failure(admin, delivery.id, delivery.attempts + 1, 'lead missing', true)
     return 'failed'
   }
 
@@ -192,6 +234,27 @@ async function deliverOne(
   if (!lead.consent_marketing) {
     await mark(admin, delivery.id, { status: 'skipped_no_consent' })
     return 'skipped'
+  }
+
+  // A sale voided as a correction before its Purchase went out must not go out
+  // now. Permanent: the corrected amount is a new sale with its own event.
+  if (event.event_name === 'sale' && event.source_id) {
+    const { data: sale } = await admin
+      .from('sales')
+      .select('voided_at')
+      .eq('id', event.source_id)
+      .eq('organization_id', delivery.organization_id)
+      .maybeSingle()
+    if (sale?.voided_at) {
+      await failure(
+        admin,
+        delivery.id,
+        delivery.attempts + 1,
+        'The sale was voided as a correction, so its Purchase is not sent.',
+        true,
+      )
+      return 'failed'
+    }
   }
 
   // Meta refuses an event_time in the future, or older than the seven days it
@@ -208,7 +271,7 @@ async function deliverOne(
       admin,
       delivery.id,
       delivery.attempts + 1,
-      'The recorded date is in the future. Correct it on the sale or appointment, then retry.',
+      'The recorded date is in the future. Void the sale and record it again with the right date, or correct the appointment, then retry.',
       true,
     )
     return 'failed'
@@ -280,7 +343,8 @@ async function sendToContainer(
   const response = await fetch(integration.endpoint_url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(payload),
+    // A container fans out to Meta, so it gets the same reduced URL.
+    body: JSON.stringify({ ...payload, attribution: sanitiseAttribution(payload.attribution) }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
 

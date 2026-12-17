@@ -6,7 +6,7 @@
  * anything itself there would be two normalisation rules to keep in agreement,
  * and they would eventually disagree.
  */
-import type { DeliveryPayload } from './payload'
+import { safeSourceUrl, type DeliveryPayload } from './payload'
 
 // Keep aligned with Meta's maintained server-side GTM template. Pinning the
 // version makes a future API change deliberate instead of silently changing
@@ -53,11 +53,10 @@ export function buildMetaBody(
     user_data: userData,
   }
 
-  if (
-    payload.action_source === 'website' &&
-    typeof payload.attribution.landing_page === 'string'
-  ) {
-    event.event_source_url = payload.attribution.landing_page
+  if (payload.action_source === 'website') {
+    // Scheme and host only, whatever the payload carried (see safeSourceUrl).
+    const url = safeSourceUrl(payload.attribution.landing_page)
+    if (url) event.event_source_url = url
   }
 
   if (payload.value !== undefined) {

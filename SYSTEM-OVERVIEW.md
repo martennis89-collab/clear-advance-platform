@@ -271,6 +271,11 @@ Notes:
 
 - **Money is always an integer in minor units** (`amount_minor`; 2990 = 29.90
   BGN). Never a float. `lib/money.ts` is the only place that formats it.
+- **A sale is never edited or deleted** (`0042`). A mistake is voided once,
+  with a reason, and the right amount recorded as a new sale; revenue counts
+  only sales that are not voided, and a voided sale's unsent `Purchase` is
+  not delivered. The console's sale form carries a one-time key
+  (`source_system = 'console'`), so a double submit records one sale.
 - `sales.occurred_at` is stored separately from `created_at` because Google's
   offline-conversion import wants *when the sale happened*, not when it was
   typed in.
@@ -295,6 +300,14 @@ new ─▶ contacted ─▶ qualified ─▶ booked ─▶ attended ─▶ won
 - Booking an appointment advances the lead to `booked`; marking one `attended`
   advances it to `attended`; recording a sale advances it to `won` — each **in
   the same database transaction** as the domain write.
+- **Dashboard numbers are counted in Postgres (`0043`).** `funnel_summary()` and
+  `conversion_signal_summary()` (security invoker, so RLS decides what each
+  caller sees) feed the clinic overview, the admin client list and the
+  conversion-signal table through `lib/funnel.ts`. Never tally rows in a page:
+  Supabase returns at most 1,000 per request, so an in-memory count silently
+  stops growing. Real leads only (`is_test` is counted apart); revenue is active
+  sales in the organisation's currency; a failed query shows "—", never 0. Lead
+  lists are paged (`lib/lead-list.ts`, 50 per page).
 
 ### 7.2 Conversion event stream (`lib/events.ts`, table `tracking_events`)
 
@@ -318,6 +331,11 @@ Rules that make this stream trustworthy:
   pixel and the server-side copy **deduplicate into one conversion** at Meta.
 - **A `won` lead with no `sale` emits nothing.** A valueless conversion is
   exactly the signal we are trying to stop sending.
+- **One conversion per lead per stage** (`0041`). `lead_qualified`,
+  `appointment_booked` and `appointment_attended` use the event id
+  `<lead id>:<event name>` and are emitted only the first time a lead reaches
+  that stage; moving a lead back and forth is kept in `lead_status_history`
+  but sends nothing new. Every sale is still its own `Purchase`.
 
 ---
 
@@ -420,7 +438,11 @@ distinct.
 
 ### 8.6 `GET /api/health`
 
-`{ ok:true, service:'clear-advance-platform' }`.
+Public, for an uptime monitor. Calls `public.health_check()` (`0044`) with the
+anon key, the one function the anonymous role may run, within 3 s.
+`200 { ok:true, service, database:'ok' }` when the database answered,
+`503 { ok:false, service, database:'unavailable' }` when it did not. No error
+text ever leaves; `Cache-Control: no-store`.
 
 ---
 
@@ -478,6 +500,16 @@ distinct.
 - **Claiming is atomic** (`SELECT … FOR UPDATE SKIP LOCKED`-style lease), so two
   workers never send the same event; delivery rows and events are bound to the
   same org by a composite FK even for service-role code.
+- **One run drains up to its batch.** `claim_event_deliveries` hands out 5 at a
+  time; `dispatchDueEvents` keeps claiming until the batch (≤200) is used, the
+  queue is empty, or 40 s have passed. Unsent claims lapse after 2 minutes and go
+  in the next run, with no attempt used. A row whose event or lead no longer
+  exists fails **permanently**.
+- **Tracking health is counted in SQL** (`delivery_health_summary()`, `0045`):
+  delivered, queued, retryable failures, permanent failures, skipped, and
+  **stalled** (waiting more than 15 minutes past due: the per-minute dispatch
+  job is not draining the queue). Shown on each client page and, for failing or
+  stalled clients, in the `/admin` list.
 - **PII is SHA-256 hashed in `buildPayload`** — the single normalisation point —
   before anything leaves. No raw name/phone/email reaches a tagging container.
 - **Meta constraints:** `event_time` within the last 7 days and never in the
@@ -613,6 +645,14 @@ curl -X POST http://localhost:3100/api/v1/leads \
 | `npm run verify:ingestion` | Lead validation, consent gating, touch sanitisation, retention purge. |
 | `npm run verify:delivery` | Drives both destinations through the real dispatcher: recovery, concurrency-safe claiming, per-client keys/pixels/receivers, no raw PII or plaintext secret leaves. |
 | `npm run verify:outcomes` | `/api/v1/outcomes` → domain rows → triggered events. |
+| `npm run typecheck` | Regenerates Next's route types (`next typegen`), then `tsc`. A stale `.next` cannot fail it. |
+
+**CI (`.github/workflows/ci.yml`)** runs on every pull request and push to
+`main`. Job `checks` runs typecheck, `npm test` and `npm run build`. Job
+`delivery` starts a throwaway local Supabase (all migrations), runs `next dev`,
+waits for `/api/health`, then runs `npm run verify:delivery` against a local
+Meta stand-in. No production secret is used. To make a red check block merging,
+require both jobs in the branch protection rule for `main`.
 
 Stape delivery is proven only against local stand-ins so far — not yet against a
 real container (`STAPE.md`, waiting on DNS + GTM).

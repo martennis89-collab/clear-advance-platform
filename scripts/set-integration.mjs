@@ -68,6 +68,9 @@ if (error) {
   process.exit(1)
 }
 
+// A destination created here sends nothing until a platform admin approves events
+// in the console (Approved events). An existing row keeps whatever it had.
+console.log('Note: events are only sent once approved at /admin/clients/' + slug + ' (Approved events).')
 console.log(`${org.name}: ${enabled ? 'enabled' : 'disabled'}${testMode ? ' (test mode)' : ''} -> ${endpoint}`)
 if (org.domain && !endpoint.includes(org.domain)) {
   console.warn(`Warning: the endpoint is not on ${org.domain}. First-party cookies need the same registrable domain as the landing page.`)

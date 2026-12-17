@@ -42,6 +42,41 @@ function actionSource(name: TrackingEventName): 'website' | 'system_generated' {
   return name === 'lead_created' ? 'website' : 'system_generated'
 }
 
+/**
+ * The page a lead came from, reduced to scheme and host.
+ *
+ * `landing_page` is whatever the landing page posted: up to 500 characters of
+ * caller-controlled text. A query string can carry quiz answers, an email
+ * address or any parameter a page decides to add; a fragment or embedded
+ * credentials can carry more; and a path can name a treatment, a condition or
+ * a person. Meta's health and wellness restrictions treat anything after the
+ * domain as potentially prohibited, and the URL also lands in logs and Events
+ * Manager. Meta needs an event_source_url on a website event, not the page, so
+ * we send the site and nothing after it.
+ *
+ * Anything that is not an http(s) URL is dropped rather than repaired.
+ */
+export function safeSourceUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const text = raw.trim()
+  if (!text || text.length > 2048 || /[\u0000-\u001f\u007f\s]/.test(text)) return null
+  try {
+    const url = new URL(text)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null
+    if (!url.hostname) return null
+    return `${url.protocol}//${url.host}/`
+  } catch {
+    return null
+  }
+}
+
+/** Applies safeSourceUrl to the one attribution field that is a URL. */
+export function sanitiseAttribution(attribution: Record<string, string>): Record<string, string> {
+  const { landing_page, ...rest } = attribution
+  const safe = safeSourceUrl(landing_page)
+  return safe ? { ...rest, landing_page: safe } : rest
+}
+
 export interface DeliveryPayload {
   client: string
   event_name: TrackingEventName
@@ -109,7 +144,8 @@ export function buildPayload(args: {
     const value = asString(lead[key])
     if (value) attribution[key] = value
   }
-  if (lead.landing_page) attribution.landing_page = lead.landing_page
+  const landingPage = safeSourceUrl(lead.landing_page)
+  if (landingPage) attribution.landing_page = landingPage
 
   const payload: DeliveryPayload = {
     client: args.organizationSlug,

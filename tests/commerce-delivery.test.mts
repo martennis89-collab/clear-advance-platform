@@ -23,7 +23,7 @@ test('signed HTTP purchase → PostgreSQL trigger → Meta receipt, duplicate pr
   const query = async (sql: string,values: unknown[] = []) => (await db.query<Record<string,any>>(sql,values)).rows
   try {
     const [org] = await query(`insert into organizations(slug,name,industry,currency,timezone,client_type,locale,default_phone_country) values('http-test','HTTP test','retail','EUR','UTC','ecommerce','en','GB') returning id`)
-    const [destination] = await query(`insert into integrations(organization_id,provider,meta_pixel_id,meta_capi_token_encrypted,enabled,test_mode,meta_test_event_code) values($1,'meta_capi','123456',$2,true,true,'TEST123') returning id`,[org.id,encryptSecret('test-token')])
+    const [destination] = await query(`insert into integrations(organization_id,provider,meta_pixel_id,meta_capi_token_encrypted,enabled,test_mode,meta_test_event_code,approved_events) values($1,'meta_capi','123456',$2,true,true,'TEST123','{lead_created,lead_qualified,appointment_booked,appointment_attended,sale}') returning id`,[org.id,encryptSecret('test-token')])
     const secret = 'whsec_testEndpointSecret'
     const [connection] = await query(`insert into commerce_connections(organization_id,integration_id,provider,name,signing_secret_encrypted,enabled,source_url,consent_notice_verified) values($1,$2,'stripe','Test',$3,true,'https://store.example',true) returning id`,[org.id,destination.id,encryptSecret(secret)])
     const send = async (suffix: string, key=secret, overrides: Record<string,unknown> = {}) => {
