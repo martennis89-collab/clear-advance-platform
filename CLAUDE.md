@@ -84,6 +84,10 @@ is as narrow as that one. Keep it that narrow:
   recipient, nothing configurable per client, no rules, templates or workflow builder.
 - Sent once per lead (`leads.clinic_alerted_at`). A failed send releases the claim so
   saving the stage again retries; it never blocks the stage change itself.
+- Its delivery is shown on the lead page (asked for by Martin on 2026-12-09): the
+  provider's message id and its last reported state are kept on the lead
+  (`lib/alert-delivery.ts`, migration 0041, `/api/v1/alerts/resend`). One message, one
+  current state: no event log, no resend button, no delivery report or dashboard.
 - If a client asks for anything beyond that (another stage, SMS, reminders, a second
   recipient, per-client wording), **stop and ask** rather than extending it.
 

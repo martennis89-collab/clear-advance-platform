@@ -80,6 +80,13 @@ export interface Lead {
   booking_note: string | null
   /** When the clinic was alerted that this lead is ready to book. */
   clinic_alerted_at: string | null
+  /** The mail provider's id of that alert. Null for alerts sent before delivery was tracked. */
+  clinic_alert_email_id: string | null
+  /** Where the alert was sent. */
+  clinic_alert_to: string | null
+  /** Last delivery state the provider reported (lib/alert-delivery.ts). */
+  clinic_alert_status: 'sent' | 'delayed' | 'delivered' | 'opened' | 'bounced' | 'complained' | 'failed' | null
+  clinic_alert_status_at: string | null
 }
 
 export interface LeadStatusHistory {

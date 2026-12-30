@@ -134,12 +134,15 @@ export function buildBookingAlert(args: {
 }
 
 export type SendResult = 'sent' | 'skipped' | 'failed'
+/** A send that went out, with what is needed to follow it: the provider's message id and where it went. */
+export interface SentAlert { result: 'sent'; email_id: string | null; to: string }
+export type SendOutcome = SendResult | SentAlert
 
 export async function sendBookingAlert(args: {
   organization: OrgForAlert
   lead: LeadForAlert
   note: string | null
-}): Promise<SendResult> {
+}): Promise<SendOutcome> {
   const apiKey = process.env.RESEND_API_KEY
   const from = process.env.NOTIFICATION_FROM_EMAIL
   const to = args.organization.booking_alert_email
@@ -168,7 +171,16 @@ export async function sendBookingAlert(args: {
       console.error('[booking-alert] Resend responded', res.status, { organization: args.organization.slug })
       return 'failed'
     }
-    return 'sent'
+    // The id is what a delivery report is matched on. A send without one still
+    // counts as sent: the clinic was mailed, we just cannot follow the message.
+    let emailId: string | null = null
+    try {
+      const body = (await res.json()) as { id?: unknown }
+      if (typeof body?.id === 'string' && body.id) emailId = body.id
+    } catch {
+      /* no body: sent, not followable */
+    }
+    return { result: 'sent', email_id: emailId, to }
   } catch (err) {
     console.error('[booking-alert] request failed', { organization: args.organization.slug }, err)
     return 'failed'
@@ -184,6 +196,8 @@ export async function sendBookingAlert(args: {
 export interface AlertStore {
   claim(leadId: string, organizationId: string): Promise<LeadForAlert | null>
   release(leadId: string, organizationId: string): Promise<void>
+  /** Remember which message was sent and where, so its delivery can be shown. Optional: an alert works without it. */
+  record?(leadId: string, organizationId: string, sent: { email_id: string | null; to: string }): Promise<void>
 }
 
 export async function alertClinicIfReady(args: {
@@ -191,7 +205,7 @@ export async function alertClinicIfReady(args: {
   organization: OrgForAlert
   leadId: string
   note: string | null
-  send?: typeof sendBookingAlert
+  send?: (args: { organization: OrgForAlert; lead: LeadForAlert; note: string | null }) => Promise<SendOutcome>
 }): Promise<'sent' | 'no_recipient' | 'already_alerted' | 'failed'> {
   const { store, organization, leadId, note, send = sendBookingAlert } = args
 
@@ -202,8 +216,20 @@ export async function alertClinicIfReady(args: {
   const lead = await store.claim(leadId, organization.id)
   if (!lead) return 'already_alerted'
 
-  const result = await send({ organization, lead, note })
-  if (result === 'sent') return 'sent'
+  const outcome = await send({ organization, lead, note })
+  const result = typeof outcome === 'string' ? outcome : outcome.result
+  if (result === 'sent') {
+    // Recording is for the status display only: a problem here must not turn a
+    // delivered alert into a retry that mails the clinic twice.
+    if (store.record) {
+      try {
+        await store.record(leadId, organization.id, typeof outcome === 'string' ? { email_id: null, to: organization.booking_alert_email } : { email_id: outcome.email_id, to: outcome.to })
+      } catch (err) {
+        console.error('[booking-alert] delivery record not saved', { lead: leadId }, err instanceof Error ? err.message : err)
+      }
+    }
+    return 'sent'
+  }
 
   // Not delivered, so the clinic does not know. Hand the claim back so that
   // saving the stage again retries instead of the lead being silently lost.

@@ -104,7 +104,8 @@ test('sends to the clinic address through Resend', () =>
       return { ok: true, status: 200 }
     }) as unknown as typeof fetch
     const result = await sendBookingAlert({ organization: org, lead, note: null })
-    assert.equal(result, 'sent')
+    // a send now also says which message it was and where it went (tests/alert-delivery.test.mts)
+    assert.equal(typeof result === 'string' ? result : result.result, 'sent')
     assert.equal(call?.url, 'https://api.resend.com/emails')
     assert.deepEqual(call?.body.to, ['clinic@example.bg'])
     assert.equal(call?.body.from, 'Clear Advance <alerts@clearadvance.eu>')
