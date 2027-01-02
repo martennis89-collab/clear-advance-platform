@@ -5,7 +5,7 @@ import { SAMPLE_VALUES, TAGS, renderIssue } from '@/lib/newsletter/render'
 import { type MasterRow } from '@/lib/newsletter/service'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 import type { Organization } from '@/lib/types'
-import { giveToClinics, recordReview, saveArticle, setArticleStatus } from '../../actions'
+import { giveToClinics, saveArticle, setArticleStatus } from '../../actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -37,7 +37,6 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
     { clinicName: SAMPLE_VALUES['clinic.name'], locale: m.locale },
   )
   const notes = (m.sources ?? []).filter((s) => s.internal)
-  const reviewed = m.medical_review_status === 'reviewed'
 
   return (
     <section className="flex flex-col gap-6">
@@ -45,8 +44,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         <Link href="/admin/education/library" className="text-xs text-[var(--color-muted)] underline underline-offset-4">Content library</Link>
         <h1 className="mt-2 text-lg font-medium tracking-tight">№{m.number} · {m.title}</h1>
         <p className="text-sm text-[var(--color-muted)]">
-          Version {m.version} · {m.editorial_status.replace('_', ' ')} ·{' '}
-          {reviewed ? <span className="text-emerald-700">reviewed by {m.reviewed_by_name}</span> : <span className="text-amber-700">not reviewed by a clinician</span>}
+          Version {m.version} · {m.editorial_status === 'ready' ? 'ready for clinics' : m.editorial_status.replace('_', ' ')}
         </p>
       </div>
 
@@ -56,7 +54,7 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
         <form action={saveArticle} className={`${PANEL} flex flex-col gap-3`}>
           <h2 className="text-sm font-medium">Text</h2>
           <p className="text-xs text-[var(--color-muted)]">
-            Saving a change to the text counts a new version and puts the clinical review back to &quot;not reviewed&quot;. Clinics that already approved or scheduled their copy keep the reviewed text they have.
+            Saving a change to the text counts a new version. A clinic&apos;s copy takes the new text when you hand the article over again below; that makes the copy unchecked again, and it keeps its send time. A copy that is being sent or was sent keeps the text it has.
           </p>
           <input type="hidden" name="id" value={m.id} />
           <label className={LABEL}>Title<input type="text" name="title" required maxLength={200} defaultValue={m.title} className={INPUT} /></label>
@@ -85,40 +83,28 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
 
       <div className="grid gap-6 lg:grid-cols-2">
         <div className={PANEL}>
-          <h2 className="text-sm font-medium">For the reviewer: statements to check</h2>
+          <h2 className="text-sm font-medium">Statements worth checking before it goes out</h2>
           {notes.length ? (
             <ul className="mt-2 list-disc pl-5 text-sm">
               {notes.map((n, i) => <li key={i}>{n.note}</li>)}
             </ul>
           ) : <p className="mt-2 text-sm text-[var(--color-muted)]">No notes.</p>}
-          <p className="mt-3 text-xs text-[var(--color-muted)]">These notes never appear in an e-mail. No source is cited in the article because none has been checked yet.</p>
+          <p className="mt-3 text-xs text-[var(--color-muted)]">These notes never appear in an e-mail. No source is cited in the article because none has been checked.</p>
         </div>
 
         <div className={PANEL}>
-          <h2 className="text-sm font-medium">Clinical review</h2>
-          {reviewed ? <p className="mt-2 text-sm">Version {m.version} reviewed by {m.reviewed_by_name}{m.reviewed_at ? ` on ${m.reviewed_at.slice(0, 10)}` : ''}.</p> : null}
-          <form action={recordReview} className="mt-3 flex flex-col gap-3">
-            <input type="hidden" name="id" value={m.id} />
-            <label className={LABEL}>
-              Reviewer: full name and speciality
-              <input type="text" name="reviewer" required minLength={5} maxLength={160} placeholder="д-р … , ортодонт" className={INPUT} />
-            </label>
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" name="confirm" value="yes" required className="mt-1" />
-              <span>This clinician read exactly version {m.version} and agreed it may be sent to patients as general education.</span>
-            </label>
-            <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" name="ready" value="yes" className="mt-1" />
-              <span>Mark it ready for clinics</span>
-            </label>
-            <button type="submit" className={`${PRIMARY} w-fit`}>Record the review</button>
-          </form>
-          <div className="mt-4 flex flex-wrap gap-2 border-t border-[var(--color-line)] pt-3">
-            {(['draft', 'in_review', 'retired'] as const).filter((s) => s !== m.editorial_status).map((status) => (
+          <h2 className="text-sm font-medium">Editorial status</h2>
+          <p className="mt-2 text-sm text-[var(--color-muted)]">
+            &quot;Ready&quot; is Clear Advance&apos;s own decision that the text is finished. No reviewer is named. What checks an issue is each clinic, and Clear Advance, approving or disapproving the clinic&apos;s copy - and an issue nobody has checked by its send time is approved automatically.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {(['ready', 'draft', 'in_review', 'retired'] as const).filter((s) => s !== m.editorial_status).map((status) => (
               <form key={status} action={setArticleStatus}>
                 <input type="hidden" name="id" value={m.id} />
                 <input type="hidden" name="status" value={status} />
-                <button type="submit" className={BUTTON}>{status === 'draft' ? 'Back to draft' : status === 'in_review' ? 'Mark in review' : 'Retire'}</button>
+                <button type="submit" className={status === 'ready' ? PRIMARY : BUTTON}>
+                  {status === 'ready' ? 'Mark ready for clinics' : status === 'draft' ? 'Back to draft' : status === 'in_review' ? 'Mark in review' : 'Retire'}
+                </button>
               </form>
             ))}
           </div>
@@ -142,6 +128,9 @@ export default async function ArticlePage({ params, searchParams }: { params: Pr
           </label>
           <button type="submit" className={PRIMARY}>Hand over / bring up to date</button>
         </form>
+        <p className="mt-2 text-xs text-[var(--color-muted)]">
+          A new copy is given the clinic&apos;s next free weekly slot at once and starts unchecked. If nobody at the clinic or at Clear Advance approves or disapproves it by then, it is approved automatically at that time and sent - provided sending is switched on for that clinic.
+        </p>
         {clinics.length === 0 ? <p className="mt-2 text-xs text-[var(--color-muted)]">No clinic has the module switched on.</p> : null}
       </div>
     </section>

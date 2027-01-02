@@ -4,6 +4,8 @@
 
 **Live since 22 November 2026:** migrations 0036 and 0037 are applied to production and the code is deployed. The module is on for every clinic by default (section 13); sending is off everywhere.
 
+**Approval model changed on 31 December 2026 (section 14).** There is no named clinical reviewer, an issue is scheduled when it is handed over, and an issue nobody approved or disapproved by its send time is approved automatically. Section 14 supersedes every statement below about a clinician's review, about approval being needed before scheduling, and about delegation.
+
 Read section 12 first: it records what was decided and added after the first write-up, and it supersedes the "no provider" statements in sections 3 and 8-10.
 
 Specification: "ClearAdvance Weekly Dental Education — Rebuild Plan v2.1" and its master prompt, supplied by Martin on 22 November 2026. The unlock and its limits are in `CLAUDE.md`.
@@ -73,7 +75,7 @@ Every clinic table has `organization_id`, RLS and its policies in the same migra
 | `newsletter_permission_events` | Append-only evidence: opt-in, documented other basis, review required, withdrawn; source, wording version, evidence | Staff insert; nobody updates or deletes |
 | `newsletter_suppressions` | What stops mail to an address for this clinic, kept by hash so it survives erasure | Staff, the provider callback, the unsubscribe page. A bounce or complaint cannot be lifted from the application |
 | `newsletter_subscriber_state` (view) | Where each subscriber stands and why - the only place that rule is written | - |
-| `newsletter_master_issues` | The library. Platform-wide, so no `organization_id` and no clinic can read it | Operator. Editing the text resets its review |
+| `newsletter_master_issues` | The library. Platform-wide, so no `organization_id` and no clinic can read it | Operator. Editing the text is a new version |
 | `newsletter_issues` | A clinic's copy: text, version, status, approval, send time (UTC) and zone, snapshot of what was sent | Made only by `newsletter_adopt_master`. Staff edit intro and sign-off; a trigger holds the state machine |
 | `newsletter_recipient_decisions` | For every subscriber at the moment of sending: included or not, and why | Worker only |
 | `newsletter_deliveries` | One row per person per issue, with the exact message and what became of it | Worker and provider callback only |
@@ -86,9 +88,9 @@ Deviations from the specification's suggested model, each on purpose: schedules 
 
 - **Eligibility is one function**, `decide` in `lib/newsletter/domain.ts`. It has no argument for a lead's status. Order of reasons: complaint, bounce, unsubscribed, clinic's stop, "do not contact" on the patient record, invalid address, no permission, other language, paused by the subscriber, fortnightly off-week, already sent.
 - **"Subscribed" needs evidence.** `addSubscriber` and `recordPermission` refuse an opt-in without it. Bringing enquiries in (`importLeadsForReview`) creates "no permission - review" and nothing else.
-- **The article is the library's reviewed text.** A clinic's copy records which version it holds and who reviewed it. A person edits only the introduction and sign-off; the database refuses a typed-over article and refuses approval of an unreviewed one.
-- **An approval is of one version.** Any change of wording is a new version, clears the approval and removes the schedule.
-- **Who approves.** A clinic owner or admin. An assigned agency manager only if the clinic set `approval_policy = 'delegated'` itself, with a note of who agreed; the approval is then recorded as delegated.
+- **The article is the library's text.** A clinic's copy records which version it holds. A person edits only the introduction and sign-off; the database refuses a typed-over article. *(No reviewer is named: section 14.)*
+- **An approval is of one version.** Any change of wording is a new version and makes the issue unchecked again. It keeps its send time. *(Section 14.)*
+- **Who approves or disapproves.** A clinic owner or admin, or the platform admin assigned to that clinic. An issue nobody checked by its send time is approved automatically. *(Section 14.)*
 - **Sending** (`dispatchIssue`): blockers are checked, the issue is claimed in one statement, every subscriber is decided on again and the decision written, one delivery row per person is inserted under a unique key, and the stop switches are re-read every twenty messages. Late is not sent: after six hours an unsent issue is paused for a person to reschedule.
 - **Accepted is not delivered.** `accepted_at` is the provider taking the message; `delivered_at` is set only by a provider callback. No screen shows the first as the second.
 - **Unsubscribe** touches one row of one clinic. The same address on another clinic's list has its own row and its own token.
@@ -152,7 +154,7 @@ Found and fixed during that walk-through: an unscheduled issue was offered a slo
 | D1 | ~~Provider architecture~~ **Decided 22 November 2026: one shared Resend account, each message through the send API, this application as every clinic's list** | Adapter written, off (section 12) |
 | D2 | **How often the worker runs, and from where.** An issue is due at a time of day; `vercel.json` has only daily jobs | Not scheduled |
 | D3 | **Legal review** of newsletter consent under Bulgarian law, of the consent wording on forms, and of whether any basis other than opt-in may be relied on | Only a recorded opt-in, or a basis a named person documented, makes anyone eligible |
-| D4 | **Clinical reviewer(s)** for the library, and whether one review serves every clinic | A named review is required per article version; nothing is reviewed |
+| D4 | ~~Clinical reviewer(s) for the library~~ **Decided 31 December 2026: no named clinical reviewer** | Nothing gates on a review (section 14) |
 | D5 | **Where the opt-in sits on the form.** Built both ways on a branch of `snap-invisalign-lp` (section 12); the choice, and the legal check it needs, are Martin's | Platform side done; landing page not merged |
 | D6 | Whether newly enabled clinics should still be given the old conversion sequences | Unchanged |
 | D7 | **SNAP's patient language**, and therefore whether PR 28 should be merged | The newsletter is Bulgarian for everyone; PR 28 left open |
@@ -170,7 +172,7 @@ Nothing below has been done. Each line needs Martin's go-ahead where it says so.
 - [x] Apply `0036_newsletter.sql` to a non-production database and run the screens there with invented people (done locally, 22 November 2026; see section 8).
 - [ ] Apply `0036` to production. *(Martin's approval.)*
 - [ ] `/admin/education`: switch the module on for SNAP; assign the manager; load the twelve drafts.
-- [ ] A named clinician reviews the first issues; the review is recorded per article.
+- [x] ~~A named clinician reviews the first issues.~~ Removed by Martin's decision of 31 December 2026: the clinic and Martin approve or disapprove each issue, and silence approves it at its send time (section 14).
 - [ ] SNAP's sending domain: SPF, DKIM, DMARC; sender address set; marked verified only after checking.
 - [ ] SNAP's owner: settings (day, time, reply address, telephone, website, address), approval policy decided in writing.
 - [ ] Privacy notice and consent wording reviewed (D3); a newsletter checkbox on SNAP's form (D5).
@@ -256,6 +258,52 @@ What "on by default" does and does not do:
 - Every clinic's users see Patient education, and `/api/v1/config` tells each clinic's form that a newsletter exists. A form shows the box only if its own code has it: today that is SNAP's page only. The other landing pages (Kamborlieva, Anton Petev, …) are separate repositories and are unchanged.
 - **Nothing is sent.** `NEWSLETTER_SENDING` is unset, the global switch is paused, every clinic's sending switch is off, no clinic has a newsletter sender address, no article is reviewed, and the worker is not scheduled.
 - People who tick the box from now on are recorded as subscribers with their evidence. They will receive nothing until all of the above is done, so the list can grow before the first issue.
+
+## 14. Approval model (Martin, 31 December 2026; migration 0041)
+
+### What was decided
+
+- Clear Advance writes the articles. **No named clinical reviewer** is recorded or required.
+- Each clinic gets its copy and can see it. The clinic can **approve** or **disapprove** it. Human approval on Clear Advance's side is Martin himself.
+- **An issue still unchecked at its send time is approved automatically** and sends as scheduled.
+- The pilot is SNAP only. That is a rollout decision, not a restriction in code.
+
+This supersedes two earlier rules: the named clinician's review as a sending gate (removed), and "nothing in code may approve an issue" (narrowly superseded by automatic approval at send time, and only that).
+
+### How it is read and built
+
+A clinic's approve or disapprove and Martin's are both human decisions; a disapproval by either stops that clinic's issue; silence from everyone approves it at its send time.
+
+- **Three separate facts about an issue.** Where it is (`status`), whether a person approved exactly this version (`approved_version = version`), and whether someone said no (`status = 'disapproved'`). `checkState` in `lib/newsletter/domain.ts` names them: approved, disapproved, unchecked.
+- **Scheduling before approval: a copy is given its slot when it is handed over.** `newsletter_adopt_master` gives a new copy the clinic's next free weekly slot (clinic's day and time, same clash rule) and it starts unchecked. This was chosen over "someone schedules each unchecked issue by hand" because only this makes silence mean anything: with nobody acting at all, the issue still has a time. An unchecked issue can also be rescheduled. "Scheduled" is shown with its check state on every screen: *scheduled · unchecked, will be approved automatically at send time* or *scheduled · approved by a person*.
+- **Approve.** The clinic's owner or admin (`approval_kind = 'clinic'`) or the platform admin assigned to that clinic (`'martin'`), of exactly the version on screen. Who, when, which version and which kind are written by the database, not by the caller. `'delegated'` is still readable on old rows and no longer written; the `approval_policy` setting is no longer consulted.
+- **Disapprove.** The same people, with an optional reason. The issue loses its send time and is never claimed. It returns only by "take up again", which puts it back unchecked on the next free slot. It touches that clinic's row only. The agency console lists disapprovals across clinics (`newsletter_agency_disapprovals`: clinic, article number and title, when, by whom, the reason) and counts check states per clinic (`newsletter_agency_checks`); the issue itself still needs an assignment to open.
+- **Automatic approval.** Done by `claim_newsletter_issue`, in the same statement that claims the issue for sending, so it happens at most once under two workers, a retry or a restart. It sets `approval_kind = 'auto'`, `approved_at` = the send moment, `approved_version` = the current version, `approved_by` null, and writes `issue.auto_approved` to the audit trail in the same transaction.
+- **Edits.** Any change of wording - the clinic's intro or sign-off, or a new library version handed over - makes the issue unchecked again and keeps its slot. It does not undo a disapproval.
+
+### The held-issue rule
+
+**Silence approves the scheduled moment, not a later one.** If an unchecked issue cannot go when it is due, it is paused and waits for a person; it does not go out by itself when the gate lifts.
+
+| At its send time the issue is | A gate is closed (env flag, global stop, clinic sending, sender, provider) | Everything is open |
+|---|---|---|
+| Unchecked | Paused at once (`issue.missed`, reason `gate_closed`). Not approved | Approved automatically and sent - unless the worker first saw it more than 30 minutes late (`AUTO_APPROVE_WINDOW_MS`), then paused (`late`) |
+| Approved by a person | Held; sent if the gate opens within 6 hours, else paused (unchanged from before) | Sent |
+| Disapproved, paused or cancelled | Not sent, not approved | Not sent, not approved |
+
+The 30-minute window exists because the worker runs every few minutes, not at the exact second. It is enforced twice: in `dispatchIssue` and inside the claim function itself.
+
+### What did not change
+
+Opt-in only; clinic-owned lists; one recipient per Resend request; no Broadcasts; accepted is not delivered; RLS (an agency user reads a clinic's issues only when assigned; no policy was widened). Every sending gate other than the review and the prior-approval requirement is enforced exactly as before, and before the claim.
+
+### State at the time of this change
+
+Migration 0041 is a file. **It has not been applied to production.** Sending remains off everywhere: `NEWSLETTER_SENDING` is untouched, the global stop is untouched, no clinic's sending switch was touched, and no sender was marked verified by this change.
+
+One consequence to be aware of before switching anything on: once sending is on for a clinic, every article handed to it will go out on its slot unless someone disapproves it. Handing over is now the act that leads to a send.
+
+Not verified: the changed screens have not been opened in a browser (the previous versions were; see section 8 and 12). Migration 0041 has run in the test database only, not on Supabase Postgres.
 
 ## 11. Files
 

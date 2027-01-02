@@ -366,7 +366,7 @@ export async function seedLibrary(db: Db, actor: Actor): Promise<number> {
 /**
  * Start a new article in the library: the next number, a draft, not reviewed.
  * It holds a placeholder body until someone writes it, and like every article
- * it can reach nobody until a named clinician has reviewed the finished text.
+ * it reaches nobody until it is handed to a clinic, whose copy is then checked.
  */
 export async function createMaster(db: Db, i: { title: string; topic: string }, actor: Actor): Promise<string> {
   const title = i.title.trim()
@@ -424,27 +424,12 @@ export async function saveMaster(db: Db, id: string, text: { title: string; subj
 }
 
 /**
- * Record that a named clinician reviewed the current text, and whether it is
- * ready for clinics. The name is the point: "reviewed" without one is refused.
+ * Where an article stands editorially. "Ready" is Clear Advance's own decision
+ * that the text is finished: no reviewer is named and none is required
+ * (Martin, 31 December 2026). What checks an issue is the clinic and Clear
+ * Advance approving or disapproving the clinic's copy.
  */
-export async function setMasterReview(db: Db, id: string, i: { reviewer: string; ready: boolean }, actor: Actor, nowIso: string): Promise<void> {
-  const reviewer = i.reviewer.trim()
-  if (reviewer.length < 5) {
-    throw new NewsletterError({ bg: 'Запишете името и специалността на клинициста, прегледал текста.', en: 'Record the name and speciality of the clinician who reviewed the text.' })
-  }
-  await must(
-    db.from('newsletter_master_issues').update({
-      medical_review_status: 'reviewed',
-      reviewed_by_name: reviewer.slice(0, 160),
-      reviewed_at: nowIso,
-      editorial_status: i.ready ? 'ready' : 'in_review',
-      updated_by: actor.userId,
-    }).eq('id', id),
-    'library review',
-  )
-}
-
-export async function setMasterStatus(db: Db, id: string, status: 'draft' | 'in_review' | 'retired', actor: Actor): Promise<void> {
+export async function setMasterStatus(db: Db, id: string, status: 'draft' | 'in_review' | 'ready' | 'retired', actor: Actor): Promise<void> {
   await must(db.from('newsletter_master_issues').update({ editorial_status: status, updated_by: actor.userId }).eq('id', id), 'library update')
 }
 
@@ -507,36 +492,83 @@ export async function submitForApproval(db: Db, orgId: string, id: string, actor
   await audit(db, orgId, actor, 'issue.submitted', 'issue', id, { version: issue.version })
 }
 
+const WHO_CHECKS: L = {
+  bg: 'Одобрява или не одобрява само клиниката (собственик или администратор) или нейният мениджър от Clear Advance.',
+  en: 'Only the clinic (an owner or admin) or its Clear Advance manager approves or disapproves an issue.',
+}
+
 /**
- * Approve exactly the version on screen. Refused by the database unless the
- * article was clinically reviewed and the person is the clinic's owner - or
- * the assigned agency manager of a clinic that delegated approval.
+ * A person approves exactly the version on screen. The database records who,
+ * when, which version, and whether it was the clinic or Clear Advance.
+ *
+ * Approval is not what lets an issue go: an unchecked issue with a send time
+ * is approved automatically at that time. A person's approval says someone
+ * looked; a later edit removes it.
  */
 export async function approveIssue(db: Db, orgId: string, id: string, version: number, actor: Actor): Promise<void> {
   const issue = await getIssue(db, orgId, id)
   if (issue.version !== version) {
     throw new NewsletterError({ bg: 'Текстът е променен, откакто отворихте страницата. Прегледайте го отново.', en: 'The text changed since you opened the page. Review it again.' })
   }
-  if (!issue.reviewed_by_name) {
-    throw new NewsletterError({ bg: 'Статията още не е прегледана от клиницист и не може да бъде одобрена.', en: 'The article has not been reviewed by a clinician yet and cannot be approved.' })
+  if (issue.status === 'disapproved') {
+    throw new NewsletterError({ bg: 'Изданието е неодобрено. Първо го върнете, след това го одобрете.', en: 'The issue is disapproved. Take it up again first, then approve it.' })
   }
-  if (!['draft', 'needs_approval'].includes(issue.status)) return
-  await move(db, orgId, id, { status: 'approved' }, {
-    bg: 'Само собственик на клиниката одобрява издание, освен ако клиниката не е делегирала одобрението.',
-    en: 'Only an owner of the clinic approves an issue, unless the clinic delegated approval.',
-  })
+  if (!['draft', 'needs_approval', 'approved', 'scheduled', 'paused'].includes(issue.status)) return
+  if (issue.approved_version === issue.version) return
+  const status = issue.status === 'draft' || issue.status === 'needs_approval' ? { status: 'approved' } : {}
+  await move(db, orgId, id, { approved_version: version, ...status }, WHO_CHECKS)
   await audit(db, orgId, actor, 'issue.approved', 'issue', id, { version })
 }
 
 /**
- * Give an approved issue its time. `local` is the clinic's wall clock
+ * A person says no to this clinic's copy. It loses its send time, is never
+ * approved automatically, and stays that way until a person takes it up
+ * again. Other clinics' copies of the same article are other rows and are
+ * not touched.
+ */
+export async function disapproveIssue(db: Db, orgId: string, id: string, reason: string | null, actor: Actor): Promise<void> {
+  const issue = await getIssue(db, orgId, id)
+  if (issue.status === 'disapproved') return
+  if (!['draft', 'needs_approval', 'approved', 'scheduled', 'paused'].includes(issue.status)) {
+    throw new NewsletterError({ bg: 'Изпратено или отменено издание не може да бъде неодобрено.', en: 'An issue that was sent or cancelled cannot be disapproved.' })
+  }
+  await move(db, orgId, id, { status: 'disapproved', disapproval_reason: reason?.trim().slice(0, 500) || null }, WHO_CHECKS)
+  // Whether a reason was given, never the reason: that is the clinic's own text.
+  await audit(db, orgId, actor, 'issue.disapproved', 'issue', id, { version: issue.version, was: issue.status, reason_given: !!reason?.trim() })
+}
+
+/**
+ * Take a disapproved issue up again: an explicit act by a person. It comes
+ * back unchecked, on the clinic's next free weekly slot.
+ */
+export async function takeUpIssue(db: Db, orgId: string, id: string, actor: Actor, nowIso: string): Promise<string> {
+  const issue = await getIssue(db, orgId, id)
+  if (issue.status !== 'disapproved') {
+    throw new NewsletterError({ bg: 'Изданието не е неодобрено.', en: 'The issue is not disapproved.' })
+  }
+  const org = await getOrg(db, orgId)
+  const settings = await getSettings(db, orgId)
+  const taken = (await listIssues(db, orgId)).filter((other) => other.id !== id && other.status === 'scheduled').map((other) => other.send_at)
+  const sendAt = nextFreeSlot(nowIso, settings?.weekday ?? 2, settings?.send_minutes ?? 600, org.timezone, taken)
+  await move(db, orgId, id, { status: 'scheduled', send_at: sendAt, timezone: org.timezone }, WHO_CHECKS)
+  await audit(db, orgId, actor, 'issue.taken_up', 'issue', id, { send_at: sendAt, version: issue.version })
+  return sendAt
+}
+
+/**
+ * Give an issue its time, or change it. It does not have to be approved: an
+ * unchecked issue may hold a time, and is approved automatically at that time
+ * if nobody has approved or disapproved it. `local` is the clinic's wall clock
  * ("2026-11-24T10:00"); it is stored as the UTC instant it means in the
  * clinic's zone. Without `local`, the clinic's next weekly slot is used.
  */
 export async function scheduleIssue(db: Db, orgId: string, id: string, local: string | null, actor: Actor, nowIso: string): Promise<string> {
   const issue = await getIssue(db, orgId, id)
-  if (!['approved', 'scheduled'].includes(issue.status)) {
-    throw new NewsletterError({ bg: 'Насрочва се само одобрено издание.', en: 'Only an approved issue can be scheduled.' })
+  if (!['draft', 'needs_approval', 'approved', 'scheduled'].includes(issue.status)) {
+    throw new NewsletterError({
+      bg: 'Това издание не може да бъде насрочено в сегашното си състояние. Неодобрено издание първо се връща; издание на пауза се продължава.',
+      en: 'This issue cannot be scheduled in its current state. A disapproved issue is taken up again first; a paused one is resumed.',
+    })
   }
   const org = await getOrg(db, orgId)
   const settings = await getSettings(db, orgId)
@@ -564,26 +596,27 @@ export async function pauseIssue(db: Db, orgId: string, id: string, actor: Actor
   await audit(db, orgId, actor, 'issue.paused', 'issue', id, {})
 }
 
-/** Back on the calendar if its time is still ahead; otherwise approved and waiting for a new time. */
+/** Back on the calendar if its time is still ahead; otherwise without a time, waiting for a person to give it one. */
 export async function resumeIssue(db: Db, orgId: string, id: string, actor: Actor, nowIso: string): Promise<void> {
   const issue = await getIssue(db, orgId, id)
   if (issue.status !== 'paused') return
   const ahead = !!issue.send_at && Date.parse(issue.send_at) > Date.parse(nowIso)
-  await move(db, orgId, id, ahead ? { status: 'scheduled' } : { status: 'approved', send_at: null }, NOT_ALLOWED)
+  const approved = issue.approved_version === issue.version
+  await move(db, orgId, id, ahead ? { status: 'scheduled' } : { status: approved ? 'approved' : 'draft', send_at: null }, NOT_ALLOWED)
   await audit(db, orgId, actor, 'issue.resumed', 'issue', id, { rescheduling_needed: !ahead })
 }
 
 export async function cancelIssue(db: Db, orgId: string, id: string, actor: Actor): Promise<void> {
   const issue = await getIssue(db, orgId, id)
   if (!['approved', 'scheduled', 'paused', 'draft', 'needs_approval'].includes(issue.status)) return
-  await move(db, orgId, id, { status: 'cancelled', send_at: null }, NOT_ALLOWED)
+  await move(db, orgId, id, { status: 'cancelled', send_at: null, approved_version: null }, NOT_ALLOWED)
   await audit(db, orgId, actor, 'issue.cancelled', 'issue', id, { was: issue.status })
 }
 
-/** A cancelled issue can be taken up again; it starts over as a draft and needs approving again. */
+/** A cancelled issue can be taken up again; it starts over unchecked and without a time. */
 export async function reopenIssue(db: Db, orgId: string, id: string, actor: Actor): Promise<void> {
   const issue = await getIssue(db, orgId, id)
   if (issue.status !== 'cancelled') return
-  await move(db, orgId, id, { status: 'draft', approved_by: null, approved_at: null, approved_version: null, approval_kind: null }, NOT_ALLOWED)
+  await move(db, orgId, id, { status: 'draft', approved_version: null }, NOT_ALLOWED)
   await audit(db, orgId, actor, 'issue.reopened', 'issue', id, {})
 }

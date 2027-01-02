@@ -10,6 +10,7 @@ import {
   addSubscriber,
   approveIssue,
   cancelIssue,
+  disapproveIssue,
   eraseSubscriber,
   importLeadsForReview,
   pauseIssue,
@@ -22,7 +23,7 @@ import {
   scheduleIssue,
   setFrequency,
   stopSubscriber,
-  submitForApproval,
+  takeUpIssue,
   type Actor,
   type Db,
 } from '@/lib/newsletter/service'
@@ -141,17 +142,23 @@ export const saveIssueTextAction: Action = async (_p, form) =>
     return context.t('Записано. Променен текст трябва да бъде одобрен отново.', 'Saved. Changed wording has to be approved again.')
   })
 
-export const submitIssueAction: Action = async (_p, form) =>
-  act(form, async ({ db, orgId, actor, context }) => {
-    await submitForApproval(db, orgId, field(form, 'issue_id'), actor)
-    return context.t('Изпратено за одобрение.', 'Sent for approval.')
-  })
-
 export const approveIssueAction: Action = async (_p, form) =>
   act(form, async ({ db, orgId, actor, context }) => {
     if (field(form, 'read') !== 'yes') throw new NewsletterError({ bg: 'Отбележете, че сте прочели тази версия.', en: 'Tick the box to confirm you have read this version.' })
     await approveIssue(db, orgId, field(form, 'issue_id'), Number(field(form, 'version')), actor)
-    return context.t('Одобрено. Изберете дата и час.', 'Approved. Now choose a date and time.')
+    return context.t('Одобрено.', 'Approved.')
+  })
+
+export const disapproveIssueAction: Action = async (_p, form) =>
+  act(form, async ({ db, orgId, actor, context }) => {
+    await disapproveIssue(db, orgId, field(form, 'issue_id'), field(form, 'reason') || null, actor)
+    return context.t('Неодобрено. Изданието няма да бъде изпратено.', 'Disapproved. The issue will not be sent.')
+  })
+
+export const takeUpIssueAction: Action = async (_p, form) =>
+  act(form, async ({ db, orgId, actor, now, context }) => {
+    await takeUpIssue(db, orgId, field(form, 'issue_id'), actor, now)
+    return context.t('Върнато. Изданието отново е непроверено и има нов час.', 'Taken up again. The issue is unchecked and has a new time.')
   })
 
 export const scheduleIssueAction: Action = async (_p, form) =>
@@ -195,13 +202,6 @@ export const saveBrandAction: Action = async (_p, form) =>
       },
       actor,
     )
-    return context.t('Записано.', 'Saved.')
-  })
-
-export const saveApprovalPolicyAction: Action = async (_p, form) =>
-  act(form, async ({ db, orgId, actor, context }) => {
-    const delegated = field(form, 'approval_policy') === 'delegated'
-    await saveClinicSettings(db, orgId, { approval_policy: delegated ? 'delegated' : 'clinic', delegation_note: delegated ? field(form, 'delegation_note') : null }, actor)
     return context.t('Записано.', 'Saved.')
   })
 

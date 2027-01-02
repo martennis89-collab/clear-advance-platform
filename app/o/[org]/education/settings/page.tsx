@@ -4,7 +4,7 @@ import { Fact, Tag } from '@/components/newsletter/ui'
 import { educationContext } from '@/lib/newsletter/access'
 import { DEFAULT_SIGNOFF } from '@/lib/newsletter/content'
 import { WEEKDAYS, formatWhen, minutesToHHMM, nextSlot } from '@/lib/newsletter/domain'
-import { saveApprovalPolicyAction, saveBrandAction, saveScheduleAction, setPausedAction } from '../actions'
+import { saveBrandAction, saveScheduleAction, setPausedAction } from '../actions'
 
 export const dynamic = 'force-dynamic'
 
@@ -92,25 +92,19 @@ export default async function EducationSettingsPage({ params }: { params: Promis
 
       <div className={PANEL}>
         <h2 className="text-sm font-medium">{t('Кой одобрява изданията', 'Who approves the issues')}</h2>
-        <ActionForm action={saveApprovalPolicyAction} hidden={hidden} className="mt-3 flex flex-col gap-3">
-          <fieldset disabled={!c.isOwner} className="flex flex-col gap-3">
-            <label className="flex items-start gap-2 text-sm">
-              <input type="radio" name="approval_policy" value="clinic" defaultChecked={settings.approval_policy === 'clinic'} className="mt-1" />
-              <span>{t('Собственик на клиниката одобрява всяко издание преди насрочване.', 'An owner of the clinic approves every issue before it is scheduled.')}</span>
-            </label>
-            <label className="flex items-start gap-2 text-sm">
-              <input type="radio" name="approval_policy" value="delegated" defaultChecked={settings.approval_policy === 'delegated'} className="mt-1" />
-              <span>{t('Клиниката е възложила одобрението на своя мениджър от Clear Advance.', 'The clinic has handed approval to its manager at Clear Advance.')}</span>
-            </label>
-            <label className={LABEL}>
-              {t('При възлагане: кой го е решил и кога', 'If handed over: who decided it, and when')}
-              <input type="text" name="delegation_note" maxLength={500} defaultValue={settings.delegation_note ?? ''} className={INPUT} />
-            </label>
-            <button type="submit" className={`${PRIMARY} w-fit`}>{t('Запази', 'Save')}</button>
-          </fieldset>
-        </ActionForm>
+        <ul className="mt-3 list-disc pl-5 text-sm">
+          <li>{t('Всяко издание получава своя час, щом Clear Advance го подготви за клиниката.', 'Each issue is given its time as soon as Clear Advance prepares it for the clinic.')}</li>
+          <li>{t('До този час собственик или администратор на клиниката, или мениджърът Ви от Clear Advance, може да го одобри или да не го одобри.', 'Until that time an owner or admin of the clinic, or your Clear Advance manager, can approve or disapprove it.')}</li>
+          <li>{t('Неодобрено издание не се изпраща, докато човек не го върне.', 'A disapproved issue is not sent unless a person takes it up again.')}</li>
+          <li>
+            <strong>{t('Ако никой не го провери до часа му, изданието се одобрява автоматично и се изпраща.', 'If nobody checks it by its time, the issue is approved automatically and sent.')}</strong>
+          </li>
+        </ul>
         <p className="mt-2 text-xs text-[var(--color-muted)]">
-          {t('Само собственик на клиниката може да промени това. Всяко одобрение се записва с името на одобрилия.', 'Only an owner of the clinic can change this. Every approval is recorded with who gave it.')}
+          {t(
+            'Всяко одобрение и неодобрение се записва: кой, кога и за коя версия. Автоматичното одобрение се записва като автоматично. За да спрете всичко наведнъж, използвайте паузата по-горе.',
+            'Every approval and disapproval is recorded: who, when and for which version. An automatic approval is recorded as automatic. To stop everything at once, use the pause above.',
+          )}
         </p>
       </div>
 

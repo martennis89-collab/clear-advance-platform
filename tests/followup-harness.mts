@@ -119,7 +119,7 @@ export function followupClient(db: PGlite, userId?: string): SupabaseClient {
 
   return {
     from: (table: string) => new Query(table),
-    rpc: async (name: string, args: Record<string, unknown>) => {
+    rpc: async (name: string, args: Record<string, unknown> = {}) => {
       const keys = Object.keys(args)
       const { rows, error } = await run(`select * from public.${quote(name)}(${keys.map((k, i) => `${quote(k)} := $${i + 1}`).join(',')})`, Object.values(args))
       return error ? { data: null, error } : { data: rows, error: null }

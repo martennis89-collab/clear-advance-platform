@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ISSUE_STATUS_LABELS, STATUS_LABELS, type IssueStatus, type Locale, type SubscriberStatus } from '@/lib/newsletter/domain'
+import { ISSUE_STATUS_LABELS, STATUS_LABELS, checkLabel, checkState, type IssueRow, type IssueStatus, type Locale, type SubscriberStatus } from '@/lib/newsletter/domain'
 
 /**
  * The few pieces the education screens share. Plain server components in the
@@ -29,9 +29,22 @@ const ISSUE_TONE: Record<IssueStatus, keyof typeof TONES> = {
   paused: 'wait',
   cancelled: 'quiet',
   failed: 'stop',
+  disapproved: 'stop',
 }
 export function IssueTag({ status, locale }: { status: IssueStatus; locale: Locale }) {
   return <Tag tone={ISSUE_TONE[status]}>{ISSUE_STATUS_LABELS[status][locale]}</Tag>
+}
+
+/**
+ * Whether a person approved this version, said no, or nobody has looked - in
+ * words, beside the status, wherever an issue is listed. "Scheduled" alone
+ * does not say which, and the difference is the whole point.
+ */
+export function CheckTag({ issue, locale }: { issue: Pick<IssueRow, 'status' | 'approved_version' | 'version' | 'approval_kind'>; locale: Locale }) {
+  if (issue.status === 'cancelled' || issue.status === 'disapproved') return null
+  const state = checkState(issue)
+  const auto = issue.approval_kind === 'auto'
+  return <Tag tone={state === 'approved' && !auto ? 'good' : 'wait'}>{checkLabel(issue)[locale]}</Tag>
 }
 
 const SUBSCRIBER_TONE: Record<SubscriberStatus, keyof typeof TONES> = {

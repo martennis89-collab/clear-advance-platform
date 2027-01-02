@@ -6,7 +6,11 @@ import {
   dateRange,
   decide,
   fortnightlyDue,
+  APPROVAL_KIND_LABELS,
+  checkLabel,
+  checkState,
   growth,
+  issueActions,
   nextFreeSlot,
   nextSlot,
   previousRange,
@@ -29,6 +33,7 @@ import {
   adoptMaster,
   approveIssue,
   cancelIssue,
+  disapproveIssue,
   eraseSubscriber,
   getIssue,
   getSubscriber,
@@ -43,8 +48,9 @@ import {
   saveMaster,
   scheduleIssue,
   seedLibrary,
-  setMasterReview,
+  setMasterStatus,
   stopSubscriber,
+  takeUpIssue,
   type Actor,
 } from '../lib/newsletter/service.ts'
 import { NOW, at, clinic, database, followupClient, lead, rows, user, type Clinic } from './followup-harness.mts'
@@ -243,11 +249,11 @@ test('a period is whole days of the clinic’s calendar; growth counts people on
   assert.deepEqual(trend.map((w) => [w.week, w.delivered]), [['2026-11-16', 1], ['2026-11-23', 0]])
 })
 
-test('every switch stands on its own between an issue and anyone’s inbox', () => {
+test('every switch stands on its own between an issue and anyone’s inbox - and approval is not one of them', () => {
   const settings: NewsletterSettings = { organization_id: 'o', enabled: true, sending_enabled: true, paused: false, sender_from: 'К <news@clinic.example.test>', sender_reply_to: null, sender_verified: true, weekday: 2, send_minutes: 600, approval_policy: 'clinic', delegation_note: null, click_tracking: false, brand: {} }
-  const issue = { status: 'scheduled' as const, reviewed_by_name: 'д-р Тест', approved_version: 3, version: 3, send_at: TUESDAY }
+  const issue = { status: 'scheduled' as const, send_at: TUESDAY }
   const all = { issue, settings, globalPaused: false, envOn: true, providerReady: true }
-  assert.deepEqual(sendBlockers(all), [])
+  assert.deepEqual(sendBlockers(all), [], 'a scheduled issue is not held for being unchecked: silence approves it at its time')
   assert.deepEqual(sendBlockers({ ...all, envOn: false }), ['env_off'])
   assert.deepEqual(sendBlockers({ ...all, globalPaused: true }), ['global_paused'])
   assert.deepEqual(sendBlockers({ ...all, providerReady: false }), ['no_provider'])
@@ -255,9 +261,32 @@ test('every switch stands on its own between an issue and anyone’s inbox', () 
   assert.deepEqual(sendBlockers({ ...all, settings: { ...settings, paused: true } }), ['clinic_paused'])
   assert.deepEqual(sendBlockers({ ...all, settings: { ...settings, sender_verified: false } }), ['sender_unverified'])
   assert.deepEqual(sendBlockers({ ...all, settings: { ...settings, sender_from: null } }), ['no_sender'])
-  assert.deepEqual(sendBlockers({ ...all, issue: { ...issue, reviewed_by_name: null } }), ['not_reviewed'])
-  assert.deepEqual(sendBlockers({ ...all, issue: { ...issue, approved_version: 2 } }), ['not_approved'], 'an approval is of one version')
+  // Disapproved, paused, cancelled or simply without a time: nothing to send.
+  for (const status of ['disapproved', 'paused', 'cancelled', 'draft', 'approved'] as const) {
+    assert.deepEqual(sendBlockers({ ...all, issue: { status, send_at: status === 'paused' ? TUESDAY : null } }), ['not_scheduled'], status)
+  }
   assert.equal(sendBlockers({ ...all, settings: null }).length, 2)
+})
+
+test('the check state is its own fact, said in words wherever a status is shown', () => {
+  const issue = (o: Partial<IssueRow>) => ({ status: 'scheduled', version: 3, approved_version: null, approval_kind: null, ...o }) as IssueRow
+  assert.equal(checkState(issue({})), 'unchecked')
+  assert.equal(checkState(issue({ approved_version: 2 })), 'unchecked', 'an approval of an earlier version is not an approval of this one')
+  assert.equal(checkState(issue({ approved_version: 3, approval_kind: 'clinic' })), 'approved')
+  assert.equal(checkState(issue({ status: 'disapproved' })), 'disapproved')
+  // Before the fact: an unchecked scheduled issue says it will approve itself.
+  assert.match(checkLabel(issue({})).en, /approved automatically at send time/)
+  assert.match(checkLabel(issue({})).bg, /автоматично/)
+  assert.match(checkLabel(issue({ status: 'draft' })).en, /^Unchecked$/)
+  assert.match(checkLabel(issue({ approved_version: 3, approval_kind: 'martin' })).en, /by a person/)
+  // After the fact: it says how it was approved.
+  assert.match(checkLabel(issue({ status: 'sent', approved_version: 3, approval_kind: 'auto' })).en, /automatically/)
+  assert.deepEqual(Object.keys(APPROVAL_KIND_LABELS).sort(), ['auto', 'clinic', 'delegated', 'martin'])
+  const can = (o: Partial<IssueRow>) => issueActions(issue(o))
+  assert.deepEqual([can({}).approve, can({}).disapprove, can({}).schedule, can({}).takeUp], [true, true, true, false])
+  assert.deepEqual([can({ approved_version: 3 }).approve, can({ approved_version: 3 }).disapprove], [false, true])
+  assert.deepEqual([can({ status: 'disapproved' }).approve, can({ status: 'disapproved' }).takeUp, can({ status: 'disapproved' }).schedule], [false, true, false])
+  assert.deepEqual([can({ status: 'sent', approved_version: 3 }).disapprove, can({ status: 'sent', approved_version: 3 }).edit], [false, false])
 })
 
 test('the provider exists only with the flag exactly "true" and a key; it sends one person at a time with their own way out', async () => {
@@ -381,14 +410,18 @@ const optIn = (db: Database, c: Clinic, email = `person${++people}@example.test`
   addSubscriber(followupClient(db, c.reception), c.id, { email, first_name: o.first_name ?? 'Мария', lead_id: o.lead_id, permission: 'opt_in', evidence: EVIDENCE, source: 'form', consent_text_version: 'v1' }, staff(c))
 
 /** The first library article, reviewed, adopted by the clinic, approved by its owner and scheduled for Tuesday. */
-async function scheduled(w: World, c: Clinic, n = 0): Promise<IssueRow> {
+/**
+ * A library article handed to the clinic and scheduled for Tuesday. By default
+ * the clinic's owner has approved it; `{ approve: false }` leaves it as it
+ * arrives - unchecked - which is the case silence is supposed to cover.
+ */
+async function scheduled(w: World, c: Clinic, n = 0, o: { approve?: boolean } = {}): Promise<IssueRow> {
   const adminDb = followupClient(w.db, w.admin)
   const master = (await listMasters(adminDb))[n]
-  if (master.medical_review_status !== 'reviewed') await setMasterReview(adminDb, master.id, { reviewer: 'д-р Примерна Тестова, ортодонт', ready: true }, { userId: w.admin, source: 'agency' }, NOW)
   const owner = followupClient(w.db, c.owner)
   const id = await adoptMaster(owner, c.id, master.id, staff(c, 'owner'))
   const issue = await getIssue(owner, c.id, id)
-  await approveIssue(owner, c.id, id, issue.version, staff(c, 'owner'))
+  if (o.approve !== false) await approveIssue(owner, c.id, id, issue.version, staff(c, 'owner'))
   await scheduleIssue(owner, c.id, id, '2026-11-24T10:00', staff(c, 'owner'), NOW)
   return getIssue(owner, c.id, id)
 }
@@ -436,6 +469,8 @@ test('agency staff see a clinic’s people only when assigned to it; across clin
   const agency = followupClient(w.db, w.admin)
   assert.deepEqual((await agency.from('newsletter_subscribers').select('*').eq('organization_id', a.id)).data, [], 'a platform admin is not a member of every list')
   assert.deepEqual((await agency.from('newsletter_deliveries').select('*').eq('organization_id', a.id)).data, [])
+  await scheduled(w, a, 3, { approve: false })
+  assert.deepEqual((await agency.from('newsletter_issues').select('*').eq('organization_id', a.id)).data, [], 'nor of its issues')
 
   const summary = async (as: ReturnType<typeof followupClient>) => ((await as.rpc('newsletter_agency_summary', { p_from: at(-30), p_to: at(1) })).data ?? []) as { organization_id: string; subscribed: string | number }[]
   const mine = (await summary(agency)).find((r) => r.organization_id === a.id)
@@ -489,7 +524,7 @@ test('“subscribed” needs evidence, and the evidence cannot be edited afterwa
   assert.equal(error?.code, '42501')
 })
 
-test('nothing is approved until a named clinician reviewed it, and only the clinic approves its own issue', async () => {
+test('an article needs no reviewer: it can be ready, handed over, and its copy arrives scheduled and unchecked', async () => {
   const w = await world()
   const c = await nlClinic(w.db)
   const adminDb = followupClient(w.db, w.admin)
@@ -497,67 +532,104 @@ test('nothing is approved until a named clinician reviewed it, and only the clin
   const masters = await listMasters(adminDb)
   assert.equal(masters.length, 12)
   const master = masters[5]
-  assert.deepEqual([master.editorial_status, master.medical_review_status], ['draft', 'not_reviewed'])
-  // "Ready" without a review is refused by the database itself.
-  assert.notEqual((await adminDb.from('newsletter_master_issues').update({ editorial_status: 'ready' }).eq('id', master.id)).error, null)
+  assert.equal(master.medical_review_status, 'not_reviewed')
+  // "Ready" is an editorial decision. No name is recorded and none is asked for.
+  await setMasterStatus(adminDb, master.id, 'ready', agencyActor)
+  const ready = (await listMasters(adminDb)).find((m) => m.id === master.id)!
+  assert.deepEqual([ready.editorial_status, ready.reviewed_by_name, ready.medical_review_status], ['ready', null, 'not_reviewed'])
 
+  // Handed over by an agency user who is not assigned to the clinic.
+  const id = await adoptMaster(adminDb, c.id, master.id, agencyActor)
   const owner = followupClient(w.db, c.owner)
-  const id = await adoptMaster(owner, c.id, master.id, staff(c, 'owner'))
-  let issue = await getIssue(owner, c.id, id)
-  assert.deepEqual([issue.status, issue.reviewed_by_name, issue.version], ['draft', null, issue.version])
+  const issue = await getIssue(owner, c.id, id)
+  assert.deepEqual([issue.status, checkState(issue), issue.approved_by, issue.approval_kind, issue.reviewed_by_name], ['scheduled', 'unchecked', null, null, null])
+  assert.ok(issue.send_at && Date.parse(issue.send_at) > Date.now(), 'it is given a slot in the future')
+  assert.equal(issue.timezone, 'Europe/Sofia')
   assert.match(issue.signoff, /clinic\.name/)
-  await assert.rejects(approveIssue(owner, c.id, id, issue.version, staff(c, 'owner')), NewsletterError)
-  // Not through the screen and not around it either.
-  await refused(Promise.resolve(owner.from('newsletter_issues').update({ status: 'approved' }).eq('id', id)).then((r) => { if (r.error) throw new Error(`(${r.error.code})`) }))
+  // The slot is the clinic's own weekly time, and a second article gets the week after.
+  const other = await getIssue(owner, c.id, await adoptMaster(adminDb, c.id, masters[6].id, agencyActor))
+  assert.equal(Date.parse(other.send_at!) - Date.parse(issue.send_at!), 7 * 86_400_000)
+  assert.equal(new Intl.DateTimeFormat('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Europe/Sofia' }).format(new Date(issue.send_at!)), 'Tuesday 10:00')
+  // Unassigned, the agency user still cannot read the clinic's issues.
+  assert.deepEqual((await adminDb.from('newsletter_issues').select('*').eq('organization_id', c.id)).data, [])
 
-  await assert.rejects(setMasterReview(adminDb, master.id, { reviewer: 'д-р', ready: true }, agencyActor, NOW), NewsletterError)
-  await setMasterReview(adminDb, master.id, { reviewer: 'д-р Примерна Тестова, пародонтолог', ready: true }, agencyActor, NOW)
-  await adoptMaster(owner, c.id, master.id, staff(c, 'owner'))
-  issue = await getIssue(owner, c.id, id)
-  assert.equal(issue.reviewed_by_name, 'д-р Примерна Тестова, пародонтолог')
-
-  await refused(approveIssue(followupClient(w.db, c.reception), c.id, id, issue.version, staff(c)))
-  // An agency user, even assigned, does not approve for a clinic that has not delegated it.
-  await adminDb.from('newsletter_agency_assignments').insert({ organization_id: c.id, user_id: w.admin })
-  await refused(approveIssue(adminDb, c.id, id, issue.version, agencyActor))
-  await assert.rejects(approveIssue(owner, c.id, id, issue.version - 1, staff(c, 'owner')), NewsletterError, 'only the version on screen')
-  await approveIssue(owner, c.id, id, issue.version, staff(c, 'owner'))
-  issue = await getIssue(owner, c.id, id)
-  assert.deepEqual([issue.status, issue.approved_by, issue.approval_kind, issue.approved_version], ['approved', c.owner, 'clinic', issue.version])
-
-  // Editing the library's text puts its review back to "not reviewed".
+  // Editing the library's text is a new version and stays ready: there is no review to lose.
   await saveMaster(adminDb, master.id, { title: master.title, subject: master.subject, preview: master.preview, body: `${master.body}\n\nДобавен абзац.`, disclaimer: master.disclaimer }, agencyActor)
   const edited = (await listMasters(adminDb)).find((m) => m.id === master.id)!
-  assert.deepEqual([edited.medical_review_status, edited.editorial_status, edited.version], ['not_reviewed', 'draft', master.version + 1])
-  assert.equal((await getIssue(owner, c.id, id)).status, 'approved', 'a clinic’s approved copy keeps the reviewed text it has')
+  assert.deepEqual([edited.editorial_status, edited.version], ['ready', master.version + 1])
+  // The clinic's copy takes the new text only when handed over again - and is then a new, unchecked version on the same slot.
+  await approveIssue(owner, c.id, id, issue.version, staff(c, 'owner'))
+  await adoptMaster(adminDb, c.id, master.id, agencyActor)
+  const refreshed = await getIssue(owner, c.id, id)
+  assert.deepEqual([refreshed.version, checkState(refreshed), refreshed.status, refreshed.send_at, refreshed.master_version], [issue.version + 1, 'unchecked', 'scheduled', issue.send_at, master.version + 1])
 })
 
-test('a clinic that delegated approval in writing can be approved for by its assigned manager, and it shows', async () => {
+test('the database’s slot and the application’s slot are the same instant, across daylight saving', async () => {
+  const w = await world()
+  const c = await nlClinic(w.db)
+  for (const now of ['2026-11-23T10:00:00.000Z', '2026-11-24T08:00:00.000Z', '2027-03-24T12:00:00.000Z', '2027-10-27T12:00:00.000Z', '2027-03-30T06:59:00.000Z']) {
+    const [{ slot }] = await rows<{ slot: Date }>(w.db, `select app.newsletter_next_free_slot($1, $2::timestamptz) as slot`, [c.id, now])
+    assert.equal(new Date(slot).toISOString(), nextFreeSlot(now, 2, 600, 'Europe/Sofia', []), now)
+  }
+  // With the clinic's own day and time, and skipping a week another issue holds.
+  await w.db.query(`update public.newsletter_settings set weekday = 4, send_minutes = 1050 where organization_id = $1`, [c.id])
+  const issue = await scheduled(w, c, 0, { approve: false })
+  await scheduleIssue(followupClient(w.db, c.owner), c.id, issue.id, '2026-11-26T17:30', staff(c, 'owner'), NOW)
+  const [{ slot }] = await rows<{ slot: Date }>(w.db, `select app.newsletter_next_free_slot($1, $2::timestamptz) as slot`, [c.id, NOW])
+  assert.equal(new Date(slot).toISOString(), nextFreeSlot(NOW, 4, 1050, 'Europe/Sofia', ['2026-11-26T15:30:00.000Z']))
+  assert.equal(new Date(slot).toISOString(), '2026-12-03T15:30:00.000Z')
+})
+
+test('a person approves the exact version: the clinic, or its assigned Clear Advance manager - and it is recorded which', async () => {
   const w = await world()
   const c = await nlClinic(w.db)
   const adminDb = followupClient(w.db, w.admin)
+  const agencyActor: Actor = { userId: w.admin, source: 'agency' }
   const owner = followupClient(w.db, c.owner)
-  await adminDb.from('newsletter_agency_assignments').insert({ organization_id: c.id, user_id: w.admin })
-  // The agency cannot hand itself the right, and the clinic must say who agreed.
-  await refused(saveClinicSettings(adminDb, c.id, { approval_policy: 'delegated', delegation_note: 'самоназначаване' }, { userId: w.admin, source: 'agency' }))
-  await assert.rejects(saveClinicSettings(owner, c.id, { approval_policy: 'delegated', delegation_note: ' ' }, staff(c, 'owner')), NewsletterError)
-  await saveClinicSettings(owner, c.id, { approval_policy: 'delegated', delegation_note: 'Д-р Иванова, писмено на 20.11.2026' }, staff(c, 'owner'))
+  const first = await scheduled(w, c, 0, { approve: false })
+  const second = await scheduled(w, c, 1, { approve: false }).catch(() => null)
+  assert.equal(second, null, 'two issues cannot hold the same slot')
+  const secondId = (await rows<{ id: string }>(w.db, `select id from newsletter_issues where organization_id = $1 and id <> $2`, [c.id, first.id]))[0].id
 
-  const master = (await listMasters(adminDb))[6]
-  await setMasterReview(adminDb, master.id, { reviewer: 'д-р Примерна Тестова, ортодонт', ready: true }, { userId: w.admin, source: 'agency' }, NOW)
-  const id = await adoptMaster(adminDb, c.id, master.id, { userId: w.admin, source: 'agency' })
-  const issue = await getIssue(adminDb, c.id, id)
-  await approveIssue(adminDb, c.id, id, issue.version, { userId: w.admin, source: 'agency' })
-  const after = await getIssue(owner, c.id, id)
-  assert.deepEqual([after.status, after.approval_kind, after.approved_by], ['approved', 'delegated', w.admin])
+  // Not a receptionist, not a viewer, not an agency user who is not assigned, not another clinic's owner.
+  const stranger = await nlClinic(w.db)
+  await refused(approveIssue(followupClient(w.db, c.reception), c.id, first.id, first.version, staff(c)))
+  await refused(approveIssue(followupClient(w.db, c.viewer), c.id, first.id, first.version, { userId: c.viewer, source: 'staff' }))
+  await refused(approveIssue(adminDb, c.id, first.id, first.version, agencyActor))
+  await refused(approveIssue(followupClient(w.db, stranger.owner), c.id, first.id, first.version, staff(stranger, 'owner')))
+  // Not around the screen either: an approval cannot be written by hand, or for another version.
+  for (const patch of [{ approved_version: first.version + 1 }, { approved_by: c.reception, approved_version: first.version }]) {
+    const { data, error } = await followupClient(w.db, c.reception).from('newsletter_issues').update(patch).eq('id', first.id).select()
+    assert.ok(error?.code === '42501' || (data ?? []).length === 0, JSON.stringify(patch))
+  }
+  assert.equal(checkState(await getIssue(owner, c.id, first.id)), 'unchecked')
+
+  // The clinic's owner, of exactly the version on screen.
+  await assert.rejects(approveIssue(owner, c.id, first.id, first.version - 1, staff(c, 'owner')), NewsletterError, 'a stale version is refused')
+  await approveIssue(owner, c.id, first.id, first.version, staff(c, 'owner'))
+  const byClinic = await getIssue(owner, c.id, first.id)
+  assert.deepEqual([byClinic.status, byClinic.approved_by, byClinic.approval_kind, byClinic.approved_version, !!byClinic.approved_at], ['scheduled', c.owner, 'clinic', first.version, true])
+  assert.equal(byClinic.send_at, first.send_at, 'approving does not move the time')
+
+  // Martin: the platform admin assigned to the clinic.
+  await adminDb.from('newsletter_agency_assignments').insert({ organization_id: c.id, user_id: w.admin })
+  const other = await getIssue(adminDb, c.id, secondId)
+  await approveIssue(adminDb, c.id, secondId, other.version, agencyActor)
+  const byMartin = await getIssue(owner, c.id, secondId)
+  assert.deepEqual([byMartin.approved_by, byMartin.approval_kind, byMartin.approved_version], [w.admin, 'martin', other.version])
+
+  // An approved issue without a time is "approved", and still needs a time to go anywhere.
+  await w.db.query(`update public.newsletter_issues set status = 'draft', send_at = null, approved_version = null where id = $1`, [secondId])
+  await approveIssue(adminDb, c.id, secondId, other.version, agencyActor)
+  assert.deepEqual([(await getIssue(owner, c.id, secondId)).status, (await getIssue(owner, c.id, secondId)).send_at], ['approved', null])
 })
 
-test('the reviewed article cannot be typed over; the clinic’s own words can, and that needs approving again', async () => {
+test('an edit after approval makes the issue unchecked again and keeps its slot; the article itself cannot be typed over', async () => {
   const w = await world()
   const c = await nlClinic(w.db)
   const issue = await scheduled(w, c, 1)
   const owner = followupClient(w.db, c.owner)
-  assert.deepEqual([issue.status, issue.send_at, issue.timezone], ['scheduled', '2026-11-24T08:00:00.000Z', 'Europe/Sofia'], 'the clinic’s 10:00 is stored as the UTC instant it means')
+  assert.deepEqual([issue.status, checkState(issue), issue.send_at, issue.timezone], ['scheduled', 'approved', '2026-11-24T08:00:00.000Z', 'Europe/Sofia'], 'the clinic’s 10:00 is stored as the UTC instant it means')
 
   const { error } = await owner.from('newsletter_issues').update({ body: 'Гарантиран резултат за две седмици, без преглед.' }).eq('id', issue.id)
   assert.equal(error?.code, '42501')
@@ -565,15 +637,181 @@ test('the reviewed article cannot be typed over; the clinic’s own words can, a
 
   await saveIssueText(followupClient(w.db, c.reception), c.id, issue.id, { intro: 'Здравейте, {{patient.first_name}}, ето темата за седмицата.', signoff: issue.signoff }, staff(c))
   const edited = await getIssue(owner, c.id, issue.id)
-  assert.deepEqual([edited.version, edited.status, edited.approved_by, edited.send_at], [issue.version + 1, 'draft', null, null], 'the schedule and the approval were of the old wording')
-  // And a draft is not sent, however due.
-  const out = await dispatchDue(w.service, w.ctx())
-  assert.ok(!out.some((r) => r.issue_id === issue.id))
-  await assert.rejects(scheduleIssue(owner, c.id, issue.id, '2026-11-24T10:00', staff(c, 'owner'), NOW), NewsletterError)
-  await approveIssue(owner, c.id, issue.id, edited.version, staff(c, 'owner'))
+  assert.deepEqual([edited.version, edited.status, checkState(edited), edited.approved_by, edited.approval_kind, edited.send_at], [issue.version + 1, 'scheduled', 'unchecked', null, null, issue.send_at], 'the approval was of the old wording; the slot stays')
+  // The old approval does not come back by naming the old version.
+  await assert.rejects(approveIssue(owner, c.id, issue.id, issue.version, staff(c, 'owner')), NewsletterError)
+
   await assert.rejects(scheduleIssue(owner, c.id, issue.id, '2026-11-20T10:00', staff(c, 'owner'), NOW), NewsletterError, 'not in the past')
-  // With no time given, the clinic's next weekly slot.
+  // An unchecked issue can be given another time, and with none given it gets the clinic's next weekly slot.
+  assert.equal(await scheduleIssue(owner, c.id, issue.id, '2026-12-01T10:00', staff(c, 'owner'), NOW), '2026-12-01T08:00:00.000Z')
   assert.equal(await scheduleIssue(owner, c.id, issue.id, null, staff(c, 'owner'), NOW), '2026-11-24T08:00:00.000Z')
+  assert.equal(checkState(await getIssue(owner, c.id, issue.id)), 'unchecked')
+})
+
+test('unchecked at its send time: approved automatically, once, on the record - and then sent', async () => {
+  const w = await world()
+  const c = await nlClinic(w.db)
+  await optIn(w.db, c, 'silent.one@example.test')
+  await optIn(w.db, c, 'silent.two@example.test')
+  const issue = await scheduled(w, c, 0, { approve: false })
+  assert.deepEqual([issue.status, checkState(issue), issue.approved_at], ['scheduled', 'unchecked', null])
+
+  // A minute early: nothing happens, and nothing is approved.
+  assert.equal((await dispatchIssue(w.service, issue, w.ctx('2026-11-24T07:59:00.000Z'))).outcome, 'not_due')
+  assert.equal(checkState(await getIssue(followupClient(w.db, c.owner), c.id, issue.id)), 'unchecked')
+
+  // At its time, two workers at once.
+  const [one, two] = await Promise.all([dispatchIssue(w.service, issue, w.ctx()), dispatchIssue(w.service, issue, w.ctx())])
+  assert.deepEqual([one.outcome, two.outcome].sort(), ['not_due', 'sent'])
+  assert.deepEqual([one.auto_approved, two.auto_approved].filter(Boolean), [true], 'exactly one of them approved it')
+  assert.deepEqual(w.provider.to(), ['silent.one@example.test', 'silent.two@example.test'])
+
+  const sent = await getIssue(followupClient(w.db, c.owner), c.id, issue.id)
+  assert.deepEqual([sent.status, sent.approval_kind, sent.approved_by, sent.approved_version, sent.approved_at], ['sent', 'auto', null, issue.version, TUESDAY], 'approved at the send moment, by nobody')
+  assert.equal(sent.sent_snapshot?.approval_kind, 'auto')
+  const audit = await rows<{ action: string; actor_user_id: string | null; actor_source: string; detail: Record<string, unknown> }>(
+    w.db, `select action, actor_user_id, actor_source, detail from newsletter_audit_events where object_id = $1 order by created_at`, [issue.id])
+  assert.deepEqual(audit.map((a) => a.action), ['issue.adopted', 'issue.scheduled', 'issue.auto_approved', 'issue.sending', 'issue.sent'])
+  const auto = audit.find((a) => a.action === 'issue.auto_approved')!
+  assert.deepEqual([auto.actor_user_id, auto.actor_source, auto.detail.version], [null, 'system', issue.version])
+  assert.doesNotMatch(JSON.stringify(audit), /@|silent/, 'codes and numbers only')
+
+  // Run again, and again a day later: nobody is written to twice and it is not approved twice.
+  assert.equal((await dispatchIssue(w.service, sent, w.ctx())).outcome, 'not_due')
+  assert.equal((await dispatchIssue(w.service, issue, w.ctx(at(1, TUESDAY)))).outcome, 'not_due')
+  assert.equal(w.provider.sent.size, 2)
+  assert.deepEqual(await rows(w.db, `select count(*)::int as n from newsletter_audit_events where object_id = $1 and action = 'issue.auto_approved'`, [issue.id]), [{ n: 1 }])
+
+  // The claim itself refuses a late automatic approval, whatever the caller says.
+  const d = await nlClinic(w.db)
+  await optIn(w.db, d)
+  const late = await scheduled(w, d, 0, { approve: false })
+  const { data } = await w.service.rpc('claim_newsletter_issue', { p_issue: late.id, p_now: at(0.05, TUESDAY) })
+  assert.deepEqual(data, [], 'seventy-two minutes after its time nobody may approve it by silence')
+  assert.equal(checkState(await getIssue(followupClient(w.db, d.owner), d.id, late.id)), 'unchecked')
+  // A signed-in user cannot call the claim at all.
+  assert.equal((await followupClient(w.db, d.owner).rpc('claim_newsletter_issue', { p_issue: late.id, p_now: TUESDAY })).error?.code, '42501')
+  await cancelIssue(followupClient(w.db, d.owner), d.id, late.id, staff(d, 'owner'))
+})
+
+test('silence approves the scheduled moment only: an unchecked issue that cannot go at its time waits for a person', async () => {
+  const w = await world()
+  const gate = async (ctx: Partial<DispatchContext>, o: Parameters<typeof nlClinic>[1] = {}, prepare: (c: Clinic) => Promise<unknown> = async () => {}, now = TUESDAY) => {
+    const c = await nlClinic(w.db, o)
+    await optIn(w.db, c)
+    const issue = await scheduled(w, c, 0, { approve: false })
+    await prepare(c)
+    const result = await dispatchIssue(w.service, await getIssue(followupClient(w.db, c.owner), c.id, issue.id), { ...w.ctx(now), ...ctx })
+    const after = await getIssue(followupClient(w.db, c.owner), c.id, issue.id)
+    assert.equal(w.provider.calls, 0, 'nothing was handed to the provider')
+    assert.deepEqual([result.outcome, after.status, checkState(after), after.approval_kind, after.approved_at], ['missed', 'paused', 'unchecked', null, null], 'not sent, and not approved behind the gate')
+    assert.deepEqual(await rows(w.db, `select count(*)::int as n from newsletter_audit_events where object_id = $1 and action = 'issue.auto_approved'`, [issue.id]), [{ n: 0 }])
+    // The gate lifts a few minutes later. Nothing goes by itself.
+    assert.equal((await dispatchIssue(w.service, after, w.ctx(at(0.004, now)))).outcome, 'not_due')
+    assert.equal(w.provider.calls, 0)
+    return { c, issue }
+  }
+  await gate({ envOn: false })
+  await gate({ provider: null })
+  await gate({ baseUrl: null })
+  await gate({}, { sending: false })
+  await gate({}, { verified: false })
+  await gate({}, {}, (c) => saveClinicSettings(followupClient(w.db, c.owner), c.id, { paused: true }, staff(c, 'owner')))
+  await w.db.query(`update public.newsletter_global set sending_paused = true`)
+  await gate({})
+  await w.db.query(`update public.newsletter_global set sending_paused = false`)
+  // Every gate open, but the worker first saw it forty minutes late.
+  const { c, issue } = await gate({}, {}, async () => {}, at(40 / 1440, TUESDAY))
+
+  // A person takes it from there: resumed past its time, it has no time and is still unchecked.
+  const owner = followupClient(w.db, c.owner)
+  await resumeIssue(owner, c.id, issue.id, staff(c, 'owner'), at(1, TUESDAY))
+  const resumed = await getIssue(owner, c.id, issue.id)
+  assert.deepEqual([resumed.status, resumed.send_at, checkState(resumed)], ['draft', null, 'unchecked'])
+
+  // A paused issue - someone's deliberate stop - is neither sent nor approved when its time passes.
+  const p = await nlClinic(w.db)
+  await optIn(w.db, p)
+  const paused = await scheduled(w, p, 0, { approve: false })
+  await pauseIssue(followupClient(w.db, p.owner), p.id, paused.id, staff(p, 'owner'))
+  assert.equal((await dispatchIssue(w.service, await getIssue(followupClient(w.db, p.owner), p.id, paused.id), w.ctx())).outcome, 'not_due')
+  const still = await getIssue(followupClient(w.db, p.owner), p.id, paused.id)
+  assert.deepEqual([still.status, checkState(still)], ['paused', 'unchecked'])
+  assert.equal(w.provider.calls, 0)
+})
+
+test('a disapproved issue is not sent and not approved later; the other clinic’s copy of the same article goes as planned', async () => {
+  const w = await world()
+  const a = await nlClinic(w.db)
+  const b = await nlClinic(w.db)
+  await optIn(w.db, a, 'reader.a@example.test')
+  await optIn(w.db, b, 'reader.b@example.test')
+  const issueA = await scheduled(w, a, 0, { approve: false })
+  const issueB = await scheduled(w, b, 0, { approve: false })
+  const ownerA = followupClient(w.db, a.owner)
+  const adminDb = followupClient(w.db, w.admin)
+
+  // Who may say no: the same people who may say yes.
+  await refused(disapproveIssue(followupClient(w.db, a.reception), a.id, issueA.id, 'не ми харесва', staff(a)))
+  await refused(disapproveIssue(adminDb, a.id, issueA.id, null, { userId: w.admin, source: 'agency' }))
+  await refused(disapproveIssue(followupClient(w.db, b.owner), a.id, issueA.id, null, staff(b, 'owner')))
+
+  await disapproveIssue(ownerA, a.id, issueA.id, 'Темата не е подходяща за нашите пациенти', staff(a, 'owner'))
+  const no = await getIssue(ownerA, a.id, issueA.id)
+  assert.deepEqual([no.status, checkState(no), no.send_at, no.disapproved_by, no.disapproval_kind, no.disapproval_reason, !!no.disapproved_at], ['disapproved', 'disapproved', null, a.owner, 'clinic', 'Темата не е подходяща за нашите пациенти', true])
+  assert.deepEqual([no.approved_version, no.approval_kind], [null, null])
+  // The reason is the clinic's text: the audit trail says only that one was given.
+  const trail = await rows<{ detail: Record<string, unknown> }>(w.db, `select detail from newsletter_audit_events where object_id = $1 and action = 'issue.disapproved'`, [issueA.id])
+  assert.deepEqual([trail.length, trail[0].detail.reason_given], [1, true])
+  assert.doesNotMatch(JSON.stringify(trail), /подходяща/)
+
+  // Its time comes and goes, for both clinics.
+  assert.equal((await dispatchIssue(w.service, no, w.ctx())).outcome, 'not_due')
+  const resultB = await dispatchIssue(w.service, issueB, w.ctx())
+  assert.deepEqual([resultB.outcome, resultB.auto_approved, resultB.accepted], ['sent', true, 1])
+  assert.deepEqual(w.provider.to(), ['reader.b@example.test'])
+  assert.equal((await dispatchIssue(w.service, no, w.ctx(at(3, TUESDAY)))).outcome, 'not_due')
+  const after = await getIssue(ownerA, a.id, issueA.id)
+  assert.deepEqual([after.status, after.approval_kind, after.sent_at], ['disapproved', null, null])
+  assert.deepEqual(w.provider.to(), ['reader.b@example.test'])
+  // The claim refuses it directly, too.
+  assert.deepEqual((await w.service.rpc('claim_newsletter_issue', { p_issue: issueA.id, p_now: TUESDAY })).data, [])
+
+  // Clear Advance sees the disapproval across clinics, without being assigned; a clinic sees nothing there.
+  const seen = ((await adminDb.rpc('newsletter_agency_disapprovals')).data ?? []) as { organization_id: string; issue_number: number; disapproval_kind: string; disapproval_reason: string }[]
+  assert.deepEqual(seen.filter((d) => d.organization_id === a.id).map((d) => [d.issue_number, d.disapproval_kind, d.disapproval_reason]), [[issueA.number, 'clinic', 'Темата не е подходяща за нашите пациенти']])
+  assert.ok(!seen.some((d) => d.organization_id === b.id))
+  assert.deepEqual((await ownerA.rpc('newsletter_agency_disapprovals')).data, [])
+  const counts = ((await adminDb.rpc('newsletter_agency_checks')).data ?? []) as { organization_id: string; disapproved: string | number; unchecked_scheduled: string | number }[]
+  assert.equal(Number(counts.find((r) => r.organization_id === a.id)?.disapproved), 1)
+  assert.deepEqual((await ownerA.rpc('newsletter_agency_checks')).data, [])
+  // And still cannot open the issue itself.
+  assert.deepEqual((await adminDb.from('newsletter_issues').select('*').eq('organization_id', a.id)).data, [])
+
+  // An edit does not undo a disapproval, and neither does trying to approve or schedule it.
+  await saveIssueText(ownerA, a.id, issueA.id, { intro: 'Здравейте, {{patient.first_name}}, променихме въведението.', signoff: no.signoff }, staff(a, 'owner'))
+  const editedNo = await getIssue(ownerA, a.id, issueA.id)
+  assert.deepEqual([editedNo.status, editedNo.version, editedNo.send_at], ['disapproved', no.version + 1, null])
+  await assert.rejects(approveIssue(ownerA, a.id, issueA.id, editedNo.version, staff(a, 'owner')), NewsletterError)
+  await assert.rejects(scheduleIssue(ownerA, a.id, issueA.id, '2026-12-01T10:00', staff(a, 'owner'), NOW), NewsletterError)
+  const direct = await ownerA.from('newsletter_issues').update({ approved_version: editedNo.version }).eq('id', issueA.id)
+  assert.equal(direct.error?.code, '42501')
+
+  // A person takes it up again: unchecked, on a new future slot. Not a receptionist.
+  await refused(takeUpIssue(followupClient(w.db, a.reception), a.id, issueA.id, staff(a), at(3, TUESDAY)))
+  const slot = await takeUpIssue(ownerA, a.id, issueA.id, staff(a, 'owner'), at(3, TUESDAY))
+  const back = await getIssue(ownerA, a.id, issueA.id)
+  assert.deepEqual([back.status, checkState(back), back.send_at, back.disapproved_at, back.disapproval_reason], ['scheduled', 'unchecked', slot, null, null])
+  assert.equal(slot, '2026-12-01T08:00:00.000Z')
+  assert.deepEqual(((await adminDb.rpc('newsletter_agency_disapprovals')).data as { organization_id: string }[]).filter((d) => d.organization_id === a.id), [])
+
+  // Clear Advance, once assigned, may disapprove as well - and it is recorded as Clear Advance's.
+  await adminDb.from('newsletter_agency_assignments').insert({ organization_id: a.id, user_id: w.admin })
+  await disapproveIssue(adminDb, a.id, issueA.id, null, { userId: w.admin, source: 'agency' })
+  const byMartin = await getIssue(ownerA, a.id, issueA.id)
+  assert.deepEqual([byMartin.status, byMartin.disapproval_kind, byMartin.disapproved_by, byMartin.disapproval_reason], ['disapproved', 'martin', w.admin, null])
+  // A sent issue cannot be disapproved after the fact.
+  await assert.rejects(disapproveIssue(followupClient(w.db, b.owner), b.id, issueB.id, null, staff(b, 'owner')), NewsletterError)
 })
 
 test('at send time everyone is decided on again, the answer is written down, and only the eligible are written to', async () => {
