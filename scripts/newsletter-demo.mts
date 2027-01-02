@@ -16,7 +16,7 @@ import { writeFileSync } from 'node:fs'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { dispatchIssue, recordProviderEvent, unsubscribeByToken } from '../lib/newsletter/dispatch.ts'
 import type { NewsletterMessage, NewsletterProvider } from '../lib/newsletter/provider.ts'
-import { addSubscriber, adoptMaster, approveIssue, getIssue, listMasters, saveClinicSettings, scheduleIssue, seedLibrary, setFrequency, setMasterReview, stopSubscriber, type Actor } from '../lib/newsletter/service.ts'
+import { addSubscriber, adoptMaster, approveIssue, getIssue, listMasters, saveClinicSettings, scheduleIssue, seedLibrary, setFrequency, setMasterStatus, stopSubscriber, type Actor } from '../lib/newsletter/service.ts'
 import { loadEnv, requireEnv } from './env.mjs'
 
 loadEnv()
@@ -93,10 +93,10 @@ await manager.db.from('newsletter_agency_assignments').insert({ organization_id:
 await manager.db.from('newsletter_global').update({ sending_paused: false }).eq('id', true)
 await saveClinicSettings(owner.db, a, { sender_reply_to: 'office@demo-dental.example.test', click_tracking: true, brand: { phone: '+359 2 000 0000', website: 'https://demo-dental.example.test', address: 'София, ул. Примерна 1' } }, asOwner)
 
-// The library: the twelve drafts, three of them reviewed (by an invented reviewer).
+// The library: the twelve drafts, three of them marked ready. No reviewer is named.
 await seedLibrary(manager.db, agency)
 const masters = await listMasters(manager.db)
-for (const m of masters.slice(0, 3)) await setMasterReview(manager.db, m.id, { reviewer: 'д-р Примерна Тестова, ортодонт (измислен рецензент)', ready: true }, agency, '2026-11-12T09:00:00.000Z')
+for (const m of masters.slice(0, 3)) await setMasterStatus(manager.db, m.id, 'ready', agency)
 
 // The clinic's list: forty people who asked for it, and a few who did not.
 const emails: string[] = []
@@ -133,12 +133,12 @@ for (const email of received.slice(0, 9)) await event(email, 'clicked', 25)
 for (const email of received.slice(0, 14)) await event(email, 'opened', 20)
 await unsubscribeByToken(admin, (await idOf(received[5])).unsubscribe_token, '2026-11-17T11:30:00.000Z')
 
-// Issue 2: approved and scheduled for the coming Tuesday. Issue 3: a draft waiting for the owner.
+// Issue 2: approved by the owner, on the slot it was given. Issues 3 and 4: handed over and left
+// unchecked, each on its own weekly slot - what silence would approve at its time.
 const second = await adoptMaster(owner.db, a, masters[1].id, asOwner)
 await approveIssue(owner.db, a, second, (await getIssue(owner.db, a, second)).version, asOwner)
-await scheduleIssue(owner.db, a, second, '2026-11-24T10:00', asOwner, new Date().toISOString())
 await adoptMaster(manager.db, a, masters[2].id, agency)
-await adoptMaster(manager.db, a, masters[3].id, agency) // not reviewed: cannot be approved
+await adoptMaster(manager.db, a, masters[3].id, agency)
 
 // The second clinic: its own small list, sharing one address with the first.
 await addSubscriber(ownerB.db, b, { email: emails[0], first_name: 'Maria', permission: 'opt_in', evidence: 'Ticked the newsletter box on the clinic form (wording v1)', source: 'form' }, { userId: ownerB.id, source: 'staff' })

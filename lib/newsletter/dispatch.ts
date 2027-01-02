@@ -14,7 +14,7 @@
  * The worker runs as the service role, so every query here carries the
  * organisation it is about.
  */
-import { BLOCKER_LABELS, decide, nextFreeSlot, sendBlockers, type Blocker, type DeliveryRow, type IssueRow, type NewsletterSettings, type Reason, type SubscriberState } from './domain'
+import { AUTO_APPROVE_WINDOW_MS, BLOCKER_LABELS, checkState, decide, nextFreeSlot, sendBlockers, type Blocker, type DeliveryRow, type IssueRow, type NewsletterSettings, type Reason, type SubscriberState } from './domain'
 import { publicBaseUrl, type NewsletterProvider } from './provider'
 import { renderHash, renderIssue, type Dressing } from './render'
 import { SYSTEM, audit, getOrg, getSettings, globalPaused, insertOnce, listSubscribers, must, stopSubscriber, type Actor, type Db, type OrgInfo } from './service'
@@ -89,6 +89,8 @@ export interface DispatchContext {
 
 export interface DispatchResult {
   issue_id: string
+  /** True when nobody had checked the issue and this run approved it at its send time. */
+  auto_approved?: boolean
   outcome: 'sent' | 'held' | 'stopped' | 'missed' | 'not_due' | 'retrying'
   blockers: Blocker[]
   accepted: number
@@ -102,6 +104,14 @@ type Held = Blocker | 'no_public_url'
  * Send one due issue. Safe to call twice, at once or after a crash: the issue
  * is claimed in one statement, and one person can have only one delivery row
  * for one issue.
+ *
+ * An issue nobody approved or disapproved is approved automatically here -
+ * inside the claim, so it happens at most once - but only AT its send time.
+ * Silence approves the scheduled moment, not a later one: if an unchecked
+ * issue cannot go when it is due (any gate closed, or the worker saw it more
+ * than AUTO_APPROVE_WINDOW_MS late), it is paused and waits for a person. It
+ * is not left to go out by itself when the gate lifts. An issue a person
+ * approved keeps the longer grace of LATE_AFTER_MS.
  */
 export async function dispatchIssue(db: Db, issue: IssueRow, c: DispatchContext): Promise<DispatchResult> {
   const orgId = issue.organization_id
@@ -113,25 +123,45 @@ export async function dispatchIssue(db: Db, issue: IssueRow, c: DispatchContext)
   const blockers: Held[] = sendBlockers({ issue, settings, globalPaused: paused, envOn: c.envOn, providerReady: !!c.provider })
   if (!c.baseUrl) blockers.push('no_public_url')
 
-  if (blockers.length || !c.provider || !settings?.sender_from) {
-    result.blockers = blockers.filter((b): b is Blocker => b !== 'no_public_url')
-    // Not sent late. After a few hours an unsent issue stops waiting and asks for a person.
-    if (!continuing && Date.parse(c.now) - Date.parse(issue.send_at!) > LATE_AFTER_MS) {
-      await must(db.from('newsletter_issues').update({ status: 'paused' }).eq('organization_id', orgId).eq('id', issue.id).eq('status', 'scheduled'), 'issue update')
-      await audit(db, orgId, SYSTEM, 'issue.missed', 'issue', issue.id, { blockers })
-      result.outcome = 'missed'
-    } else {
-      result.outcome = 'held'
-    }
+  const unchecked = !continuing && checkState(issue) === 'unchecked'
+  const lateBy = Date.parse(c.now) - Date.parse(issue.send_at ?? c.now)
+  const blocked = blockers.length > 0 || !c.provider || !settings?.sender_from
+  const miss = async (reason: 'gate_closed' | 'late') => {
+    // Only if it is still scheduled. The row in hand may be old: another worker may
+    // have sent it, or a person may have paused or disapproved it, a moment ago.
+    const moved = await must<unknown[]>(
+      db.from('newsletter_issues').update({ status: 'paused' }).eq('organization_id', orgId).eq('id', issue.id).eq('status', 'scheduled').select(),
+      'issue update',
+    )
+    if (!moved?.length) return result
+    await audit(db, orgId, SYSTEM, 'issue.missed', 'issue', issue.id, { blockers, unchecked, reason })
+    result.outcome = 'missed'
     return result
   }
 
+  if (blocked) {
+    result.blockers = blockers.filter((b): b is Blocker => b !== 'no_public_url')
+    // Unchecked and it cannot go now: it does not wait for the gate. A person decides.
+    if (unchecked) return miss('gate_closed')
+    // Approved by a person: not sent late either, but it may wait a few hours for the gate.
+    if (!continuing && lateBy > LATE_AFTER_MS) return miss('late')
+    result.outcome = 'held'
+    return result
+  }
+  if (!c.provider || !settings?.sender_from) return result
+  // Nothing is in the way, but the scheduled moment is long gone and nobody ever looked at it.
+  if (unchecked && lateBy > AUTO_APPROVE_WINDOW_MS) return miss('late')
+
   if (!continuing) {
-    const { data, error } = await db.rpc('claim_newsletter_issue', { p_issue: issue.id, p_now: c.now })
+    const { data, error } = await db.rpc('claim_newsletter_issue', { p_issue: issue.id, p_now: c.now, p_auto_window_seconds: Math.round(AUTO_APPROVE_WINDOW_MS / 1000) })
     if (error) throw new Error(`newsletter: claim failed (${error.code ?? 'unknown'})`)
-    // Someone else has it, or it was paused in the meantime.
-    if (!(data as unknown[] | null)?.length) return result
-    await audit(db, orgId, SYSTEM, 'issue.sending', 'issue', issue.id, { version: issue.version })
+    // Someone else has it, or it was paused, disapproved or edited in the meantime.
+    const claimed = (data as IssueRow[] | null)?.[0]
+    if (!claimed) return result
+    // From here on: the row as claimed - the version that was approved, by a person or just now.
+    result.auto_approved = claimed.approval_kind === 'auto' && unchecked
+    issue = { ...issue, ...claimed, send_at: issue.send_at }
+    await audit(db, orgId, SYSTEM, 'issue.sending', 'issue', issue.id, { version: issue.version, approval: issue.approval_kind })
   }
 
   // The authoritative answer, for every subscriber the clinic has, written once.
@@ -251,6 +281,7 @@ export async function dispatchIssue(db: Db, issue: IssueRow, c: DispatchContext)
       sent_at: c.now,
       sent_snapshot: {
         version: issue.version,
+        approval_kind: issue.approval_kind,
         from: settings.sender_from,
         reply_to: settings.sender_reply_to,
         subject: issue.subject,

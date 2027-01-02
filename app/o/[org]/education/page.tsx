@@ -1,20 +1,21 @@
 import Link from 'next/link'
 import { ActionForm } from '@/components/followups/ActionForm'
 import { BUTTON, MUTED, PANEL, PRIMARY } from '@/components/followups/styles'
-import { Empty, Fact, Figure, IssueTag, LINK, Tag } from '@/components/newsletter/ui'
+import { CheckTag, Empty, Fact, Figure, IssueTag, LINK, Tag } from '@/components/newsletter/ui'
 import { educationContext } from '@/lib/newsletter/access'
 import { topicLabel } from '@/lib/newsletter/content'
-import { BLOCKER_LABELS, REASON_LABELS, formatWhen, issueActions, sendBlockers, showRate, totals, type DeliveryRow, type IssueRow } from '@/lib/newsletter/domain'
+import { BLOCKER_LABELS, REASON_LABELS, checkLabel, checkState, formatWhen, issueActions, sendBlockers, showRate, totals, type DeliveryRow, type IssueRow } from '@/lib/newsletter/domain'
 import { plannedSendAt, project, takenSlots, tally } from '@/lib/newsletter/dispatch'
 import { newsletterProvider, newsletterSendingEnabledInEnv } from '@/lib/newsletter/provider'
 import { globalPaused, listIssues, listSubscribers } from '@/lib/newsletter/service'
-import { approveIssueAction, pauseIssueAction, scheduleIssueAction } from './actions'
+import { pauseIssueAction, scheduleIssueAction } from './actions'
+import { CheckControls } from './CheckControls'
 
 export const dynamic = 'force-dynamic'
 
 /** The issue a clinic should be looking at: the one going out next, else the one waiting on a person. */
 function nextIssue(issues: IssueRow[]): IssueRow | null {
-  const order = ['sending', 'scheduled', 'paused', 'approved', 'needs_approval', 'draft'] as const
+  const order = ['sending', 'scheduled', 'paused', 'approved', 'needs_approval', 'draft', 'disapproved'] as const
   for (const status of order) {
     const found = issues.filter((i) => i.status === status).sort((a, b) => (a.send_at ?? '9').localeCompare(b.send_at ?? '9') || a.number - b.number)[0]
     if (found) return found
@@ -48,26 +49,29 @@ export default async function EducationOverviewPage({ params }: { params: Promis
   const sendAt = issue ? plannedSendAt(issue, settings, organization, now, takenSlots(issues, issue.id)) : null
   const audience = issue && sendAt ? tally(await project(db, organization.id, issue, sendAt)) : null
   const blockers = issue ? sendBlockers({ issue, settings, globalPaused: paused, envOn: newsletterSendingEnabledInEnv(), providerReady: !!newsletterProvider() }) : []
-  const can = issue ? issueActions(issue.status) : null
+  const can = issue ? issueActions(issue) : null
+  const unchecked = issue ? checkState(issue) === 'unchecked' : false
   const hidden: Record<string, string | number> = issue ? { org, issue_id: issue.id, version: issue.version } : { org }
   // The banner above every screen already says why nothing is being sent. Here: only what is about this issue.
-  const own = blockers.filter((b) => b === 'not_reviewed' || b === 'not_approved' || b === 'not_scheduled')
+  const own = blockers.filter((b) => b === 'not_scheduled')
   const canSend = blockers.length === 0
   // The whole answer in one sentence, for someone who reads nothing else.
   const summary = !issue || !sendAt || !audience
     ? null
     : issue.status === 'scheduled'
       ? t(
-          `${formatWhen(sendAt, organization.timezone, locale)}: „${issue.title}“ е насрочено до ${audience.eligible} души от ${settings?.sender_from ?? '—'}${canSend ? '.' : ' — но няма да тръгне, докато изпращането не бъде включено.'}`,
-          `${formatWhen(sendAt, organization.timezone, locale)}: “${issue.title}” is scheduled to ${audience.eligible} people from ${settings?.sender_from ?? '—'}${canSend ? '.' : ' — but it will not go out until sending is switched on.'}`,
+          `${formatWhen(sendAt, organization.timezone, locale)}: „${issue.title}“ е насрочено до ${audience.eligible} души от ${settings?.sender_from ?? '—'}. ${unchecked ? 'Още никой не го е проверил: ако никой не го одобри или спре, ще бъде одобрено автоматично в този час.' : 'Одобрено е от човек.'}${canSend ? '' : ' Няма да тръгне, докато изпращането не бъде включено.'}`,
+          `${formatWhen(sendAt, organization.timezone, locale)}: “${issue.title}” is scheduled to ${audience.eligible} people from ${settings?.sender_from ?? '—'}. ${unchecked ? 'Nobody has checked it yet: if nobody approves or stops it, it is approved automatically at that time.' : 'A person has approved it.'}${canSend ? '' : ' It will not go out until sending is switched on.'}`,
         )
+      : issue.status === 'disapproved'
+        ? t(`„${issue.title}“ е неодобрено и няма да бъде изпратено, докато някой не го върне.`, `“${issue.title}” is disapproved and will not be sent unless someone takes it up again.`)
       : issue.status === 'approved'
         ? t(`„${issue.title}“ е одобрено и чака да изберете дата. Нищо не е насрочено.`, `“${issue.title}” is approved and waiting for you to choose a date. Nothing is scheduled.`)
         : issue.status === 'paused'
           ? t(`„${issue.title}“ е на пауза. Нищо няма да бъде изпратено, докато не го продължите.`, `“${issue.title}” is paused. Nothing will be sent until you resume it.`)
           : issue.status === 'sending'
             ? t(`„${issue.title}“ се изпраща в момента.`, `“${issue.title}” is being sent now.`)
-            : t(`Следващото издание, „${issue.title}“, чака Вашето одобрение. Нищо не е насрочено.`, `The next issue, “${issue.title}”, is waiting for your approval. Nothing is scheduled.`)
+            : t(`Следващото издание, „${issue.title}“, няма дата. Нищо не е насрочено.`, `The next issue, “${issue.title}”, has no date. Nothing is scheduled.`)
 
   return (
     <section className="flex flex-col gap-6">
@@ -104,7 +108,10 @@ export default async function EducationOverviewPage({ params }: { params: Promis
               </p>
               <h2 className="mt-1 text-base font-medium">{issue.title}</h2>
             </div>
-            <IssueTag status={issue.status} locale={locale} />
+            <div className="flex flex-wrap gap-2">
+              <IssueTag status={issue.status} locale={locale} />
+              <CheckTag issue={issue} locale={locale} />
+            </div>
           </div>
 
           <dl className="mt-4 grid gap-4 sm:grid-cols-2">
@@ -113,7 +120,7 @@ export default async function EducationOverviewPage({ params }: { params: Promis
               <br />
               <span className="text-xs text-[var(--color-muted)]">
                 {t('Версия', 'Version')} {issue.version}
-                {issue.reviewed_by_name ? ` · ${t('прегледано от', 'reviewed by')} ${issue.reviewed_by_name}` : ` · ${t('още не е прегледано от клиницист', 'not yet reviewed by a clinician')}`}
+                {` · ${checkLabel(issue)[locale]}`}
               </span>
             </Fact>
             <Fact label={t('Кога', 'When')}>
@@ -157,15 +164,8 @@ export default async function EducationOverviewPage({ params }: { params: Promis
           <div className="mt-4 flex flex-wrap items-start gap-3">
             <Link href={`${base}/newsletters/${issue.id}`} className={BUTTON}>{t('Прегледай имейла', 'Preview the e-mail')}</Link>
             <Link href={`${base}/newsletters/${issue.id}#recipients`} className={BUTTON}>{t('Кой ще получи?', 'Who receives it?')}</Link>
-            {can.approve && c.canApprove && issue.reviewed_by_name ? (
-              <ActionForm action={approveIssueAction} hidden={hidden} className="flex flex-wrap items-center gap-2">
-                <label className="flex items-center gap-1.5 text-xs">
-                  <input type="checkbox" name="read" value="yes" required /> {t(`Прочетох версия ${issue.version}`, `I have read version ${issue.version}`)}
-                </label>
-                <button type="submit" className={PRIMARY}>{t('Одобри изданието', 'Approve the issue')}</button>
-              </ActionForm>
-            ) : null}
-            {issue.status === 'approved' && c.canWork && sendAt ? (
+            {c.canApprove ? <CheckControls org={org} issue={issue} timeZone={organization.timezone} locale={locale} compact /> : null}
+            {(issue.status === 'approved' || issue.status === 'draft' || issue.status === 'needs_approval') && c.canWork && sendAt ? (
               <ActionForm action={scheduleIssueAction} hidden={hidden} className="flex flex-wrap items-center gap-2">
                 <button type="submit" className={PRIMARY}>{t('Насрочи за', 'Schedule for')} {formatWhen(sendAt, organization.timezone, locale)}</button>
               </ActionForm>

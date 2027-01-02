@@ -5,7 +5,7 @@ import { redirect } from 'next/navigation'
 import { requirePlatformAdmin } from '@/lib/auth'
 import { isEmail } from '@/lib/newsletter/domain'
 import { TOPICS } from '@/lib/newsletter/content'
-import { NewsletterError, adoptMaster, audit, createMaster, must, mustChange, saveMaster, seedLibrary, setMasterReview, setMasterStatus, type Actor } from '@/lib/newsletter/service'
+import { NewsletterError, adoptMaster, audit, createMaster, must, mustChange, saveMaster, seedLibrary, setMasterStatus, type Actor } from '@/lib/newsletter/service'
 import { createSupabaseServerClient } from '@/lib/supabase/server'
 
 /**
@@ -18,8 +18,9 @@ import { createSupabaseServerClient } from '@/lib/supabase/server'
  *
  * None of the switches is enough on its own. An issue reaches a patient only
  * when the environment flag, the global switch, the clinic's sending switch, a
- * verified sender, a clinician's review, the clinic's approval and a schedule
- * are all there - and a provider, which today there is not.
+ * verified sender and a send time are all there. An issue nobody approved or
+ * disapproved by its send time is approved automatically at that time (Martin,
+ * 31 December 2026); nothing in this file approves anything.
  */
 
 const text = (form: FormData, name: string): string => String(form.get(name) ?? '').trim()
@@ -160,23 +161,12 @@ export async function saveArticle(form: FormData) {
   })
 }
 
-export async function recordReview(form: FormData) {
-  const { db, actor } = await operator()
-  const id = text(form, 'id')
-  await guarded(`/admin/education/library/${id}`, async () => {
-    if (text(form, 'confirm') !== 'yes') {
-      throw new NewsletterError({ bg: 'Потвърдете, че посоченият клиницист е прегледал точно този текст.', en: 'Tick the box to confirm the named clinician reviewed exactly this text.' })
-    }
-    await setMasterReview(db, id, { reviewer: text(form, 'reviewer'), ready: text(form, 'ready') === 'yes' }, actor, new Date().toISOString())
-  })
-}
-
 export async function setArticleStatus(form: FormData) {
   const { db, actor } = await operator()
   const id = text(form, 'id')
   const status = text(form, 'status')
   await guarded(`/admin/education/library/${id}`, async () => {
-    await setMasterStatus(db, id, status === 'retired' ? 'retired' : status === 'in_review' ? 'in_review' : 'draft', actor)
+    await setMasterStatus(db, id, status === 'retired' ? 'retired' : status === 'in_review' ? 'in_review' : status === 'ready' ? 'ready' : 'draft', actor)
   })
 }
 

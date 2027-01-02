@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { MUTED } from '@/components/followups/styles'
-import { Empty, IssueTag, LINK, TABLE, TD, TH } from '@/components/newsletter/ui'
+import { CheckTag, Empty, IssueTag, LINK, TABLE, TD, TH } from '@/components/newsletter/ui'
 import { educationContext } from '@/lib/newsletter/access'
 import { topicLabel } from '@/lib/newsletter/content'
 import { formatWhen, type IssueRow } from '@/lib/newsletter/domain'
@@ -20,10 +20,11 @@ export default async function NewslettersPage({ params }: { params: Promise<{ or
   const issues = await listIssues(db, organization.id)
 
   const ahead = issues
-    .filter((i) => !['sent', 'failed', 'cancelled'].includes(i.status))
+    .filter((i) => !['sent', 'failed', 'cancelled', 'disapproved'].includes(i.status))
     .sort((a, b) => (a.send_at ?? '9').localeCompare(b.send_at ?? '9') || a.number - b.number)
   const past = issues.filter((i) => i.status === 'sent' || i.status === 'failed').sort((a, b) => (b.sent_at ?? '').localeCompare(a.sent_at ?? ''))
   const cancelled = issues.filter((i) => i.status === 'cancelled')
+  const disapproved = issues.filter((i) => i.status === 'disapproved')
 
   const when = (i: IssueRow) =>
     i.send_at ? formatWhen(i.send_at, organization.timezone, locale) : t('Без дата', 'No date yet')
@@ -46,10 +47,14 @@ export default async function NewslettersPage({ params }: { params: Promise<{ or
                 <Link href={`${base}/${i.id}`} className={LINK}>{i.title}</Link>
                 <p className="text-xs text-[var(--color-muted)]">
                   {topicLabel(i.topic, locale)} · {t('версия', 'version')} {i.version}
-                  {i.reviewed_by_name ? '' : ` · ${t('не е прегледано от клиницист', 'not reviewed by a clinician')}`}
                 </p>
               </td>
-              <td className={TD}><IssueTag status={i.status} locale={locale} /></td>
+              <td className={TD}>
+                <div className="flex flex-col items-start gap-1">
+                  <IssueTag status={i.status} locale={locale} />
+                  <CheckTag issue={i} locale={locale} />
+                </div>
+              </td>
               <td className={TD}>{time(i)}</td>
             </tr>
           ))}
@@ -64,8 +69,8 @@ export default async function NewslettersPage({ params }: { params: Promise<{ or
         <h1 className="text-lg font-medium tracking-tight">{t('Бюлетини', 'Newsletters')}</h1>
         <p className={MUTED}>
           {t(
-            'Какво, кога и от чие име ще бъде изпратено. Статиите се подготвят от Clear Advance и се преглеждат от клиницист; клиниката добавя свое въведение и подпис и одобрява всяко издание.',
-            'What will be sent, when and under whose name. The articles are prepared by Clear Advance and reviewed by a clinician; the clinic adds its own introduction and sign-off and approves each issue.',
+            'Какво, кога и от чие име ще бъде изпратено. Статиите се подготвят от Clear Advance; всяко издание получава своя час и клиниката може да го одобри или да не го одобри. Издание, което никой не е проверил до часа си, се одобрява автоматично и се изпраща.',
+            'What will be sent, when and under whose name. Clear Advance prepares the articles; each issue is given its time and the clinic can approve or disapprove it. An issue nobody has checked by its time is approved automatically and sent.',
           )}
         </p>
         <p className="mt-1 text-xs text-[var(--color-muted)]">
@@ -86,6 +91,13 @@ export default async function NewslettersPage({ params }: { params: Promise<{ or
           <Empty>{t('Още няма изпратено издание.', 'No issue has been sent yet.')}</Empty>
         )}
       </div>
+
+      {disapproved.length ? (
+        <div className="flex flex-col gap-2">
+          <h2 className="text-sm font-medium">{t('Неодобрени — няма да бъдат изпратени', 'Disapproved — will not be sent')}</h2>
+          {table(disapproved, () => '—')}
+        </div>
+      ) : null}
 
       {cancelled.length ? (
         <div className="flex flex-col gap-2">

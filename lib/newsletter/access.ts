@@ -21,7 +21,7 @@ export interface EducationContext extends OrgContext {
   isAgency: boolean
   /** An agency user who has been put on this clinic. Without it they see no subscriber here. */
   assigned: boolean
-  /** May approve an issue: an owner, or the assigned manager of a clinic that delegated approval. */
+  /** May approve or disapprove an issue: the clinic's owner or admin, or its assigned Clear Advance manager. */
   canApprove: boolean
   t: (bg: string, en: string) => string
 }
@@ -51,7 +51,7 @@ export async function educationContext(slug: string): Promise<EducationContext> 
     canWork: isOwner || context.role === 'member' || assigned,
     isAgency,
     assigned,
-    canApprove: isOwner || (assigned && settings?.approval_policy === 'delegated'),
+    canApprove: isOwner || assigned,
     t: (bg, english) => (en ? english : bg),
   }
 }

@@ -4,7 +4,7 @@ import { clinicReport, csv } from '../lib/newsletter/analytics.ts'
 import { MIN_COHORT, dateRange, type IssueRow } from '../lib/newsletter/domain.ts'
 import { dispatchIssue, recordProviderEvent, unsubscribeByToken, type DispatchContext } from '../lib/newsletter/dispatch.ts'
 import type { NewsletterMessage, NewsletterProvider } from '../lib/newsletter/provider.ts'
-import { NewsletterError, addSubscriber, adoptMaster, approveIssue, createMaster, getIssue, getMaster, listIssues, listMasters, scheduleIssue, seedLibrary, setMasterReview, type Actor } from '../lib/newsletter/service.ts'
+import { NewsletterError, addSubscriber, adoptMaster, approveIssue, createMaster, getIssue, getMaster, listIssues, listMasters, scheduleIssue, seedLibrary, type Actor } from '../lib/newsletter/service.ts'
 import { NOW, clinic, database, followupClient, rows, user, type Clinic } from './followup-harness.mts'
 
 type Database = Awaited<ReturnType<typeof database>>
@@ -32,9 +32,6 @@ async function setup() {
   const adminDb = followupClient(db, admin)
   await seedLibrary(adminDb, { userId: admin, source: 'agency' })
   await db.query(`update public.newsletter_global set sending_paused = false`)
-  for (const m of (await listMasters(adminDb)).slice(0, 3)) {
-    if (m.medical_review_status !== 'reviewed') await setMasterReview(adminDb, m.id, { reviewer: 'д-р Примерна Тестова, ортодонт', ready: true }, { userId: admin, source: 'agency' }, NOW)
-  }
   const provider = new Provider()
   const ctx: DispatchContext = { now: TUESDAY, provider, envOn: true, baseUrl: 'https://app.example.test' }
   return { db, admin, adminDb, provider, ctx, service: followupClient(db) }
@@ -163,7 +160,7 @@ test('an agency user hands an article to a clinic without being able to read tha
   const id = await adoptMaster(w.adminDb, c.id, master.id, { userId: w.admin, source: 'agency' })
   assert.deepEqual((await w.adminDb.from('newsletter_issues').select('*').eq('id', id)).data, [], 'not assigned: the copy exists but is not theirs to read')
   const issue = (await listIssues(followupClient(w.db, c.owner), c.id)).find((i) => i.id === id)!
-  assert.deepEqual([issue.status, issue.reviewed_by_name !== null, issue.signoff.includes('{{clinic.name}}')], ['draft', true, true])
+  assert.deepEqual([issue.status, issue.approved_version, issue.signoff.includes('{{clinic.name}}')], ['scheduled', null, true], 'it arrives scheduled and unchecked')
   // A clinic cannot switch its own module or sending on, or call its own sender verified.
   for (const patch of [{ sending_enabled: true, enabled: false }, { sender_verified: false }, { sender_from: 'Друг <other@example.test>' }]) {
     const { error } = await followupClient(w.db, c.owner).from('newsletter_settings').update(patch).eq('organization_id', c.id)
@@ -197,4 +194,24 @@ test('migration 0036 can be applied a second time over existing data without err
   await db.exec(await readFile('supabase/migrations/0036_newsletter.sql', 'utf8'))
   assert.deepEqual(await rows(db, `select count(*)::int as n from newsletter_subscribers`), before)
   assert.deepEqual(await rows(db, `select sending_paused from newsletter_global`), [{ sending_paused: false }], 'a re-run does not reset a switch')
+})
+
+test('migration 0041 can be applied again - also after 0036 was re-run - without error, loss or a reset', async () => {
+  const db = await database()
+  const { readFile } = await import('node:fs/promises')
+  const sql = await readFile('supabase/migrations/0041_newsletter_approval_model.sql', 'utf8')
+  const issues = () => rows(db, `select id, status, version, approved_version, approval_kind, approved_by, send_at, disapproved_at from newsletter_issues order by id`)
+  await db.exec(sql)
+  const before = await issues()
+  assert.ok(before.length > 0)
+  await db.exec(sql)
+  await db.exec(sql)
+  assert.deepEqual(await issues(), before, 'no issue is approved, moved or rescheduled by a re-run')
+  assert.deepEqual(await rows(db, `select sending_paused from newsletter_global`), [{ sending_paused: false }])
+  // The review gate is gone, there is one claim function, and the model's constraints are in place once.
+  assert.deepEqual(await rows(db, `select count(*)::int as n from pg_constraint where conname in ('newsletter_master_ready_reviewed', 'newsletter_issues_approved_named')`), [{ n: 0 }])
+  assert.deepEqual(await rows(db, `select count(*)::int as n from pg_proc where proname = 'claim_newsletter_issue'`), [{ n: 1 }])
+  assert.deepEqual(await rows(db, `select count(*)::int as n from pg_constraint where conname in ('newsletter_issues_sent_approved', 'newsletter_issues_disapproval_check', 'newsletter_issues_approval_kind_check', 'newsletter_issues_status_check')`), [{ n: 4 }])
+  // Nothing in it touches a sending switch or a sender.
+  assert.doesNotMatch(sql.replace(/--.*$/gm, ''), /sending_enabled|sender_verified|sending_paused/)
 })

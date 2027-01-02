@@ -162,8 +162,9 @@ built on a branch and is not deployed, migrated or switched on. Keep it that nar
 
 **Unlocked 2026-11-22 by Martin: patient education, the clinic's weekly newsletter.** A
 clinic owns a list of subscribers and sends them one educational issue a week under its
-own name; Clear Advance writes the articles and a clinician reviews them (`lib/newsletter/`,
-`NEWSLETTER.md`, migration 0036). Built to the specification Martin supplied ("Rebuild Plan
+own name; Clear Advance writes the articles, and each clinic and Clear Advance may approve
+or disapprove the clinic's copy (`lib/newsletter/`, `NEWSLETTER.md`, migrations 0036, 0037
+and 0041). Built to the specification Martin supplied ("Rebuild Plan
 v2.1"). It is a further exception to "Automations and workflow builders", and - for this
 module only - to "Attribution reporting, dashboards with charts, exports, filters" and to
 the agency account-manager roles the follow-up unlock left locked. It is on a branch: not
@@ -198,13 +199,33 @@ merged, not migrated, not switched on. Keep it that narrow:
   (Martin, 22 November 2026; migration 0037 backfills existing clinics and a trigger gives
   every new one its row). An operator may switch it off for one clinic and that is kept.
 - SENDING is off by default, several times over: `NEWSLETTER_SENDING` exactly `true`, the
-  global switch un-paused, the clinic's sending switch, a verified sender, a named
-  clinician's review, the clinic's approval of that exact version, and a schedule. Nothing
-  in code may turn one of those on, seed one as on, mark a sender verified, record a
-  review, or approve an issue. Setting the environment flag, lifting the global stop and
-  allowing sending for a clinic each need Martin's separate approval.
-- The article is the library's reviewed text; a clinic edits its own introduction and
-  sign-off. No AI drafting, rewriting or personalisation of what is sent.
+  global switch un-paused, the clinic's sending switch, a verified sender, and a send
+  time. Nothing in code may turn one of the first four on, seed one as on, or mark a
+  sender verified. Setting the environment flag, lifting the global stop and allowing
+  sending for a clinic each need Martin's separate approval.
+- **Approval model, decided by Martin on 31 December 2026** (migration 0041,
+  NEWSLETTER.md section 14). It supersedes two earlier rules of this unlock: "a named
+  clinician's review" as a sending gate is removed - there is no named clinical reviewer
+  and nothing may gate on one - and "nothing in code may approve an issue" is narrowly
+  superseded by automatic approval at send time, and only by that:
+  - A clinic's copy is given its weekly slot when it is handed over and starts unchecked.
+    The clinic (owner or admin) or Clear Advance (the platform admin assigned to that
+    clinic - in practice Martin) may approve or disapprove it.
+  - An issue still unchecked at its send time is approved automatically, by the worker,
+    inside the one statement that claims it for sending (`claim_newsletter_issue`), and
+    recorded as `approval_kind = 'auto'` with an `issue.auto_approved` audit event. Do not
+    add any other path that approves an issue without a person: not on hand-over, not on
+    schedule, not when a gate lifts, not from a screen, a script or a seed.
+  - Silence approves the scheduled moment, not a later one. An unchecked issue that
+    cannot go at its time - any gate closed, or first seen more than
+    `AUTO_APPROVE_WINDOW_MS` late - is paused and waits for a person.
+  - A disapproved issue holds no send time, is never approved automatically, and returns
+    only by a person's explicit "take up again". It concerns that clinic's copy alone.
+  - Any change of wording makes the issue unchecked again. It does not undo a disapproval.
+  - Every screen that shows an issue's status also shows its check state, and says
+    "unchecked - will be approved automatically at send time" before the fact.
+- The article is the library's text; a clinic edits its own introduction and sign-off. No
+  AI drafting, rewriting or personalisation of what is sent.
 - "Accepted by the provider" is never shown, stored or counted as "delivered".
 - Analytics show newsletter figures only, each rate with what it is a share of. No
   appointment, treatment or revenue figure is placed beside them, and nothing is attributed

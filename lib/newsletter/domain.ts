@@ -129,12 +129,13 @@ export function decide(
 }
 
 // ------------------------------------------------------------------ issues
-export type IssueStatus = 'draft' | 'needs_approval' | 'approved' | 'scheduled' | 'sending' | 'sent' | 'paused' | 'cancelled' | 'failed'
+export type IssueStatus = 'draft' | 'needs_approval' | 'approved' | 'scheduled' | 'sending' | 'sent' | 'paused' | 'cancelled' | 'failed' | 'disapproved'
 
 export const ISSUE_STATUS_LABELS: Record<IssueStatus, L> = {
-  draft: { bg: 'Чернова', en: 'Draft' },
-  needs_approval: { bg: 'Очаква одобрение', en: 'Needs approval' },
+  draft: { bg: 'Без дата', en: 'Not scheduled' },
+  needs_approval: { bg: 'Без дата', en: 'Not scheduled' },
   approved: { bg: 'Одобрено — без дата', en: 'Approved — not scheduled' },
+  disapproved: { bg: 'Неодобрено — няма да бъде изпратено', en: 'Disapproved — will not be sent' },
   scheduled: { bg: 'Насрочено', en: 'Scheduled' },
   sending: { bg: 'Изпраща се', en: 'Sending' },
   sent: { bg: 'Изпратено', en: 'Sent' },
@@ -165,7 +166,12 @@ export interface IssueRow {
   approved_version: number | null
   approved_by: string | null
   approved_at: string | null
-  approval_kind: 'clinic' | 'delegated' | null
+  /** 'clinic': its owner or admin. 'martin': the assigned Clear Advance manager. 'auto': nobody checked it by its send time. 'delegated' is read from older rows only. */
+  approval_kind: 'clinic' | 'delegated' | 'martin' | 'auto' | null
+  disapproved_by: string | null
+  disapproved_at: string | null
+  disapproval_kind: 'clinic' | 'martin' | null
+  disapproval_reason: string | null
   send_at: string | null
   timezone: string | null
   sent_snapshot: Record<string, unknown> | null
@@ -191,10 +197,47 @@ export interface NewsletterSettings {
   brand: { phone?: string; website?: string; address?: string; color?: string; footer?: string; signoff?: string }
 }
 
+/**
+ * Whether a person has looked at exactly this version, said no to it, or
+ * nobody has done either. Kept apart from where the issue is (its status):
+ * an unchecked issue can hold a send time, and that is the point - if it is
+ * still unchecked when its time comes, it is approved automatically then.
+ */
+export type CheckState = 'approved' | 'disapproved' | 'unchecked'
+
+export function checkState(issue: Pick<IssueRow, 'status' | 'approved_version' | 'version'>): CheckState {
+  if (issue.status === 'disapproved') return 'disapproved'
+  return issue.approved_version === issue.version ? 'approved' : 'unchecked'
+}
+
+/** How long after its scheduled moment an unchecked issue may still be approved by silence. */
+export const AUTO_APPROVE_WINDOW_MS = 30 * 60_000
+
+export const APPROVAL_KIND_LABELS: Record<NonNullable<IssueRow['approval_kind']>, L> = {
+  clinic: { bg: 'от клиниката', en: 'by the clinic' },
+  martin: { bg: 'от Clear Advance', en: 'by Clear Advance' },
+  delegated: { bg: 'от Clear Advance', en: 'by Clear Advance' },
+  auto: { bg: 'автоматично — никой не го беше проверил до часа на изпращане', en: 'automatically — nobody had checked it by its send time' },
+}
+
+/** The check state in words, for the status an issue is in. Shown wherever the status is. */
+export function checkLabel(issue: Pick<IssueRow, 'status' | 'approved_version' | 'version' | 'approval_kind'>): L {
+  const state = checkState(issue)
+  if (state === 'disapproved') return { bg: 'Неодобрено — няма да бъде изпратено, докато някой не го върне', en: 'Disapproved — will not be sent unless someone takes it up again' }
+  if (issue.status === 'sent' || issue.status === 'sending' || issue.status === 'failed') {
+    return issue.approval_kind === 'auto'
+      ? { bg: 'Одобрено автоматично в часа на изпращане', en: 'Approved automatically at send time' }
+      : { bg: 'Одобрено от човек', en: 'Approved by a person' }
+  }
+  if (state === 'approved') return { bg: 'Одобрено от човек', en: 'Approved by a person' }
+  if (issue.status === 'scheduled') {
+    return { bg: 'Непроверено — ще бъде одобрено автоматично в часа на изпращане, ако никой не го спре', en: 'Unchecked — will be approved automatically at send time unless someone stops it' }
+  }
+  return { bg: 'Непроверено', en: 'Unchecked' }
+}
+
 /** What stands between an issue and reaching anyone. Empty means it can be sent. */
 export type Blocker =
-  | 'not_reviewed'
-  | 'not_approved'
   | 'not_scheduled'
   | 'no_sender'
   | 'sender_unverified'
@@ -205,8 +248,6 @@ export type Blocker =
   | 'no_provider'
 
 export const BLOCKER_LABELS: Record<Blocker, L> = {
-  not_reviewed: { bg: 'Статията още не е прегледана от клиницист.', en: 'The article has not been reviewed by a clinician yet.' },
-  not_approved: { bg: 'Клиниката още не е одобрила тази версия.', en: 'The clinic has not approved this version yet.' },
   not_scheduled: { bg: 'Не е избрана дата и час.', en: 'No date and time has been chosen.' },
   no_sender: { bg: 'Няма зададен адрес на подател.', en: 'No sender address is set.' },
   sender_unverified: { bg: 'Домейнът на подателя не е проверен.', en: "The sender's domain has not been verified." },
@@ -218,16 +259,17 @@ export const BLOCKER_LABELS: Record<Blocker, L> = {
 }
 
 export function sendBlockers(c: {
-  issue: Pick<IssueRow, 'status' | 'reviewed_by_name' | 'approved_version' | 'version' | 'send_at'>
+  issue: Pick<IssueRow, 'status' | 'send_at'>
   settings: NewsletterSettings | null
   globalPaused: boolean
   envOn: boolean
   providerReady: boolean
 }): Blocker[] {
   const out: Blocker[] = []
-  if (!c.issue.reviewed_by_name) out.push('not_reviewed')
-  if (c.issue.approved_version !== c.issue.version || !['approved', 'scheduled', 'sending', 'paused'].includes(c.issue.status)) out.push('not_approved')
-  if (!c.issue.send_at) out.push('not_scheduled')
+  // Not here: whether a person approved it. An unchecked issue is not blocked -
+  // it is approved automatically when it is claimed for sending - and a
+  // disapproved one holds no time, so it is "not scheduled".
+  if (!c.issue.send_at || !['scheduled', 'sending'].includes(c.issue.status)) out.push('not_scheduled')
   if (!c.settings?.sender_from) out.push('no_sender')
   else if (!c.settings.sender_verified) out.push('sender_unverified')
   if (!c.settings?.sending_enabled) out.push('sending_off')
@@ -239,15 +281,21 @@ export function sendBlockers(c: {
   return out
 }
 
-/** The actions a status allows, before anyone's role is considered. */
-export function issueActions(status: IssueStatus): { edit: boolean; approve: boolean; schedule: boolean; pause: boolean; resume: boolean; cancel: boolean } {
+/** The actions an issue allows, before anyone's role is considered. */
+export function issueActions(issue: Pick<IssueRow, 'status' | 'approved_version' | 'version'>): {
+  edit: boolean; approve: boolean; disapprove: boolean; takeUp: boolean; schedule: boolean; pause: boolean; resume: boolean; cancel: boolean
+} {
+  const { status } = issue
+  const open = ['draft', 'needs_approval', 'approved', 'scheduled', 'paused'].includes(status)
   return {
-    edit: ['draft', 'needs_approval', 'approved', 'paused', 'cancelled'].includes(status),
-    approve: status === 'draft' || status === 'needs_approval',
-    schedule: status === 'approved' || status === 'scheduled',
+    edit: open || status === 'cancelled' || status === 'disapproved',
+    approve: open && checkState(issue) === 'unchecked',
+    disapprove: open,
+    takeUp: status === 'disapproved',
+    schedule: ['draft', 'needs_approval', 'approved', 'scheduled'].includes(status),
     pause: status === 'scheduled',
     resume: status === 'paused',
-    cancel: ['approved', 'scheduled', 'paused'].includes(status),
+    cancel: open,
   }
 }
 

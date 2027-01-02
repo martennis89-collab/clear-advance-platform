@@ -2,25 +2,24 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { ActionForm } from '@/components/followups/ActionForm'
 import { BUTTON, INPUT, LABEL, MUTED, PANEL, PRIMARY } from '@/components/followups/styles'
-import { Fact, IssueTag, LINK, TABLE, TD, TH, Tag } from '@/components/newsletter/ui'
+import { CheckTag, Fact, IssueTag, LINK, TABLE, TD, TH, Tag } from '@/components/newsletter/ui'
 import { utcIsoToZonedLocalInput } from '@/lib/datetime'
 import { educationContext } from '@/lib/newsletter/access'
 import { topicLabel } from '@/lib/newsletter/content'
-import { BLOCKER_LABELS, REASON_LABELS, formatWhen, issueActions, sendBlockers, showRate, totals, type DeliveryRow, type IssueRow, type Reason } from '@/lib/newsletter/domain'
+import { APPROVAL_KIND_LABELS, BLOCKER_LABELS, REASON_LABELS, checkLabel, checkState, formatWhen, issueActions, sendBlockers, showRate, totals, type DeliveryRow, type IssueRow, type Reason } from '@/lib/newsletter/domain'
 import { dressingFor, plannedSendAt, project, takenSlots, tally, valuesFor } from '@/lib/newsletter/dispatch'
 import { newsletterProvider, newsletterSendingEnabledInEnv } from '@/lib/newsletter/provider'
 import { SAMPLE_VALUES, TAGS, renderIssue } from '@/lib/newsletter/render'
 import { getOrg, globalPaused, listIssues } from '@/lib/newsletter/service'
 import {
-  approveIssueAction,
   cancelIssueAction,
   pauseIssueAction,
   reopenIssueAction,
   resumeIssueAction,
   saveIssueTextAction,
   scheduleIssueAction,
-  submitIssueAction,
 } from '../../actions'
+import { CheckControls } from '../../CheckControls'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,7 +41,7 @@ export default async function IssuePage({ params }: { params: Promise<{ org: str
 
   const info = await getOrg(db, organization.id)
   const sendAt = plannedSendAt(issue, settings, organization, now, takenSlots(await listIssues(db, organization.id), issue.id))
-  const can = issueActions(issue.status)
+  const can = issueActions(issue)
   const sent = issue.status === 'sent' || issue.status === 'failed' || issue.status === 'sending'
   const blockers = sent ? [] : sendBlockers({ issue, settings, globalPaused: await globalPaused(db), envOn: newsletterSendingEnabledInEnv(), providerReady: !!newsletterProvider() })
 
@@ -73,6 +72,7 @@ export default async function IssuePage({ params }: { params: Promise<{ org: str
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <h1 className="text-lg font-medium tracking-tight">{issue.title}</h1>
           <IssueTag status={issue.status} locale={locale} />
+          <CheckTag issue={issue} locale={locale} />
         </div>
         <p className={MUTED}>
           {t('Издание', 'Issue')} №{issue.number} · {topicLabel(issue.topic, locale)} · {t('версия', 'version')} {issue.version}
@@ -93,13 +93,25 @@ export default async function IssuePage({ params }: { params: Promise<{ org: str
             {String(issue.sent_snapshot?.from ?? settings?.sender_from ?? t('Няма зададен подател', 'No sender is set'))}
             {!sent && settings?.sender_from ? <span className="text-xs text-[var(--color-muted)]"> · {settings.sender_verified ? t('проверен', 'verified') : t('непроверен', 'not verified')}</span> : null}
           </Fact>
-          <Fact label={t('Клиничен преглед', 'Clinical review')}>
-            {issue.reviewed_by_name ? `${t('Прегледано от', 'Reviewed by')} ${issue.reviewed_by_name}` : <Tag tone="wait">{t('Още не е прегледано — не може да се одобри', 'Not reviewed yet — cannot be approved')}</Tag>}
-          </Fact>
-          <Fact label={t('Одобрение', 'Approval')}>
-            {issue.approved_at && issue.approved_version === issue.version
-              ? `${t('Одобрена версия', 'Approved version')} ${issue.approved_version} · ${formatWhen(issue.approved_at, organization.timezone, locale)} · ${issue.approval_kind === 'delegated' ? t('от Clear Advance по делегация на клиниката', 'by Clear Advance, delegated by the clinic') : t('от клиниката', 'by the clinic')}`
-              : t('Тази версия не е одобрена', 'This version is not approved')}
+          <Fact label={t('Проверка', 'Check')}>
+            {checkState(issue) === 'approved' && issue.approved_at && issue.approval_kind ? (
+              <>
+                {t('Одобрена версия', 'Approved version')} {issue.approved_version} · {formatWhen(issue.approved_at, organization.timezone, locale)}
+                <br />
+                <span className="text-xs text-[var(--color-muted)]">{APPROVAL_KIND_LABELS[issue.approval_kind][locale]}</span>
+              </>
+            ) : checkState(issue) === 'disapproved' ? (
+              <>
+                {checkLabel(issue)[locale]}
+                <br />
+                <span className="text-xs text-[var(--color-muted)]">
+                  {issue.disapproved_at ? formatWhen(issue.disapproved_at, organization.timezone, locale) : ''} · {issue.disapproval_kind === 'martin' ? t('от Clear Advance', 'by Clear Advance') : t('от клиниката', 'by the clinic')}
+                  {issue.disapproval_reason ? ` · ${t('причина', 'reason')}: ${issue.disapproval_reason}` : ''}
+                </span>
+              </>
+            ) : (
+              checkLabel(issue)[locale]
+            )}
           </Fact>
           <Fact label={t('До кого', 'To whom')}>
             {sent
@@ -118,27 +130,7 @@ export default async function IssuePage({ params }: { params: Promise<{ org: str
         ) : null}
 
         <div className="mt-4 flex flex-wrap items-start gap-4 border-t border-[var(--color-line)] pt-4">
-          {issue.status === 'draft' && c.canWork && !c.canApprove ? (
-            <ActionForm action={submitIssueAction} hidden={hidden}>
-              <button type="submit" className={PRIMARY}>{t('Изпрати за одобрение', 'Send for approval')}</button>
-            </ActionForm>
-          ) : null}
-          {can.approve && c.canApprove ? (
-            issue.reviewed_by_name ? (
-              <ActionForm action={approveIssueAction} hidden={hidden} className="flex max-w-md flex-col gap-2">
-                <p className="text-xs text-[var(--color-muted)]">
-                  {t(
-                    `Одобрявате точно версия ${issue.version}, от името на ${organization.name}. При всяка промяна на текста одобрението отпада.`,
-                    `You approve exactly version ${issue.version}, on behalf of ${organization.name}. Any change to the wording removes the approval.`,
-                  )}
-                </p>
-                <label className="flex items-center gap-1.5 text-xs">
-                  <input type="checkbox" name="read" value="yes" required /> {t('Прочетох прегледа по-долу', 'I have read the preview below')}
-                </label>
-                <button type="submit" className={`${PRIMARY} w-fit`}>{t('Одобри изданието', 'Approve the issue')}</button>
-              </ActionForm>
-            ) : null
-          ) : null}
+          {c.canApprove ? <CheckControls org={org} issue={issue} timeZone={organization.timezone} locale={locale} /> : null}
           {can.schedule && c.canWork ? (
             <ActionForm action={scheduleIssueAction} hidden={hidden} className="flex flex-wrap items-end gap-2">
               <label className={LABEL}>

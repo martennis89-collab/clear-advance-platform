@@ -13,6 +13,23 @@ const INPUT = 'rounded border border-[var(--color-line)] bg-[var(--color-panel)]
 const TH = 'px-3 py-2 text-left text-xs font-medium uppercase tracking-wide text-[var(--color-muted)]'
 const TD = 'border-t border-[var(--color-line)] px-3 py-2 align-top'
 
+interface Checks {
+  organization_id: string
+  unchecked_scheduled: number
+  approved_scheduled: number
+  unscheduled: number
+  disapproved: number
+}
+
+interface Disapproval {
+  organization_id: string
+  issue_number: number
+  title: string
+  disapproved_at: string
+  disapproval_kind: string
+  disapproval_reason: string | null
+}
+
 interface Summary {
   organization_id: string
   subscribed: number
@@ -63,12 +80,16 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
     )
   }
 
-  const [{ data: global }, { data: summaryRows }, { data: assignments }, { data: admins }] = await Promise.all([
+  const [{ data: global }, { data: summaryRows }, { data: assignments }, { data: admins }, { data: checkRows }, { data: disapprovalRows }] = await Promise.all([
     db.from('newsletter_global').select('sending_paused').eq('id', true).maybeSingle(),
     db.rpc('newsletter_agency_summary', { p_from: range.from, p_to: range.to }),
     db.from('newsletter_agency_assignments').select('organization_id, user_id'),
     db.from('profiles').select('id, email, full_name').eq('is_platform_admin', true),
+    db.rpc('newsletter_agency_checks'),
+    db.rpc('newsletter_agency_disapprovals'),
   ])
+  const checks = new Map(((checkRows ?? []) as Checks[]).map((row) => [row.organization_id, row]))
+  const disapprovals = (disapprovalRows ?? []) as Disapproval[]
   const settings = new Map((settingsRows ?? []).map((row) => [row.organization_id as string, row]))
   const summary = new Map(((summaryRows ?? []) as Summary[]).map((row) => [row.organization_id, row]))
   const assigned = (org: string) => ((assignments ?? []) as { organization_id: string; user_id: string }[]).filter((a) => a.organization_id === org).map((a) => a.user_id)
@@ -88,7 +109,7 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
         <Link href="/admin" className="text-xs text-[var(--color-muted)] underline underline-offset-4">Clients</Link>
         <h1 className="mt-2 text-lg font-medium tracking-tight">Patient education</h1>
         <p className="text-sm text-[var(--color-muted)]">
-          Each clinic&apos;s own weekly newsletter. Clear Advance writes the articles; a clinician reviews them; the clinic approves its copy and owns its list.
+          Each clinic&apos;s own weekly newsletter. Clear Advance writes the articles; each clinic gets its copy with a send time and can approve or disapprove it, as can its Clear Advance manager. An issue nobody has checked by its time is approved automatically and sent. The clinic owns its list.
         </p>
         <p className="mt-2 text-sm">
           <Link href="/admin/education/library" className="underline underline-offset-4">Content library and editorial calendar</Link>
@@ -143,7 +164,7 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
                   <tr key={org.id}>
                     <td className={TD}>
                       <Link href={`/o/${org.slug}/education`} className="underline underline-offset-4">{org.name}</Link>
-                      <p className="text-xs text-[var(--color-muted)]">{mine?.paused ? 'paused by the clinic' : ''}{mine?.approval_policy === 'delegated' ? ' approval delegated to Clear Advance' : ''}</p>
+                      <p className="text-xs text-[var(--color-muted)]">{mine?.paused ? 'paused by the clinic' : ''}</p>
                     </td>
                     <td className={TD}>
                       <form action={setClinicModule} className="flex items-center gap-2">
@@ -197,7 +218,13 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
                       {enabled ? (
                         <>
                           {s?.next_send_at ? `Next: ${formatWhen(s.next_send_at, org.timezone, 'en')}` : 'Nothing scheduled'}
-                          <p className="text-xs text-[var(--color-muted)]">{n(s?.awaiting_approval)} waiting for the clinic&apos;s approval</p>
+                          <p className="text-xs text-[var(--color-muted)]">
+                            {n(checks.get(org.id)?.unchecked_scheduled)} scheduled unchecked (will auto-approve) · {n(checks.get(org.id)?.approved_scheduled)} scheduled approved
+                          </p>
+                          <p className="text-xs text-[var(--color-muted)]">
+                            {n(checks.get(org.id)?.unscheduled)} without a time ·{' '}
+                            <span className={n(checks.get(org.id)?.disapproved) ? 'text-red-700' : ''}>{n(checks.get(org.id)?.disapproved)} disapproved</span>
+                          </p>
                         </>
                       ) : '—'}
                     </td>
@@ -220,7 +247,42 @@ export default async function AdminEducationPage({ searchParams }: { searchParam
           </table>
         </div>
         <p className="text-xs text-[var(--color-muted)]">
-          Being assigned is what lets an agency user open a clinic&apos;s subscribers, issues and delivery record. It does not let them approve an issue unless that clinic delegated approval in its own settings.
+          Being assigned is what lets an agency user open a clinic&apos;s subscribers, issues and delivery record, and approve or disapprove its issues as Clear Advance.
+        </p>
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <h2 className="text-sm font-medium">Disapproved issues</h2>
+        <div className="overflow-x-auto rounded border border-[var(--color-line)] bg-[var(--color-panel)]">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr>
+                <th className={TH}>Clinic</th>
+                <th className={TH}>Issue</th>
+                <th className={TH}>Disapproved</th>
+                <th className={TH}>By</th>
+                <th className={TH}>Reason given</th>
+              </tr>
+            </thead>
+            <tbody>
+              {disapprovals.map((d) => {
+                const org = clients.find((o) => o.id === d.organization_id)
+                return (
+                  <tr key={`${d.organization_id}-${d.issue_number}`}>
+                    <td className={TD}>{org ? <Link href={`/o/${org.slug}/education/newsletters`} className="underline underline-offset-4">{org.name}</Link> : '—'}</td>
+                    <td className={TD}>№{d.issue_number} · {d.title}</td>
+                    <td className={TD}>{d.disapproved_at ? formatWhen(d.disapproved_at, org?.timezone ?? 'Europe/Sofia', 'en') : '—'}</td>
+                    <td className={TD}>{d.disapproval_kind === 'martin' ? 'Clear Advance' : 'the clinic'}</td>
+                    <td className={TD}>{d.disapproval_reason ?? '—'}</td>
+                  </tr>
+                )
+              })}
+              {disapprovals.length === 0 ? <tr><td className={TD} colSpan={5}>No clinic has disapproved an issue.</td></tr> : null}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-[var(--color-muted)]">
+          A disapproved issue is not sent and is not approved automatically later. It affects that clinic&apos;s copy only. It comes back only when a person at the clinic, or its assigned manager, takes it up again.
         </p>
       </div>
 
